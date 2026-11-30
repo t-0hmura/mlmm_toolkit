@@ -6,6 +6,16 @@ The format follows [Keep a Changelog](https://keepachangelog.com/).
 
 ## [Unreleased]
 
+## [0.8.0] — 2026-12-01
+
+### Breaking changes
+
+- The `hessian_ff` MM Hessian is analytical by default again (`calc.mm_fd: null`). Since v0.3.3 it had been a finite difference that evaluated the MM forces of the whole system six times per Hessian atom; for a 21,666-atom enzyme this took about 4,000 s per Hessian instead of about 5 s. `calc.mm_fd: true` keeps finite differences, and `openmm` still uses them.
+
+### Fixed
+
+- `mlmm all -b dft` writes only calculator keys to the child `calc.dft`, so the child stages no longer stop on unknown keys.
+
 ## [0.7.0] — 2026-11-09
 
 ### Breaking changes
