@@ -122,10 +122,9 @@ Options:
                                   fixed (1.09/1.01 Å).  [default: (scaled)]
   --mm-backend [hessian_ff|openmm]
                                   MM backend: 'hessian_ff' (bundled with mlmm-
-                                  toolkit) or 'openmm'. MM Hessians use finite
-                                  differences by default; set calc.mm_fd: false
-                                  for analytical Hessians with hessian_ff.
-                                  [default: (hessian_ff)]
+                                  toolkit) or 'openmm'. hessian_ff computes the
+                                  MM Hessian analytically; openmm uses finite
+                                  differences.  [default: (hessian_ff)]
   --cmap / --no-cmap              Preserve CMAP terms in both real and model MM
                                   layers when present in parm7.  [default:
                                   (cmap)]

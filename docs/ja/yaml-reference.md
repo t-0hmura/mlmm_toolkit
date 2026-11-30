@@ -216,7 +216,7 @@ calc:
  mm_threads: 16 # MM 計算のスレッド数
  workers: 1 # ローカル ML worker process 数（対応 backend のみ）
  workers_per_node: 1 # workers > 1 のときのノードあたりの worker 数（UMA の並列 predictor）
- mm_fd: true # MM Hessianに有限差分を使用
+ mm_fd: null # MM Hessian の方法。null は mm_backend に従う（hessian_ff は解析、openmm は有限差分）。true は有限差分、false は解析
  mm_hessian_mode: null # 明示指定は finite_difference/analytical。null は mm_fd に従う
  mm_fd_dir: null # MM Hessianログの出力ディレクトリ
  mm_fd_delta: 0.001 # MM Hessian の有限差分の変位（Å）
@@ -253,7 +253,7 @@ calc:
 - `hessian_calc_mode: Analytical` はバックエンドの解析 Hessian を明示的に要求します。UMA、ORB、MACE、AIMNet2、DFT（`--embedcharge` なし）がこの経路を実装しており、インストール済みバックエンドが非対応なら計算法を暗黙に変更せずエラーになります。`workers > 1` との併用もエラーです。
 - `opt`/`tsopt`/`irc`/`freq` は、YAML で `calc.return_partial_hessian` を明示しない場合に部分 Hessian をデフォルトで使用します。
 - これらのコマンドで完全 Hessian を強制するには `calc.return_partial_hessian: false` を明示してください。
-- `mm_fd: true` は有限差分 MM Hessian、`false` は `hessian_ff` の解析 MM Hessian を使います。`mm_hessian_mode` は同じ選択を名前（`finite_difference` か `analytical`）で指定し、`null` の場合は `mm_fd` で決まります。
+- `mm_fd: true` は有限差分 MM Hessian、`false` は `hessian_ff` の解析 MM Hessian を使います。`null`（デフォルト）の場合、`hessian_ff` は解析 Hessian、`openmm` は有限差分を使います。`mm_hessian_mode` は同じ選択を名前（`finite_difference` か `analytical`）で指定し、`null` の場合は `mm_fd` で決まります。
 - `use_cmap: true`（デフォルト）は parm7 に含まれる CMAP を REAL と MODEL の両 MM 層で保持します。明示的な改変力場計算だけ `false` を指定してください。この場合は両層から CMAP を除去します。
 - 単独の ML/MM 計算には `real_parm7` が必須です。ML 領域は `model_pdb`、`model_indices`（`--model-indices`）、または有効な B-factor の層から指定できます。
 - `-q` と `-m` を明示すると、YAML の `model_charge` と `model_mult` より優先されます。省いた値は YAML から取ります。
@@ -769,7 +769,6 @@ calc:
  ml_device: auto
  hessian_calc_mode: Analytical   # 試しの計算で FiniteDifference と比べる
  mm_device: cpu
- mm_fd: true
  use_bfactor_layers: true # 入力 PDB の B-factor から層を読み取り
 
 gs:

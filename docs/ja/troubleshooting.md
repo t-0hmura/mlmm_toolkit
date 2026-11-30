@@ -257,7 +257,7 @@ IRC が収束せずに止まっても、端点の最適化で狙った R と P �
 
 - **メモリ不足**：{ref}`CUDA メモリ不足 <ja-cuda-oom>` の対処を試すか、`--max-nodes` を減らします。`opt` と `scan` では {ref}`--opt-mode grad <ja-opt-mode-semantics>`（L-BFGS、Hessian なし）のままにします。
 - **解析的な ML Hessian**：評価の回数を減らせることがありますが、メモリはバックエンドと系で変わります。試験計算で `FiniteDifference` と比べてください。
-- **MM Hessian**：デフォルトの `mm_fd: true`（有限差分）は速さよりメモリを優先します。`mm_fd: false` は小さな系では速いものの、メモリを多く使います。
+- **MM Hessian**：`hessian_ff` では、デフォルトの解析 MM Hessian のほうが有限差分（`mm_fd: true`）よりはるかに速く計算できます。有限差分では、Hessian に入る原子 1 個ごとに系全体の MM の力を 6 回計算します。
 - **複数の GPU**：ML は 1 つのデバイス（`ml_cuda_idx: 0`）を使います。デフォルトの `hessian_ff` の MM バックエンドは CPU で動きます。MM を別の GPU に置くときは、`mm_backend: openmm`、`mm_device: cuda`、`mm_cuda_idx: 1` を指定します。
 - **ML と MM の並列実行**：デフォルトで ML（GPU）と MM（CPU）は並列に動きます。CPU のスレッド数は `mm_threads` で指定します。
 

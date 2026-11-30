@@ -787,8 +787,16 @@ def _inject_coord_type_into_args_yaml(
         if backend is not None:
             calc_cfg["backend"] = str(backend).strip().lower()
         if dft_settings is not None:
+            from mlmm.core.dft_settings import _CALCULATOR_DFT_FIELDS
+
             calc_cfg["backend"] = "dft"
-            calc_cfg["dft"] = deepcopy(dict(dft_settings))
+            # Children take charge, multiplicity and embedding from their own
+            # options; calc.dft accepts only the calculator fields.
+            calc_cfg["dft"] = {
+                key: deepcopy(value)
+                for key, value in dict(dft_settings).items()
+                if key in _CALCULATOR_DFT_FIELDS
+            }
         # Translate --precision into the per-backend NATIVE kwarg
         # (uma_precision / orb_precision / mace_dtype) HERE and write THAT into
         # the args YAML. Writing the raw ``precision`` token instead leaks an
@@ -4963,7 +4971,7 @@ def _configure_all_help_visibility(command: click.Command) -> None:
     type=click.Choice(["hessian_ff", "openmm"], case_sensitive=False),
     default=None,
     show_default="hessian_ff",
-    help="MM backend: 'hessian_ff' (the MM engine bundled with mlmm-toolkit; default) or 'openmm'. MM Hessians use finite differences by default; set calc.mm_fd: false for the hessian_ff analytical path.",
+    help="MM backend: 'hessian_ff' (the MM engine bundled with mlmm-toolkit; default) or 'openmm'. hessian_ff computes the MM Hessian analytically; openmm uses finite differences.",
 )
 @click.option(
     "--cmap/--no-cmap",

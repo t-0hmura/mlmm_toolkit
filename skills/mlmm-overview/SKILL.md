@@ -138,7 +138,7 @@ Pitfalls and recovery:
 
 1. **Three layers in the PDB B-factors**: every atom is ML (0), Movable-MM (10), or Frozen-MM (20), so one PDB and one parm7 define the system. The energy is `E_MM(real) + E_ML(model) − E_MM(model)`, and link hydrogens cap each parm7 bond that crosses the ML/MM boundary.
 2. **Microiteration**: an optimizer step on the ML atoms (with the MM atoms bonded to them) alternates with an L-BFGS relaxation of the other movable MM atoms under the force field alone. It is on by default in `opt --opt-mode hess` and in the Hessian TS optimizers of `tsopt`; `--no-microiter` turns it off.
-3. **MM Hessian**: the MM engine is `hessian_ff` on the CPU by default (`--mm-backend openmm` for OpenMM). The MM Hessian uses finite differences by default; YAML `calc.mm_fd: false` switches to the analytical `hessian_ff` Hessian.
+3. **MM Hessian**: the MM engine is `hessian_ff` on the CPU by default (`--mm-backend openmm` for OpenMM). The `hessian_ff` MM Hessian is analytical by default; YAML `calc.mm_fd: true` switches to finite differences.
 4. **Bundled pysisyphus**: a GPU-capable copy of pysisyphus runs the geometry optimizations, TS searches, and IRC integrations.
 5. **AmberTools topology**: `mm-parm` builds the parm7 and rst7 from a PDB with tleap, and `define-layer` writes the three layers.
 

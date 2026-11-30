@@ -1984,7 +1984,7 @@ def _build_multistep_path(
     type=click.Choice(["hessian_ff", "openmm"], case_sensitive=False),
     default=None,
     show_default="hessian_ff",
-    help="MM backend: 'hessian_ff' (bundled with mlmm-toolkit) or 'openmm'. MM Hessians use finite differences by default; set calc.mm_fd: false for analytical Hessians with hessian_ff.",
+    help="MM backend: 'hessian_ff' (bundled with mlmm-toolkit) or 'openmm'. hessian_ff computes the MM Hessian analytically; openmm uses finite differences.",
 )
 @click.option(
     "--cmap/--no-cmap",

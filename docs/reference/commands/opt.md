@@ -114,10 +114,9 @@ Options:
   --mm-backend [hessian_ff|openmm]
                                   MM backend: 'hessian_ff' (the MM engine
                                   bundled with mlmm-toolkit; default) or
-                                  'openmm'. MM Hessians use finite differences
-                                  by default; set calc.mm_fd: false for the
-                                  hessian_ff analytical path.  [default:
-                                  (hessian_ff)]
+                                  'openmm'. hessian_ff computes the MM Hessian
+                                  analytically; openmm uses finite differences.
+                                  [default: (hessian_ff)]
   --mm-only / --no-mm-only        Skip the MLIP component entirely and minimize
                                   using only the MM force field on the full
                                   system. Layers (movable/frozen) are still

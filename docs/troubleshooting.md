@@ -263,7 +263,7 @@ An IRC that stops before it converges is still usable when the endpoint optimiza
 
 - **Out of memory**: follow {ref}`CUDA OOM <cuda-oom-torchcudaoutofmemoryerror>`, or lower `--max-nodes`. In `opt` and `scan`, keep {ref}`--opt-mode grad <opt-mode-semantics>` (L-BFGS, no Hessian).
 - **Analytical ML Hessian**: it can reduce evaluations, but its memory use depends on the backend and the system; compare it with `FiniteDifference` on a pilot.
-- **MM Hessian**: the default `mm_fd: true` (finite differences) trades speed for memory; `mm_fd: false` is faster on small systems but uses more memory.
+- **MM Hessian**: with `hessian_ff`, the default analytical MM Hessian is much faster than finite differences (`mm_fd: true`), which evaluate the MM forces of the whole system six times per Hessian atom.
 - **Multi-GPU**: ML uses one device (`ml_cuda_idx: 0`). The default `hessian_ff` MM backend runs on the CPU; to put MM on another GPU, select `mm_backend: openmm` together with `mm_device: cuda` and `mm_cuda_idx: 1`.
 - **ML/MM parallelism**: ML (GPU) and MM (CPU) run in parallel by default; set the CPU threads with `mm_threads`.
 

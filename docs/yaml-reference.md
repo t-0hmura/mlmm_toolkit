@@ -217,7 +217,7 @@ calc:
  mm_threads: 16 # Number of threads for MM calculation
  workers: 1 # Local ML worker processes (supported backends only)
  workers_per_node: 1 # Workers per node when workers > 1 (UMA parallel predictor)
- mm_fd: true # Use finite-difference for MM Hessian
+ mm_fd: null # MM Hessian method: null follows mm_backend (hessian_ff analytical, openmm finite difference); true = finite difference, false = analytical
  mm_hessian_mode: null # Explicit finite_difference/analytical mode; null follows mm_fd
  mm_fd_dir: null # Directory for the MM finite-difference logs (real.log / model.log)
  mm_fd_delta: 0.001 # Finite-difference displacement for the MM Hessian (Å)
@@ -254,9 +254,10 @@ calc:
   - `aimnet2_model` — AIMNet2 backend only
 - `hessian_calc_mode: Analytical` requests the backend's analytical Hessian. UMA, ORB, MACE, AIMNet2, and DFT (without `--embedcharge`) implement this path; an incompatible installed backend version raises an error instead of silently changing methods. Runtime and memory depend on the backend and system, so compare both modes on a representative pilot. `workers > 1` cannot be combined with an analytical Hessian and raises an error.
 - `mm_fd: true` uses a finite-difference MM Hessian; `false` uses the
-  analytical `hessian_ff` Hessian. `mm_hessian_mode` sets the same choice
-  by name (`finite_difference` or `analytical`); when it is `null`, `mm_fd`
-  decides.
+  analytical `hessian_ff` Hessian. When it is `null` (the default),
+  `hessian_ff` uses its analytical Hessian and `openmm` uses finite
+  differences. `mm_hessian_mode` sets the same choice by name
+  (`finite_difference` or `analytical`); when it is `null`, `mm_fd` decides.
 - `use_cmap: true` (default) preserves CMAP in both REAL and MODEL MM layers when the parm7 contains it. Set `false` only for an explicit modified-force-field calculation; the opt-out removes CMAP from both layers.
 - `real_parm7` is required for standalone ML/MM calculations. ML membership can come from `model_pdb`, explicit model indices, or valid B-factor layers.
 - Explicit `-q` and `-m` override `model_charge` and `model_mult` from YAML for the ML region; YAML fills omitted values.
@@ -812,7 +813,6 @@ calc:
  ml_device: auto
  hessian_calc_mode: Analytical   # Compare with FiniteDifference on a pilot
  mm_device: cpu
- mm_fd: true
  use_bfactor_layers: true # Read layers from PDB B-factors
 
 gs:

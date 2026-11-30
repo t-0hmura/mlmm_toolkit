@@ -1827,7 +1827,6 @@ class HessianDimer:
         self.calc_kwargs_partial["return_partial_hessian"] = False
         self.calc_kwargs_partial["out_hess_torch"] = True
         self.calc_kwargs_full = dict(self.calc_kwargs)
-        self.calc_kwargs_full.setdefault("mm_fd", True)
         self.calc_kwargs_full["return_partial_hessian"] = False
         self.calc_kwargs_full["out_hess_torch"] = True
         # ML-only Hessian kwargs: skip MM Hessian entirely, use ML partial Hessian only
@@ -3681,7 +3680,7 @@ def _prepare_tsopt_output_dir(
     type=click.Choice(["hessian_ff", "openmm"], case_sensitive=False),
     default=None,
     show_default="hessian_ff",
-    help="MM backend: 'hessian_ff' (the MM engine bundled with mlmm-toolkit; default) or 'openmm'. MM Hessians use finite differences by default; set calc.mm_fd: false for the hessian_ff analytical path.",
+    help="MM backend: 'hessian_ff' (the MM engine bundled with mlmm-toolkit; default) or 'openmm'. hessian_ff computes the MM Hessian analytically; openmm uses finite differences.",
 )
 @click.option(
     "--cmap/--no-cmap",

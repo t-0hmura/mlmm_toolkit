@@ -56,7 +56,7 @@ atoms, without mass weighting. With `--out-json`, `result.json` reports
   which uses the analytical Hessian of UMA, ORB, MACE, or AIMNet2 for the ML
   region and cannot run with `--uma-workers` above 1. A backend without it
   stops with an error; `sp` does not switch to `FiniteDifference` by itself.
-  The MM part uses finite differences unless YAML `calc.mm_fd: false`.
+  The MM part is analytical with `hessian_ff` unless YAML `calc.mm_fd: true`.
 - `sp -b dft` gives the energy and forces only; for atomic charges, use
   [dft.md](dft.md).
 - `--config` YAML sets less common options; `--show-config` prints the

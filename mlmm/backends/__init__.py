@@ -86,7 +86,8 @@ def normalize_calculator_methods(calc_cfg: Dict[str, Any]) -> None:
     if "mm_hessian_mode" in calc_cfg:
         calc_cfg["mm_hessian_mode"] = normalize_mm_hessian_mode(
             calc_cfg.get("mm_hessian_mode"),
-            mm_fd=bool(calc_cfg.get("mm_fd", True)),
+            mm_fd=calc_cfg.get("mm_fd"),
+            mm_backend=calc_cfg.get("mm_backend"),
         )
 
 

@@ -22,11 +22,22 @@ def normalize_hessian_calc_mode(value: Optional[str]) -> str:
 
 
 def normalize_mm_hessian_mode(
-    value: Optional[str], *, mm_fd: bool = True
+    value: Optional[str],
+    *,
+    mm_fd: Optional[bool] = None,
+    mm_backend: Optional[str] = None,
 ) -> str:
-    """Resolve the low-level MM Hessian policy."""
+    """Resolve the low-level MM Hessian policy.
+
+    An explicit ``mm_hessian_mode`` wins, then an explicit ``mm_fd``. With
+    neither set, hessian_ff uses its analytical Hessian and OpenMM, which has
+    no analytical Hessian, uses finite differences.
+    """
 
     if value is None:
+        if mm_fd is None:
+            backend = str(mm_backend or "hessian_ff").strip().lower()
+            return "finite_difference" if backend == "openmm" else "analytical"
         return "finite_difference" if bool(mm_fd) else "analytical"
     text = str(value).strip().casefold().replace("-", "_")
     canonical = {

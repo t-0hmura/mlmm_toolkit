@@ -232,7 +232,8 @@ def _potential_identity(calc_cfg: Mapping) -> Dict[str, Any]:
         potential["uma_task_name"] = str(calc_cfg["uma_task_name"])
     effective_mm_mode = normalize_mm_hessian_mode(
         calc_cfg.get("mm_hessian_mode"),
-        mm_fd=bool(calc_cfg.get("mm_fd", True)),
+        mm_fd=calc_cfg.get("mm_fd"),
+        mm_backend=calc_cfg.get("mm_backend"),
     )
     potential["mm_hessian_mode"] = effective_mm_mode
     if effective_mm_mode == "finite_difference":

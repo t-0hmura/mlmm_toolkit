@@ -94,7 +94,7 @@ scaled（g-factor）のリンク原子では、`r_L = (1−g)·r_QM + g·r_MM` �
 
 MM のエンジンは `--mm-backend`（YAML では `calc.mm_backend`）で選べます。
 
-- **`hessian_ff`**（デフォルト）：mlmm-toolkit に同梱された、Amber parm7 の力場用の CPU 専用 MM エンジンです。結合、角度、二面角、不正二面角、Lennard-Jones、静電、CMAP の項を計算し、MM の Hessian を解析的に計算できます。MM の Hessian はデフォルトでは有限差分（`calc.mm_fd: true`）で、`calc.mm_fd: false` にすると `hessian_ff` の解析 Hessian を使います。C++ のカーネルは初回の使用時に自動でビルドされ、[C++20 のコンパイラ](installation.md)が要ります。MM を CPU で計算するので、GPU のメモリは ML 領域に使えます。
+- **`hessian_ff`**（デフォルト）：mlmm-toolkit に同梱された、Amber parm7 の力場用の CPU 専用 MM エンジンです。結合、角度、二面角、不正二面角、Lennard-Jones、静電、CMAP の項を計算し、MM の Hessian を解析的に計算できます。MM の Hessian はデフォルトでは解析的に計算し、`calc.mm_fd: true` にすると有限差分を使います。C++ のカーネルは初回の使用時に自動でビルドされ、[C++20 のコンパイラ](installation.md)が要ります。MM を CPU で計算するので、GPU のメモリは ML 領域に使えます。
 - **`openmm`**：CPU または CUDA で動く OpenMM で、Hessian は有限差分です。`hessian_ff` が対応していない力場を使うときや、ワークフローですでに OpenMM を使っているときに選んでください。`mm_backend` と `mm_device` の YAML の例と VRAM の兼ね合いは、[デバイス設定 & HPC セットアップ](device-hpc.md) にあります。
 
 一部の原子だけが動くときは、動く原子の Hessian のブロックを、固定した原子の行と列を 0 で埋めた全デカルト座標の形に広げることもできます（`return_partial_hessian=False` のとき）。

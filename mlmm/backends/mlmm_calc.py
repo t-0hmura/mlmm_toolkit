@@ -2299,7 +2299,7 @@ class MLMMCore:
         calc_factory: str = "get_calculator",
         dft_settings: Optional[Dict[str, Any]] = None,
         # MM settings
-        mm_fd: bool = True,
+        mm_fd: Optional[bool] = None,
         mm_hessian_mode: Optional[str] = None,
         mm_fd_dir: Optional[str] = None,
         mm_fd_delta: float = 1e-3,
@@ -2345,7 +2345,7 @@ class MLMMCore:
         # directory, file copy, topology preparation, or model allocation.
         hessian_calc_mode = normalize_hessian_calc_mode(hessian_calc_mode)
         mm_hessian_mode = normalize_mm_hessian_mode(
-            mm_hessian_mode, mm_fd=mm_fd
+            mm_hessian_mode, mm_fd=mm_fd, mm_backend=mm_backend
         )
         link_atom_method = normalize_link_atom_method(link_atom_method)
         if (
@@ -4230,7 +4230,7 @@ class mlmm(PySiCalc):
         calc_factory: str = "get_calculator",
         dft_settings: Optional[Dict[str, Any]] = None,
         # MM settings
-        mm_fd: bool = True,
+        mm_fd: Optional[bool] = None,
         mm_hessian_mode: Optional[str] = None,
         mm_fd_dir: Optional[str] = None,
         mm_fd_delta: float = 1e-3,

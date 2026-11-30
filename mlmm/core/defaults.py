@@ -117,9 +117,11 @@ MLMM_CALC_KW: Dict[str, Any] = {
     "mm_device": "cpu",
     "mm_cuda_idx": 0,
     "mm_threads": 16,
-    "mm_fd": True,
-    # None preserves the legacy boolean contract (true=finite difference,
-    # false=analytical). Algorithms that intentionally use only high-level
+    # None follows the MM backend: hessian_ff uses its analytical Hessian and
+    # OpenMM uses finite differences. true/false force finite differences or
+    # the analytical Hessian.
+    "mm_fd": None,
+    # None follows mm_fd. Algorithms that intentionally use only high-level
     # curvature set the explicit internal mode "none".
     "mm_hessian_mode": None,
     "mm_fd_dir": None,
