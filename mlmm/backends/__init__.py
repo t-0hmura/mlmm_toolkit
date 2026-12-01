@@ -83,7 +83,9 @@ def normalize_calculator_methods(calc_cfg: Dict[str, Any]) -> None:
         calc_cfg["link_atom_method"] = normalize_link_atom_method(
             calc_cfg.get("link_atom_method")
         )
-    if "mm_hessian_mode" in calc_cfg:
+    # An unset mode stays None: MLMMCore resolves it from mm_fd and the final
+    # mm_backend, which a CLI option may still change after this point.
+    if calc_cfg.get("mm_hessian_mode") is not None:
         calc_cfg["mm_hessian_mode"] = normalize_mm_hessian_mode(
             calc_cfg.get("mm_hessian_mode"),
             mm_fd=calc_cfg.get("mm_fd"),

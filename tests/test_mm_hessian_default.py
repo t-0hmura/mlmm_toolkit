@@ -68,7 +68,32 @@ def test_mm_hessian_mode_default_and_overrides(raw, mm_fd, mm_backend, expected)
 def test_yaml_normalisation_resolves_the_backend_default(overrides, expected) -> None:
     calc_cfg = {**MLMM_CALC_KW, **overrides}
     normalize_calculator_methods(calc_cfg)
-    assert calc_cfg["mm_hessian_mode"] == expected
+    # An unset mode is left for MLMMCore, which sees the final mm_backend.
+    assert calc_cfg["mm_hessian_mode"] is None
+    assert (
+        normalize_mm_hessian_mode(
+            calc_cfg["mm_hessian_mode"],
+            mm_fd=calc_cfg.get("mm_fd"),
+            mm_backend=calc_cfg.get("mm_backend"),
+        )
+        == expected
+    )
+
+
+def test_yaml_normalisation_does_not_fix_the_mode_before_the_cli_backend() -> None:
+    # v0.8.0 candidate b9925083 resolved None to "analytical" here, before
+    # --mm-backend openmm reached calc_cfg, and irc --mm-backend openmm stopped.
+    calc_cfg = dict(MLMM_CALC_KW)
+    normalize_calculator_methods(calc_cfg)
+    calc_cfg["mm_backend"] = "openmm"
+    assert (
+        normalize_mm_hessian_mode(
+            calc_cfg["mm_hessian_mode"],
+            mm_fd=calc_cfg.get("mm_fd"),
+            mm_backend=calc_cfg["mm_backend"],
+        )
+        == "finite_difference"
+    )
 
 
 def test_hessian_cache_identity_records_the_analytical_default() -> None:
