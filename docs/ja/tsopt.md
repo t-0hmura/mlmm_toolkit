@@ -84,7 +84,7 @@ mlmm tsopt -i ts_guess.pdb --parm7 real.parm7 --model-pdb ml_region.pdb \
 | 収束 | `[microiter] Converged!` または `[tsopt] Numerical optimization converged.` の後に `[tsopt] Wrote N final imaginary mode(s).`。n_imag ≥ 2 では `[tsopt] WARNING: Higher-order stationary point (n_imag=N). …` も出て、n_imag = 0 では `[tsopt] No imaginary mode detected. …` | final geometry、n_imag、虚振動モード | n_imag ≥ 1 なら IRC へ進み、n_imag = 0 なら IRC の前で止まる |
 | 力の最大値と RMS の条件を満たした後、エネルギーが変わらなくなって停止 | `[microiter] Stalled (energy plateau; not converged)` または `[tsopt] Stalled (energy plateau; not converged)`。n_imag = 1 なら続いて `[tsopt] Accepted the force-converged plateau after exact saddle validation.` | final geometry、n_imag、虚振動モード、`stopped_on_energy_plateau: true`。n_imag = 1 なら `optimization_status: converged` | n_imag = 1 なら IRC へ進み、それ以外は IRC の前で止まる |
 | `--max-cycles` に達して未収束 | `[microiter] Reached max macro iterations (M).` または `[tsopt] Reached max cycles (N/M).` | final geometry（Hessian なし） | IRC の前で止まる |
-| `--skip-final-freq` を付けて収束 | `[tsopt] WARNING: TS saddle-point order is not verified (--skip-final-freq).` | final geometry（Hessian なし） | 反応モードを確かめられないため、IRC の前で止まる |
+| `--skip-final-freq` を付けて収束 | `[tsopt] WARNING: Skipped post-convergence frequency analysis (--skip-final-freq). …`（Dimer 法では `[tsopt] WARNING: TS saddle-point order is not verified (--skip-final-freq).`） | final geometry | IRC の前で止まる |
 | 最後の Hessian の計算に失敗 | `[tsopt] ERROR: Terminal PHVA failed.` | final geometry と、`hessian_status: failed` とその理由 | 実行全体が止まる（終了コード 1） |
 
 n_imag は次のように読みます。
@@ -129,7 +129,7 @@ result_tsopt/
 ├─ final_geometry.pdb               # 同じ構造の PDB（B-factor が層を表す）
 ├─ vib/
 │  ├─ imag_01_-385.20cm-1_trj.xyz   # 虚振動モードごとのアニメーション
-│  └─ imag_01_-385.20cm-1.pdb       # 同じアニメーションの PDB
+│  └─ imag_01_-385.20cm-1.pdb       # 同じアニメーションの PDB（ファイル変換が有効な場合）
 ├─ optimization_all_trj.xyz         # 最適化の軌跡（--dump）
 ├─ optimization_all.pdb             # 同じ軌跡の PDB（--dump）
 ├─ .dimer_mode.dat                  # Dimer の今の方向（Dimer 法のとき）
@@ -166,7 +166,7 @@ ML/MM の計算コマンドに共通のオプションは {ref}`ML/MM の共通�
 | `--thresh` | プリセット | `baker` | 収束条件（`gau_loose`, `gau`, `gau_tight`, `gau_vtight`, `baker`, `never`） |
 | `--max-cycles` | 整数 | `100000` | 最適化サイクルの上限 |
 | `--stop-plateau/--no-stop-plateau` | フラグ | `True` | 力の最大値と RMS の条件を満たした後、エネルギーが変わらなくなったら（直近 50 サイクルの幅が 1e-4 hartree 未満）止め、Hessian を計算。n_imag = 1 なら収束とする |
-| `--skip-final-freq/--no-skip-final-freq` | フラグ | `False` | 収束後の最後の Hessian を省く |
+| `--skip-final-freq/--no-skip-final-freq` | フラグ | `False` | 収束後の振動解析と振動モードの出力を省く |
 | `--read-hess` | パス | `None` | Hessian を計算せず `.npy` ファイルから読んで開始（Cartesian、Hartree/bohr²、全原子、可動原子だけ、または Hessian の計算に入る原子だけ） |
 | `--dump-hess` | パス | `None` | final geometry の Hessian を `.npy` ファイルに保存（`freq`・`tsopt`・`irc` の `--read-hess` 用）。最後の Hessian を計算したときだけ書く |
 | `--precision` | `tf32` / `fp32` / `fp64` | バックエンドごと（`uma`: `fp32`、`orb`・`mace`: `fp64`） | バックエンドの精度。`mace` と `aimnet2` は `tf32` を、`aimnet2` は `fp64` を受け付けない（{ref}`MLIP バックエンド: 精度 <ja-precision>` を参照） |
@@ -209,8 +209,8 @@ ML/MM の計算コマンドに共通のオプションは {ref}`ML/MM の共通�
 * **そのほかの RS-P-RFO の設定**: `trust_norm: max_atom` はステップ全体ではなく原子ごとの変位を制限し（Cartesian 座標だけ）、`hessian_update: ts_bfgs` は Bofill の代わりに TS-BFGS で Hessian を更新します。どちらも信頼半径は変えません。
 * **追加の探索は指定したときだけ**: 収束後は、n_imag が 1 でなくても、自動では追加の探索をしません。`--flatten` を使うか、`rsirfo.saddle_recovery_max_cycles` を `0` より大きくしてください（デフォルト `0`）。後者では、厳密な Hessian に虚振動が無いとき、RS-P-RFO・RS-I-RFO・TRIM がエネルギーを上る向きにステップを進めます。
 * **併用できない組み合わせ**: `--skip-final-freq` と `--dump-hess`、2 以上の [`--uma-workers`](backends.md#ワーカーと-hessian-の計算方式)（MLIP の並列ワーカー数）と `--hessian-calc-mode Analytical`。
-* **`--skip-final-freq` と `--flatten`**: RS-P-RFO・RS-I-RFO・TRIM では、`--skip-final-freq` を付けると、最後の Hessian を使う `--flatten` も省かれます。
-* **`--read-hess` を RS-P-RFO・RS-I-RFO・TRIM で使う場合**: ファイルの Hessian が最初の厳密な Hessian の代わりになるので、`rsirfo.hessian_init` はデフォルトの `calc` のままにしてください。ほかの値ではエラーで止まります。
+* **`--skip-final-freq` と `--flatten`**: `--skip-final-freq` を指定しても、RS-P-RFO・RS-I-RFO・TRIM は `rsirfo.verify_saddle` が有効（既定）なら最適化中に鞍点を検証します。`--flatten` は省略します。プラトーで停止した場合は、振動解析と虚振動モードの出力を行い、`--flatten` も指定されていれば実行します。
+* **`--read-hess` を RS-P-RFO・RS-I-RFO・TRIM で使う場合**: ファイルの Hessian から最適化を始めるには、`rsirfo.hessian_init` を既定の `calc` にしてください。ほかの値ではエラーで止まります。鞍点の検証には、候補構造で計算した Hessian を使います。
 * **マイクロイテレーションの MM 緩和の収束条件**: `microiter.micro_thresh` で MM 緩和の収束条件を指定します。指定しないときはマクロステップと同じ条件を使います。各回の MM 緩和は、力の最大値と RMS がその条件を満たした時点で止めます。マクロステップを収束またはプラトー停止とみなす前に、すべての条件で MM 原子を緩和し、緩和後の構造でマクロステップの条件を確かめ直します。
 * **エネルギーの停滞とマイクロイテレーション**: `--stop-plateau` が見るのはマクロステップで、MM 緩和を止めることはありません。
 * **`--ref-mode` と固定原子**: `--ref-mode` は MEP から反応の方向を与えるだけで、固定境界の扱いは変えません。

@@ -89,6 +89,7 @@ def test_real_terminal_workflow_phva_scope_and_raw_order(tmp_path, monkeypatch, 
             h_analysis, geom.atomic_numbers, geom.cart_coords.reshape(-1, 3),
             active, torch.device("cpu"), tr_projection=geom.tr_projection,
             projection_info=projection, frequency_zero_cutoff_cm=DEFAULT_FREQUENCY_ZERO_CUTOFF_CM,
+            expand_modes=False,
         )
         # The optimizer's terminal record includes its configured analysis cutoff.
         projection["frequency_zero_cutoff_cm"] = DEFAULT_FREQUENCY_ZERO_CUTOFF_CM
@@ -112,7 +113,9 @@ def test_real_terminal_workflow_phva_scope_and_raw_order(tmp_path, monkeypatch, 
         return {"optimizer": optimizer, "converged": True, "cycles": 1,
                 "safeguards": {}, "micro_cycles": 0, "outcome": None}
 
-    def export_modes(_geom, frequencies, modes, *_args, **_kwargs):
+    def export_modes(_geom, frequencies, modes, *_args, active_atoms, **_kwargs):
+        assert active_atoms == final_atoms
+        assert modes.shape == (len(frequencies), 3 * len(final_atoms))
         exported.append((frequencies.copy(), modes.clone()))
         return 0  # file-writing boundary only; do not manufacture a verdict
 
@@ -196,7 +199,14 @@ def test_real_terminal_workflow_phva_scope_and_raw_order(tmp_path, monkeypatch, 
     frequencies, modes = exported[0]
     assert frequencies.size == 3 * len(final_atoms)
     assert np.count_nonzero(resolved_imaginary_mask(frequencies)) == expected_count
-    assert torch.count_nonzero(modes[:, dofs(final_frozen)]).item() == 0
+    final_dofs = dofs(final_atoms)
+    reference_freqs, reference_modes = tsopt._modes_from_Hact_embedded(
+        full_h[final_dofs][:, final_dofs], [1] * 6, x0, final_atoms,
+        torch.device("cpu"),
+    )
+    np.testing.assert_array_equal(frequencies, reference_freqs)
+    torch.testing.assert_close(modes, reference_modes[:, final_dofs], rtol=0, atol=0)
+    assert torch.count_nonzero(reference_modes[:, dofs(final_frozen)]).item() == 0
     geom = observed["geometry"]
     assert list(geom.freeze_atoms) == final_frozen
     np.testing.assert_array_equal(geom.cart_coords, x0)

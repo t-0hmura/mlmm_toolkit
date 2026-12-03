@@ -345,7 +345,8 @@ def _frequencies_cm_and_modes(H_t: torch.Tensor,
                               freeze_idx: Optional[List[int]] = None,
                               tr_projection: str = "constrained",
                               projection_info: Optional[dict] = None,
-                              frequency_zero_cutoff_cm: float = DEFAULT_FREQUENCY_ZERO_CUTOFF_CM) -> Tuple[np.ndarray, torch.Tensor]:
+                              frequency_zero_cutoff_cm: float = DEFAULT_FREQUENCY_ZERO_CUTOFF_CM,
+                              *, expand_modes: bool = True) -> Tuple[np.ndarray, torch.Tensor]:
     """
     Diagonalize a (possibly PHVA/active-subspace) TR-projected mass-weighted Hessian
     to obtain frequencies (cm^-1) and mass-weighted eigenvectors (modes).
@@ -367,7 +368,8 @@ def _frequencies_cm_and_modes(H_t: torch.Tensor,
 
     Returns:
       freqs_cm : (nmode,) numpy, all physical modes; negatives are imaginary
-      modes    : (nmode, 3N) torch (mass-weighted eigenvectors)
+      modes    : (nmode, 3N) torch (mass-weighted eigenvectors). With
+                 expand_modes=False, columns cover only the active DOFs.
     """
     with torch.no_grad():
         if H_t.dtype != torch.float64:
@@ -435,13 +437,7 @@ def _frequencies_cm_and_modes(H_t: torch.Tensor,
                     Vsub = lift.T @ Vsub  # (3N_act, nmode)
                     del lift
 
-                # Embed to full 3N (mass-weighted eigenvectors)
-                modes = torch.zeros((Vsub.shape[1], 3 * N), dtype=Vsub.dtype, device=Vsub.device)
-                mask_dof = torch.ones(3 * N, dtype=torch.bool, device=Vsub.device)
-                for i in frozen_set:
-                    mask_dof[3 * i:3 * i + 3] = False
-                modes[:, mask_dof] = Vsub.T
-                del Q, mask_dof
+                del Q
 
             else:
                 # --- Case A: Full Hessian (3N×3N) supplied ---
@@ -479,9 +475,16 @@ def _frequencies_cm_and_modes(H_t: torch.Tensor,
                     Vsub = lift.T @ Vsub  # (3N_act, nmode)
                     del lift
 
-                modes = torch.zeros((Vsub.shape[1], 3 * N), dtype=Vsub.dtype, device=Vsub.device)
-                modes[:, mask_dof] = Vsub.T  # (nmode, 3N_act) → place into active DOF
-                del Vsub, mask_dof, Q
+                del mask_dof, Q
+
+            modes = Vsub.T
+            if expand_modes and n_active < N:
+                full_modes = modes.new_zeros((modes.shape[0], 3 * N))
+                full_modes.reshape(modes.shape[0], N, 3)[:, active_idx, :] = (
+                    modes.reshape(modes.shape[0], n_active, 3)
+                )
+                modes = full_modes
+            del Vsub
 
         else:
             H_t, lift = _mw_projected_hessian(
@@ -519,12 +522,30 @@ def _frequencies_cm_and_modes(H_t: torch.Tensor,
         return freqs_cm, modes
 
 
+def _expand_mw_mode(
+    mode: torch.Tensor, n_atoms: int, active_atoms: Optional[Sequence[int]]
+) -> torch.Tensor:
+    """Embed one active-space eigenvector for a Cartesian consumer."""
+    if mode.numel() == 3 * n_atoms:
+        return mode
+    if active_atoms is None or mode.numel() != 3 * len(active_atoms):
+        raise ValueError("The active atoms do not match the vibrational mode.")
+    full = mode.new_zeros((n_atoms, 3))
+    full[list(active_atoms), :] = mode.reshape(-1, 3)
+    return full.reshape(-1)
+
+
 def _mw_mode_to_cart(mode_mw_3N_t: torch.Tensor,
-                     masses_au_t: torch.Tensor) -> np.ndarray:
+                     masses_au_t: torch.Tensor,
+                     *, active_dof_mask: Optional[torch.Tensor] = None) -> np.ndarray:
     """
-    Convert one mass-weighted eigenvector (3N,) to Cartesian (3N,) and L2-normalize.
+    Expand an active-space mode if needed, convert to Cartesian and L2-normalize.
     """
     with torch.no_grad():
+        if active_dof_mask is not None:
+            full_mode = mode_mw_3N_t.new_zeros(3 * masses_au_t.numel())
+            full_mode[active_dof_mask] = mode_mw_3N_t
+            mode_mw_3N_t = full_mode
         masses_amu_t = (masses_au_t / AMU2AU).to(dtype=mode_mw_3N_t.dtype, device=mode_mw_3N_t.device)
         m3 = torch.repeat_interleave(masses_amu_t, 3)
         v_cart = torch.sqrt(1.0 / m3) * mode_mw_3N_t

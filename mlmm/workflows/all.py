@@ -4845,9 +4845,9 @@ def _configure_all_help_visibility(command: click.Command) -> None:
     default=False,
     show_default=True,
     help=(
-        "Skip the final PHVA/frequency analysis in tsopt. The TS structure is "
-        "retained with unverified saddle order, and IRC and the later stages of "
-        "that segment are skipped; other segments continue."
+        "Skip post-convergence frequency analysis in tsopt. The optimizer's "
+        "saddle check still runs when enabled. When frequency analysis is skipped, "
+        "that segment stops before IRC and other segments continue."
     ),
 )
 @click.option("--tsopt-out-dir", type=click.Path(path_type=Path, file_okay=False), default=None,

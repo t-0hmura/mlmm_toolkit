@@ -107,7 +107,7 @@ A successful TS optimization gives one imaginary mode along the reaction coordin
 | Converged, n_imag = 1 (also after a plateau stop) | Runs IRC and optimizes both IRC ends. |
 | Converged, n_imag ≥ 2 | Warns, then runs IRC along the imaginary mode that best matches the MEP direction (the lowest one when none matches). The result is `partial`. |
 | Converged, n_imag = 0 | Stops before IRC. |
-| Not converged (cycle limit), stopped on an energy plateau with n_imag ≠ 1, or the final Hessian skipped with `--skip-final-freq` | Stops before IRC. |
+| Not converged (cycle limit), stopped on an energy plateau with n_imag ≠ 1, or frequency analysis skipped with `--skip-final-freq` | Stops before IRC. |
 | The final Hessian fails with an error | Stops the whole run (`execution_status` `failed`, exit 1); no later segment is processed. |
 
 The full table of how a TS optimization can end is in [`tsopt` → Reading the TS result](tsopt.md#reading-the-ts-result).

@@ -54,6 +54,7 @@ def _run_opt(tmp_path, monkeypatch, *, max_cycles, runs, imag_counts):
         return torch.zeros(size, size), 0.0
 
     def fake_modes(hessian, *_args, **_kwargs):
+        assert _kwargs["expand_modes"] is False
         n_imag = next(imag_counts)
         freqs = np.array([-300.0] * n_imag + [300.0] * (hessian.shape[0] - n_imag))
         return freqs, torch.zeros(freqs.size, hessian.shape[0])

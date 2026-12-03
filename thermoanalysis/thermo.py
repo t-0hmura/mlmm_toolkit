@@ -604,11 +604,16 @@ def vibrational_energy(temperature: float, frequencies: NDArray[np.float64]) -> 
     U_vib
         Vibrational energy in Hartree / particle.
     """
-    vib_temperatures = PLANCK * frequencies / KB
-    U_vib = KBAU * np.sum(
-        vib_temperatures * (1 / 2 + 1 / (np.exp(vib_temperatures / temperature) - 1))
-    )
+    x = (PLANCK / KB / temperature) * frequencies
+    U_vib = KBAU * temperature * np.sum(0.5 * x + _harmonic_occupation_energy(x))
     return U_vib
+
+
+def _harmonic_occupation_energy(x):
+    """Return x / (exp(x) - 1), including its limit at zero."""
+    return np.divide(
+        x * np.exp(-x), -np.expm1(-x), out=np.ones_like(x), where=x != 0
+    )
 
 
 def harmonic_vibrational_entropies(
@@ -634,12 +639,14 @@ def harmonic_vibrational_entropies(
         Array containing vibrational entropies in Hartree / (particle * K).
     """
 
-    # As given in [1].
-    vib_temps = frequencies * PLANCK / KB
-    S_vibs = KBAU * (
-        (vib_temps / temperature) / (np.exp(vib_temps / temperature) - 1)
-        - np.log(1 - np.exp(-vib_temps / temperature))
-    )
+    scale = PLANCK / KB / temperature
+    x = scale * frequencies
+    # When x is too small to represent accurately, log(x) = log(nu) + log(scale).
+    log_denominator = np.empty_like(x)
+    small = x < np.finfo(x.dtype).tiny
+    log_denominator[small] = np.log(frequencies[small]) + np.log(scale)
+    log_denominator[~small] = np.log(-np.expm1(-x[~small]))
+    S_vibs = KBAU * (_harmonic_occupation_energy(x) - log_denominator)
     return S_vibs
 
 

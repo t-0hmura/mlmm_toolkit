@@ -71,7 +71,7 @@ class TRIM(TSHessianOptimizer):
         gradient, step = self.validate_terminal_step_basis(gradient, step)
         step = self.apply_saddle_recovery_step(step)
         self.predicted_energy_changes.append(
-            self.quadratic_model(gradient, as_numpy(self.cur_H), step)
+            self.quadratic_model(gradient, self.cur_H, step)
         )
 
         # Expand the step back to full-coord space when the active subspace is in

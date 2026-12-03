@@ -133,7 +133,8 @@ def test_minimum_phva_respects_ordered_partial_hessian_metadata(backend):
         else opt.cur_H
     )
     np.testing.assert_array_equal(physical_hessian, ordered_hessian)
+    assert actual_modes.shape == (len(actual_frequencies), 6)
     actual_negative = actual_modes[0].detach().cpu().numpy()
-    expected_negative = expected_modes[0].detach().cpu().numpy()
+    expected_negative = expected_modes[0, [0, 1, 2, 6, 7, 8]].detach().cpu().numpy()
     assert abs(actual_negative @ expected_negative) == pytest.approx(1.)
     np.testing.assert_array_equal(geom.within_partial_hessian["active_atoms"], [2, 0])

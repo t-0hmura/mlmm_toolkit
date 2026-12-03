@@ -56,6 +56,7 @@ class TSHessianOptimizer(HessianOptimizer):
         saddle_recovery_max_cycles: int = 0,
         max_higher_order_checks: int = 3,
         flatten_enabled: bool = False,
+        initial_hessian_is_guess: bool = False,
         **kwargs,
     ) -> None:
         """Baseclass for transition state optimizers utilizing Hessian information.
@@ -91,6 +92,8 @@ class TSHessianOptimizer(HessianOptimizer):
             a model Hessian.
         hessian_init
             Type of initial model Hessian.
+        initial_hessian_is_guess
+            Treat a preloaded Cartesian Hessian as an initial model only.
         hessian_update
             Type of Hessian update. Defaults to BFGS for minimizations and Bofill
             for saddle point searches.
@@ -266,6 +269,7 @@ class TSHessianOptimizer(HessianOptimizer):
         if self.saddle_recovery_max_cycles < 0:
             raise ValueError("saddle_recovery_max_cycles must be non-negative")
         self.flatten_enabled = bool(flatten_enabled)
+        self.initial_hessian_is_guess = initial_hessian_is_guess
         self.max_higher_order_checks = int(max_higher_order_checks)
         if self.max_higher_order_checks < 1:
             raise ValueError("max_higher_order_checks must be at least 1")
@@ -336,6 +340,11 @@ class TSHessianOptimizer(HessianOptimizer):
 
         # Calculate/set initial hessian
         super().prepare_opt(*args, **kwargs)
+        if self.initial_hessian_is_guess:
+            # The optimizer owns the seed now. A calculator result is required
+            # for an exact saddle check, even at the starting geometry.
+            self.geometry.cart_hessian = None
+            self.initial_hessian_is_guess = False
 
         # Assume a guess hessian when not calculated. This hessian has to be
         # modified according to the assumed reaction coordinates.
@@ -666,14 +675,22 @@ class TSHessianOptimizer(HessianOptimizer):
 
 
     def _recovery_mode_from_mw(self, modes, mode_index):
-        """Convert a full mass-weighted vibration to active Cartesian DOFs."""
+        """Convert one mass-weighted vibration to active Cartesian DOFs."""
         if modes is None or len(modes) == 0:
             return None
 
         from pysisyphus.constants import AMU2AU
-        from pysisyphus.normal_modes import _mw_mode_to_cart, _safe_masses_amu
+        from pysisyphus.normal_modes import (
+            _expand_mw_mode, _mw_mode_to_cart, _safe_masses_amu,
+        )
 
-        mode_mw = modes[int(mode_index)]
+        projection_info = getattr(self, "_last_rigid_projection_info", None) or {}
+
+        mode_mw = _expand_mw_mode(
+            modes[int(mode_index)],
+            len(self.geometry.atomic_numbers),
+            projection_info.get("active_atoms"),
+        )
         masses_au = torch.as_tensor(
             _safe_masses_amu(self.geometry.atomic_numbers) * AMU2AU,
             dtype=mode_mw.dtype,

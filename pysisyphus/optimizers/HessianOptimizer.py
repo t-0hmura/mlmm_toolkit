@@ -37,7 +37,7 @@ import torch
 # torch-specific ops (`index_select`, `matmul`, `.clone()`) keep their inline
 # isinstance branches because the corresponding numpy code is structurally
 # different, not just a different module.
-from pysisyphus._array import get_xp, active_square, as_numpy
+from pysisyphus._array import get_xp, active_square, as_numpy, to_xp
 
 def dummy_hessian_update(H, dx, dg):
     if isinstance(H, torch.Tensor):
@@ -1182,7 +1182,7 @@ class HessianOptimizer(Optimizer):
         small_inds = get_xp(eigvals).abs(eigvals) < self.small_eigval_thresh
         eigvals = eigvals[~small_inds]
         eigvecs = eigvecs[:, ~small_inds]
-        small_num = sum(small_inds)
+        small_num = int(get_xp(small_inds).count_nonzero(small_inds))
         self.log(
             f"Found {small_num} small eigenvalues in Hessian. Removed "
             "corresponding eigenvalues and eigenvectors."
@@ -1419,6 +1419,7 @@ class HessianOptimizer(Optimizer):
                 self.geometry, "tr_projection", DEFAULT_TR_PROJECTION
             ),
             projection_info=projection_info,
+            expand_modes=False,
             frequency_zero_cutoff_cm=getattr(
                 self, "saddle_imaginary_threshold_cm", DEFAULT_FREQUENCY_ZERO_CUTOFF_CM
             ),
@@ -1754,18 +1755,28 @@ class HessianOptimizer(Optimizer):
         return finish(-g / (base + result.root))
 
     @staticmethod
-    def quadratic_model(gradient, hessian, step):
-        if isinstance(gradient, torch.Tensor):
-            step = torch.tensor(step, device=gradient.device, dtype=gradient.dtype)
-            return (step @ gradient + 0.5 * step @ hessian @ step).cpu().numpy()
+    def _model_energy_change(gradient, hessian, step, *, rational):
+        if isinstance(hessian, torch.Tensor):
+            gradient = to_xp(gradient, hessian)
+            step = to_xp(step, hessian).reshape(-1)
         else:
-            step = np.asarray(step).ravel()
-            return step.dot(gradient) + 0.5 * step.dot(hessian).dot(step)
+            gradient = as_numpy(gradient)
+            step = as_numpy(step).reshape(-1)
+        prediction = step @ gradient + 0.5 * step @ hessian @ step
+        if rational:
+            prediction = prediction / (1.0 + step @ step)
+        return float(prediction)
+
+    @staticmethod
+    def quadratic_model(gradient, hessian, step):
+        return HessianOptimizer._model_energy_change(
+            gradient, hessian, step, rational=False
+        )
 
     @staticmethod
     def rfo_model(gradient, hessian, step):
-        return HessianOptimizer.quadratic_model(gradient, hessian, step) / (
-            1 + step.dot(step)
+        return HessianOptimizer._model_energy_change(
+            gradient, hessian, step, rational=True
         )
 
     def get_step_func(self, eigvals, gradient, grad_rms_thresh=1e-2):

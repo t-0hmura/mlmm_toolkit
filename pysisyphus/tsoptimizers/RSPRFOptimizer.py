@@ -433,7 +433,7 @@ class RSPRFOptimizer(TSHessianOptimizer):
             # Bound the actual combined Cartesian proposal before prediction.
             step = self._bound_to_trust_radius(step, label="combined RS-PRFO step")
         prediction = self.quadratic_model if image_step else self.rfo_model
-        self.predicted_energy_changes.append(prediction(gradient, as_numpy(self.cur_H), step))
+        self.predicted_energy_changes.append(prediction(gradient, self.cur_H, step))
 
         self.log("")
         step = self.full_from_active(step)

@@ -172,15 +172,14 @@ class Dimer(Calculator):
         self.gaussians = list()
 
         # Set dimer direction if given
-        self.N_raw = N_raw
-        if self.N_raw is not None:
+        self.N_raw = None
+        if N_raw is not None:
             msg = "Setting initial orientation from given 'N_raw'"
-            if isinstance(self.N_raw, str) and Path(self.N_raw).exists():
-                fn = self.N_raw
-                self.N_raw = np.loadtxt(fn)
-                msg = f"Read initial orientation from file '{fn}'"
-                N_raw = self.N_raw.copy()
+            if isinstance(N_raw, str) and Path(N_raw).exists():
+                msg = f"Read initial orientation from file '{N_raw}'"
+                N_raw = np.loadtxt(N_raw)
             self.N = N_raw
+            self.N_raw = self.N.copy()
             self.log(msg)
         self.N_init = None
 
@@ -764,17 +763,14 @@ class Dimer(Calculator):
         # Now we (have an updated self.N and) can do the force projections
         N = self.N
         # self.log(f"Orientation N:\n\t{N}")
-        # Save orientation N in human-readable format, aka _trj.xyz
-        # file in Angstrom.
+        # Save the orientation trajectory in Å and the raw direction in bohr.
         if self.write_orientations:
             trj_str = get_tangent_trj_str(atoms, coords, N)
             trj_fn = self.make_fn("N_trj.xyz")
             with open(trj_fn, "w") as handle:
                 handle.write(trj_str)
             self.log(f"Wrote current orientation trajectory to '{trj_fn}'")
-        # Always save orientation in Bohr
-        N_fn = self.make_fn("N")
-        np.savetxt(N_fn, N)
+            np.savetxt(self.make_fn("N"), N)
 
         energy = self.energy0
         self.log(f"\tenergy={self.energy0:.8f} au")

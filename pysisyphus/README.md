@@ -22,19 +22,19 @@ The bundled fork keeps these divergences explicit in the table below so future u
 | file | divergence | rule |
 |------|------------|------|
 | `pysisyphus/Geometry.py`, `pysisyphus/tr_projection.py` | ordered full/active PHVA metadata, non-mutating normal modes, and constrained rigid-null projection | frozen-boundary vibrational physics |
-| `pysisyphus/normal_modes.py` | constrained-complement and active-block normal-mode analysis with retained-root metadata | frozen-boundary PHVA reporting |
+| `pysisyphus/normal_modes.py` | constrained-complement and active-block normal-mode analysis with retained-root metadata and compact output for selected-mode export | frozen-boundary PHVA reporting |
 | `pysisyphus/irc/IRC.py` | initial displacement projects only the chosen mode, contracted-ML-macro path, constrained rigid-null treatment, and CPU stash of `forward_mw_hessian`; opt-in PSD convergence guard | freq-stage VRAM invariant, OOM bugfix |
 | `pysisyphus/irc/DWI.py` | one Hessian-vector product per Taylor expansion for energy and gradient | IRC corrector cost |
 | `pysisyphus/optimizers/Optimizer.py`, `LBFGS.py`, `RFOptimizer.py` | atomic coordinate/history rollback and uphill-trial rejection for minimizers; progress-table convergence marks only for the criteria the preset checks; trajectory includes the final geometry when the cycle budget is exhausted | optimizer state integrity |
-| `pysisyphus/optimizers/HessianOptimizer.py` | rho-band trust updates, multistep TS-BFGS, weighted trust, rejected-trial rollback, and torch/numpy dispatch | TSopt step-control / trust radius |
+| `pysisyphus/optimizers/HessianOptimizer.py` | rho-band trust updates, multistep TS-BFGS, weighted trust, rejected-trial rollback, and torch/numpy dispatch, including vectorized eigenvalue counting and on-device energy prediction | TSopt step-control / trust radius |
 | `pysisyphus/optimizers/hessian_updates.py` | device-resident rank-two `bofill_update`, in-place application where ownership permits, and opt-in CPU offload; `multistep_ts_bfgs_update` helper; re-exports `_outer / _dot` from `_array` shim | bounded device memory with explicit fallback |
 | `pysisyphus/optimizers/restrict_step.py` | `per_coord_type_weights` + `weighted_max_internal_step` helpers | weighted L∞ trust check |
 | `pysisyphus/optimizers/gdiis.py` | `get_xp`-based torch/numpy dispatch (xp.linalg.norm / xp.sum) | torch/numpy backend share |
-| `pysisyphus/calculators/Dimer.py` | frozen/rigid-basis projection and per-instance deterministic random state | constrained Dimer invariants |
+| `pysisyphus/calculators/Dimer.py` | frozen/rigid-basis projection and per-instance deterministic random state, normalized seed directions, and optional per-evaluation direction files | constrained Dimer invariants |
 | `pysisyphus/cos/ChainOfStates.py` | safe tangent normalization, geometric fallback for equal-energy neighbours, and no energy lookup for inactive climbing | finite COS tangent invariant |
 | `pysisyphus/cos/GrowingString.py` | constant Cartesian components bypass cubic fitting; retain only the perpendicular forces used to decide whether to grow an image | string reparametrization, bounded force history |
 | `pysisyphus/modefollow/lanczos.py` | reuse the cached base gradient at matching coordinates | Lanczos tangent |
-| `pysisyphus/tsoptimizers/{TSHessianOptimizer,RSIRFOptimizer,RSPRFOptimizer,TRIM}.py` | restricted-step root following with a cancellation-free Eq. 18 alpha derivative, a 1e-9 relative round-off allowance when `RSPRFOptimizer` checks the Cartesian combined step against the trust radius, exact PHVA saddle-order validation, optional path-mode guidance, and ONIOM macro/micro step control | tsopt convergence + CHEMISTRY-RULE:3 |
+| `pysisyphus/tsoptimizers/{TSHessianOptimizer,RSIRFOptimizer,RSPRFOptimizer,TRIM}.py` | restricted-step root following with a cancellation-free Eq. 18 alpha derivative, a 1e-9 relative round-off allowance when `RSPRFOptimizer` checks the Cartesian combined step against the trust radius, exact PHVA saddle-order validation, optional path-mode guidance, and ONIOM macro/micro step control; RS-I-RFO reuses Hessian eigenpairs for the image step | tsopt convergence + CHEMISTRY-RULE:3 |
 | `pysisyphus/_array.py` | torch/numpy backend dispatch shim (`get_xp`, `_outer`, `_dot`, `_eigh`, `as_numpy`, `to_xp`) | used by `hessian_updates.py` + `HessianOptimizer.py` + `gdiis.py` |
 
 

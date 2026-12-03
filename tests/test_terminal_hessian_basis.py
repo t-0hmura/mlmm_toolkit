@@ -1,4 +1,6 @@
 """Terminal Hessian metadata must not reinterpret an existing TS proposal."""
+import importlib
+
 import numpy as np
 import pytest
 import torch
@@ -137,6 +139,14 @@ def test_terminal_same_size_map_retains_physical_proposal_and_prediction(
         )
 
     monkeypatch.setattr(optimizer, "validate_terminal_saddle_for_step", refresh)
+    module = importlib.import_module(cls.__module__)
+
+    def as_numpy_without_prediction_hessian(array):
+        assert not isinstance(array, torch.Tensor) or array is not optimizer.cur_H
+        return as_numpy(array)
+
+    if cls in (RSPRFOptimizer, TRIM):
+        monkeypatch.setattr(module, "as_numpy", as_numpy_without_prediction_hessian)
     returned = optimizer.optimize()
     assert len(proposals) == 1
     assert np.count_nonzero(proposals[0]) == 6

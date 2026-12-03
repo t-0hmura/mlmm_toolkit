@@ -10,7 +10,7 @@ The bundled fork carries a small but important divergence from upstream that bre
 
 - **`QCData.py` branding / IO diff** — the bundled file emits output identifiers and quantum-chemistry data format expected by `mlmm/workflows/freq.py` (PHVA + UMA active-block partial Hessian consumer, chemistry-rule #6). Upstream's signatures do not match.
 
-The rest of the package (`thermo.py`, `config.py`, `constants.py`) is close to upstream but rebuilt against the bundled `pysisyphus/` fork's unit conventions and the ONIOM partition-function conventions used by `mlmm`.
+The rest of the package (`thermo.py`, `config.py`, `constants.py`) is close to upstream but rebuilt against the bundled `pysisyphus/` fork's unit conventions and the ONIOM partition-function conventions used by `mlmm`. The harmonic terms in `thermo.py` use stable expressions at very small positive frequencies.
 
 ## Divergent files (do NOT replace with upstream)
 

@@ -546,7 +546,7 @@ hessian_dimer:
    bias_translation: false # 並進探索のバイアス
    bias_gaussian_dot: 0.1 # ガウスバイアスの内積
    seed: null # 回転の乱数シード
-   write_orientations: false # 回転方向の書き出し（明示的な true も可）
+   write_orientations: false # 力の評価ごとに Dimer の方向を出力
    forward_hessian: true # Hessianの前方伝搬
  lbfgs:
    # lbfgs セクションと同じキー

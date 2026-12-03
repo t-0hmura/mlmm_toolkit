@@ -49,6 +49,15 @@ def test_frequency_cli_retains_soft_modes_and_thermal_input(tmp_path, monkeypatc
         ml_indices=list(range(5)), hess_mm_indices=[], movable_mm_indices=[],
         frozen_layer_indices=[],
     ))
+
+    analyze = workflow._frequencies_cm_and_modes
+
+    def compact_analysis(*args, **kwargs):
+        frequencies, modes = analyze(*args, **kwargs)
+        assert modes.shape == (6, 6)
+        return frequencies, modes
+
+    monkeypatch.setattr(workflow, "_frequencies_cm_and_modes", compact_analysis)
     cache = importlib.import_module("mlmm.io.hessian_cache")
     monkeypatch.setattr(cache, "load_matching", lambda *args, **kwargs: None)
     thermal_module = importlib.import_module("thermoanalysis.thermo")
