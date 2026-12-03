@@ -15,6 +15,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/).
 ### Fixed
 
 - `mlmm all -b dft` writes only calculator keys to the child `calc.dft`, so the child stages no longer stop on unknown keys.
+- MM-only micro steps evaluate the MM system once per step instead of twice (a regression since v0.3.3).
+- The `hessian_ff` native kernels release the Python GIL, so the ML (GPU) and MM (CPU) evaluations run in parallel as documented.
+- Microiteration TS optimization prints the `[hessian] Completed` lines of the verification Hessian again; they had been buffered and never printed since v0.3.3.
+- Microiteration TS optimization reuses the ML high-level Hessian of the verification step in the final frequency analysis at the same geometry instead of computing it again (a duplicate since v0.3.5). Results are unchanged.
+- With fairchem-core 2.26, the opt-in analytical UMA Hessian returned an all-zero ML block without an error. It now keeps the autograd graph; if the predictor still returns an energy without one, the run stops and suggests `--hessian-calc-mode FiniteDifference`. The default finite-difference Hessian was not affected.
 
 ## [0.7.0] — 2026-11-09
 
