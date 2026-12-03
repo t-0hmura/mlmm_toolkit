@@ -278,7 +278,7 @@ opt:
  converge_to_geom_rms_thresh: 0.05 # 参照ジオメトリへの収束 RMS 閾値
  overachieve_factor: 0.0 # 0.0 で無効。正の値では力が閾値/係数を下回ると step 基準なしで収束（baker では不使用）
  check_eigval_structure: false # Hessian固有値構造の検証
- energy_plateau: false # opt-in（--stop-plateau）: エネルギーが停滞したら stalled として停止 (収束扱いにはしない)
+ energy_plateau: false # 最小化では opt-in（--stop-plateau。TS 最適化は下記）: エネルギーが停滞したら stalled として停止 (収束扱いにはしない)
  energy_plateau_thresh: 1.0e-4 # エネルギー変動許容幅 au（約 0.06 kcal/mol）
  energy_plateau_window: 50 # プラトー判定に用いる直近ステップ数
  line_search: true # ラインサーチを有効化
@@ -302,11 +302,13 @@ opt:
 
 ほかのプリセットでは、`overachieve_factor` を 0 より大きくすると、`max(force)` と `rms(force)` がともに `閾値 / overachieve_factor` を下回った時点で、ステップの条件を満たしていなくても収束とします。デフォルトは `0.0`（無効）で、`baker` では使いません。
 
-**エネルギープラトー停止（opt-in、デフォルト無効）:**
+**エネルギープラトー停止（最小化では opt-in、デフォルト無効）:**
 
-`energy_plateau` のデフォルトは `false` です。`opt` / `tsopt` / `all` の `--stop-plateau` で有効化し、`--stop-plateau-thresh` / `--stop-plateau-window` が上記の 2 つの値を設定します。有効時、直近 `energy_plateau_window` ステップのエネルギー範囲 `max(E) - min(E)` が `energy_plateau_thresh` を下回ると、オプティマイザを `optimization_status: "stalled"` で停止します。
+`energy_plateau` のデフォルトは `false` です。`opt` / `all` の `--stop-plateau` で有効化し（`all` では端点の最適化）、`--stop-plateau-thresh` / `--stop-plateau-window` が上記の 2 つの値を設定します。有効時、直近 `energy_plateau_window` ステップのエネルギー範囲 `max(E) - min(E)` が `energy_plateau_thresh` を下回ると、オプティマイザを `optimization_status: "stalled"` で停止します。
 
-MLIP の力のノイズで力が収束閾値を下回らないとき、サイクルを節約できます。ただしエネルギーの平坦化は停留点の証拠ではないため、この停止は明示的に指定したときだけ働き、実行の実質的な上限は常に `max_cycles` です。
+MLIP の力のノイズで力が収束閾値を下回らないとき、サイクルを節約できます。ただしエネルギーの平坦化は停留点の証拠ではないため、最小化でのこの停止は明示的に指定したときだけ働き、実行の実質的な上限は常に `max_cycles` です。
+
+TS 最適化ではこの停止がデフォルトで有効です（`rsirfo.energy_plateau` と `hessian_dimer.lbfgs.energy_plateau` が `true`。`--no-stop-plateau` で無効化）。ただし止まるのは力の最大値と RMS の条件を満たした後だけです。その後、最後の Hessian で虚振動の数を数え、ちょうど 1 つなら収束と報告し、それ以外は `stalled` とします。
 
 GSM・DMF などの chain-of-states 最適化と、`--microiter` の MM 緩和では、プラトー判定を行いません。MM 緩和で止めると周辺環境が緩和されないまま終わるためです。`microiter.micro_max_cycles` は MM 緩和の回数上限で、通常は収束した時点で終了します。
 
@@ -382,6 +384,7 @@ microiter:
 - `opt --opt-mode hess` と、すべての Hessian TS mode（`hess`, `rsirfo`, `rsprfo`, `trim`）で使用可能
 - ML 原子を固定したまま、L-BFGS で MM 領域の力を最小化します
 - `micro_thresh` には `opt.thresh` と同じプリセットを書けます。`null` か省略のときは、マクロステップと同じ閾値を使います。
+- 各回の MM 緩和は、`micro_thresh` の力の最大値と RMS の条件を満たした時点で止めます。マクロステップが収束条件を満たすと、`micro_thresh` のすべての条件で MM 領域を緩和し、マクロステップの条件を確かめ直します。
 
 ---
 

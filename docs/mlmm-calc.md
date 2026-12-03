@@ -81,7 +81,9 @@ relax the MM environment once, then repeat until converged:
 | **Calculator** | Full ONIOM (`E_MM(real) + E_ML(model) − E_MM(model)`) | MM force field only (`E_MM(real)`) |
 | **Coordinates optimized** | ML atoms + MM parents of link atoms | Movable MM atoms other than the MM parents of link atoms |
 | **Optimizer** | `opt`: RFO from an exact Hessian, updated by TS-BFGS; `tsopt`: the selected Hessian TS optimizer | L-BFGS (no Hessian, started fresh at every micro step) |
-| **Convergence** | `--thresh` (default `gau` in `opt`, `baker` in `tsopt`) | `microiter.micro_thresh` (default: same as `--thresh`) |
+| **Convergence** | `--thresh` (default `gau` in `opt`, `baker` in `tsopt`) | Max and RMS force of `microiter.micro_thresh` (default: same as `--thresh`) |
+
+When a macro step meets its convergence criteria, the MM atoms are relaxed again with every criterion of `microiter.micro_thresh`, and the macro criteria are checked at the relaxed geometry; if they no longer hold, the macro steps continue.
 
 Microiteration is controlled by `--microiter/--no-microiter` (default: on). It runs in `opt --opt-mode hess` and in the Hessian TS modes of `tsopt` (`hess`, `rsirfo`, `rsprfo`, `trim`); `tsopt` uses `hess` by default. The micro-step keys are listed under [`microiter`](yaml-reference.md#microiter) in the YAML Reference.
 

@@ -104,10 +104,10 @@ A successful TS optimization gives one imaginary mode along the reaction coordin
 
 | TS result | What `all` does |
 | --- | --- |
-| Converged, n_imag = 1 | Runs IRC and optimizes both IRC ends. |
+| Converged, n_imag = 1 (also after a plateau stop) | Runs IRC and optimizes both IRC ends. |
 | Converged, n_imag ≥ 2 | Warns, then runs IRC along the imaginary mode that best matches the MEP direction (the lowest one when none matches). The result is `partial`. |
 | Converged, n_imag = 0 | Stops before IRC. |
-| Not converged (cycle limit or `--stop-plateau`), or the final Hessian skipped with `--skip-final-freq` | Stops before IRC. |
+| Not converged (cycle limit), stopped on an energy plateau with n_imag ≠ 1, or the final Hessian skipped with `--skip-final-freq` | Stops before IRC. |
 | The final Hessian fails with an error | Stops the whole run (`execution_status` `failed`, exit 1); no later segment is processed. |
 
 The full table of how a TS optimization can end is in [`tsopt` → Reading the TS result](tsopt.md#reading-the-ts-result).
@@ -214,7 +214,7 @@ The number in a TS label of the diagrams (TS1, TS2, ...) is the number of its se
 | `--opt-mode-post` | `grad` / `hess` | `hess` (or `--opt-mode` when that is given) | Optimizer for the TS and the endpoints after IRC: `grad` = Dimer for the TS and L-BFGS for the endpoints, `hess` = RS-P-RFO for the TS and RFO for the endpoints |
 | `--preopt/--no-preopt` | flag | `True` | Optimize the input structures before the scan and the MEP search |
 | `--flatten/--no-flatten` | flag | `False` | Remove extra imaginary modes left after the TS optimization |
-| `--stop-plateau/--no-stop-plateau` | flag | `False` | Stop an optimization when the energy stops changing before convergence; the run is reported as stalled, not converged. The MM micro-iterations are not stopped this way |
+| `--stop-plateau/--no-stop-plateau` | flag | `True` for the TS, `False` for the endpoints | Stop an optimization when the energy stops changing. The TS optimization stops only after both force criteria (max and RMS) are met, and goes on to IRC when the final Hessian has one imaginary mode. An endpoint optimization stopped this way is reported as stalled, not converged. The MM micro-iterations are not stopped this way |
 | `--tsopt-max-cycles` | integer | `100000` | Cycle limit of the TS optimization |
 | `--resume/--no-resume` | flag | `False` | Resume from the first unfinished segment using the saved MEP |
 | `--resume-segment` | integer | `None` | Redo the post-processing from segment N, reusing the MEP in `--out-dir` (example 4) |
@@ -235,6 +235,7 @@ For every option, run `mlmm all --help-advanced` or see the [generated CLI refer
 * **`summary.log` in TS-only mode**: [1] is the TS and IRC overview, and [2] comes from the optimized TS and endpoints.
 * **When a segment stops before IRC**: that segment gets no IRC or later stage and its TS files stay in `segments/seg_NN/ts/`. The other segments are still post-processed. `summary.json` keeps the first stop in `pipeline_stop` and lists every stopped segment in `stopped_segments`. `irc_plot_all.png` is drawn only when every segment has an IRC.
 * **Endpoint optimizations**: if one endpoint optimization does not converge, that segment skips the frequency and DFT stages, the result is `partial`, and the other segments are still post-processed; `segments/seg_NN/endpoint_opt/` is kept for inspection. If an endpoint optimization fails with an error, the error is written to `segments/seg_NN/endpoint_opt/failure.json`, and that segment stops before the frequency and DFT stages; the TS and IRC structures are kept.
+* **Starting Hessian of the endpoint optimizations**: with `--opt-mode-post hess` (the default), the RFO of each endpoint starts from the Hessian that the IRC updated at that end. This applies when the IRC branch converged or stopped because its predictor reached its step limit; a branch stopped by its predictor is still reported as not converged. The Hessian is used only while the ML atoms and the MM parents of link atoms are at the IRC end; the MM relaxation of microiteration does not move them.
 * **Thermochemistry file**: with `--thermo`, `thermoanalysis.yaml` is kept even under `--no-dump`, because `all` reads the thermochemistry from it.
 * **Extraction radius**: `-r 0` disables radius-based expansion, so the model starts from the residues selected by `-c` and `--selected-resn`. Structural safeguards can still add a disulfide partner or the backbone of an adjacent residue. A zero radius is evaluated internally as 0.001 Å.
 * **Without `-c`**: extraction is skipped, and the full input structures are used. The ML region comes from the B-factors of the input (`--detect-layer`, on by default) or from `--model-pdb`; with `--no-detect-layer` and no `--model-pdb`, the run stops with an error. One structure still needs `-s` or `--tsopt`.

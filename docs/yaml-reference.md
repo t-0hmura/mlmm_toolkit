@@ -288,7 +288,7 @@ opt:
  converge_to_geom_rms_thresh: 0.05 # RMS threshold when converging to reference geometry
  overachieve_factor: 0.0 # 0.0 = off; >0: converge when forces < thresh/factor, ignoring step (not used by baker)
  check_eigval_structure: false # Validate Hessian eigenstructure
- energy_plateau: false # Opt-in (--stop-plateau): stop the optimizer as stalled (optimization_status: "stalled", never converged) when the energy plateaus
+ energy_plateau: false # Opt-in for minimizations (--stop-plateau; TS optimization: see below): stop the optimizer as stalled (optimization_status: "stalled", never converged) when the energy plateaus
  energy_plateau_thresh: 1.0e-4 # Energy range tolerance in au (~0.06 kcal/mol)
  energy_plateau_window: 50 # Number of trailing steps used for plateau detection
  line_search: true # Enable line search
@@ -321,17 +321,23 @@ when both `max(force)` and `rms(force)` fall below `threshold / overachieve_fact
 even if the step criteria are not yet met. It is `0.0` (off) by default, and
 `baker` never uses it.
 
-**Energy plateau stop (off by default):**
+**Energy plateau stop (off by default for minimizations):**
 
-`energy_plateau` is `false` by default; `--stop-plateau` on `opt` / `tsopt` /
-`all` turns it on, and `--stop-plateau-thresh` / `--stop-plateau-window` set the
+`energy_plateau` is `false` by default; `--stop-plateau` on `opt` / `all` turns it
+on (in `all`, for the endpoint optimizations), and `--stop-plateau-thresh` / `--stop-plateau-window` set the
 two values above. When it is on, a plateau stops the optimizer with
 `optimization_status: "stalled"` if the energy range `max(E) - min(E)` over the
 last `energy_plateau_window` steps falls below `energy_plateau_thresh`.
 
 It saves cycles when the MLIP force noise keeps the forces above the convergence
 thresholds. A flat energy is not evidence of a stationary point, though, so the
-stop is off unless you ask for it and `max_cycles` is always the real bound on a run.
+stop of a minimization is off unless you ask for it and `max_cycles` is always the real bound on a run.
+
+TS optimization has the stop on by default (`rsirfo.energy_plateau` and
+`hessian_dimer.lbfgs.energy_plateau` are `true`; `--no-stop-plateau` turns it off),
+but stops only after both force criteria (max and RMS) are met. The final Hessian
+then counts the imaginary modes: with exactly one, the TS is reported as converged;
+otherwise it is `stalled`.
 
 The plateau check is skipped for chain-of-states optimizers (GSM, DMF) and for the
 MM relaxation of a `--microiter` run, where stopping would leave the environment
@@ -415,6 +421,7 @@ microiter:
 - Available in `opt --opt-mode hess` and every Hessian TS mode (`hess`, `rsirfo`, `rsprfo`, `trim`)
 - Uses L-BFGS to minimize MM-region forces while ML atoms are frozen
 - `micro_thresh` accepts the same presets as `opt.thresh` (gau_loose, gau, gau_tight, etc.); when `null` or omitted, defaults to the same threshold as the macro step
+- Each MM relaxation stops once the max and RMS force criteria of `micro_thresh` are met. When a macro step meets its convergence criteria, the MM region is relaxed with every criterion of `micro_thresh` and the macro criteria are checked again
 
 ---
 

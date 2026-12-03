@@ -81,7 +81,9 @@ Hessian では、2 つの親原子のブロックに自己項 `Jᵀ H_link J` �
 | **計算機** | ONIOM の全体（`E_MM(real) + E_ML(model) − E_MM(model)`） | MM 力場のみ（`E_MM(real)`） |
 | **動かす座標** | ML 原子 + リンク原子の MM 側の親原子 | リンク原子の MM 側の親原子を除く可動 MM 原子 |
 | **オプティマイザ** | `opt`：厳密な Hessian から始めて TS-BFGS で更新する RFO。`tsopt`：選んだ Hessian 型の TS オプティマイザ | L-BFGS（Hessian を使わず、マイクロステップごとに新しく始める） |
-| **収束判定** | `--thresh`（デフォルトは `opt` で `gau`、`tsopt` で `baker`） | `microiter.micro_thresh`（デフォルトは `--thresh` と同じ） |
+| **収束判定** | `--thresh`（デフォルトは `opt` で `gau`、`tsopt` で `baker`） | `microiter.micro_thresh` の力の最大値と RMS（デフォルトは `--thresh` と同じ） |
+
+マクロステップが収束条件を満たすと、`microiter.micro_thresh` のすべての条件で MM 原子をもう一度緩和し、緩和後の構造でマクロステップの条件を確かめ直します。満たさなくなっていれば、マクロステップを続けます。
 
 マイクロイテレーションは `--microiter/--no-microiter`（デフォルトはオン）で切り替えます。使われるのは `opt --opt-mode hess` と、`tsopt` の Hessian 型のモード（`hess`、`rsirfo`、`rsprfo`、`trim`）で、`tsopt` のデフォルトは `hess` です。マイクロステップの設定キーは、YAML 設定の一覧の [`microiter`](yaml-reference.md#microiter) にあります。
 

@@ -84,7 +84,7 @@ ML/MM 計算機を使うコマンドは、さらに以下を記録します。
 
 最適化が収束せずに終わった場合、`result.json` には `"optimization_status": "not_converged"` が記録されます。再実行の前に何を変えるかは、{ref}`トラブルシューティングの計算 / 収束 <ja-calculation--convergence>` を参照してください。
 
-オプティマイザは `"optimization_status": "stalled"` を返すこともあります。これは、力/ステップの収束基準を満たさないまま、設定した数の直近のサイクル（ウィンドウ）でエネルギーが下がらなくなった状態（エネルギープラトー）です。`stop_reason` にはエネルギーの範囲、ウィンドウ、満たせなかった基準が記録されます。
+オプティマイザは `"optimization_status": "stalled"` を返すこともあります。これは、力/ステップの収束基準を満たさないまま、設定した数の直近のサイクル（ウィンドウ）でエネルギーが下がらなくなった状態（エネルギープラトー）です。`stop_reason` にはエネルギーの範囲、ウィンドウ、満たせなかった基準が記録されます。TS 最適化がプラトーで止まるのは力の最大値と RMS の基準を満たした後だけで、結果は最後の PHVA で決まります（[`tsopt`](#tsopt) の表の `stopped_on_energy_plateau`）。
 
 ## サブコマンド別スキーマ
 
@@ -133,7 +133,8 @@ ML/MM 計算機を使うコマンドは、さらに以下を記録します。
 |-----------|------|------|
 | `flatten_requested` / `flatten_enabled` | bool | flatten 反復を設定したかどうか |
 | `flatten_skip_reason` | string \| null | それ以上 flatten のステップを行わなかった理由（該当時） |
-| `optimization_status` | string | 数値オプティマイザの結果: `"converged"` / `"not_converged"` / `"stalled"`。鞍点の次数とは独立 |
+| `optimization_status` | string | 数値オプティマイザの結果: `"converged"` / `"not_converged"` / `"stalled"`。プラトー停止の後を除き、鞍点の次数とは独立 |
+| `stopped_on_energy_plateau` | bool | 力の最大値と RMS の基準を満たした後にエネルギープラトーで止まったときだけ出力（`true`）。このとき `optimization_status` は、`n_imaginary_modes` が 1 なら `"converged"`、それ以外なら `"stalled"` |
 | `saddle_validation` | string | 最後の厳密な PHVA（部分 Hessian 振動解析）による `"first_order"` / `"higher_order"` / `"no_imaginary"` / `"unavailable"` |
 | `saddle_order_verified` | bool | `saddle_validation: "first_order"` の場合だけ `true` |
 | `hessian_status` | string | `"completed"` / `"failed"` / `"skipped"` / `"unavailable"`。失敗理由は `hessian_error` |
@@ -158,7 +159,7 @@ ML/MM 計算機を使うコマンドは、さらに以下を記録します。
 | `rigid_projection` | object | Dimer、flatten、最後の鞍点解析の剛体モードと Hessian の記録。[剛体モードの射影の記録](#剛体モードの射影の記録)を参照 |
 | `files` | object | final geometry と振動モードのファイル。`--dump-hess` で書いたときは `hessian_npy`（絶対パス）を含む |
 
-TS 最適化が成功すると、反応モードの虚振動が 1 つ出ます。このとき `saddle_validation: "first_order"`、`n_imaginary_modes: 1` です。最後の PHVA は、オプティマイザが収束したときかエネルギープラトーで止まったとき（`stalled`）に実行し、それ以外では実行しなかったこと（skipped）を記録します。PHVA が失敗した場合は、final geometry を残したまま `hessian_status: "failed"` を記録します。`optimization_status` と `saddle_validation` は独立しているので、収束した実行が `saddle_validation: "higher_order"` で終わることもあり、それは一次の TS ではありません。`all` が IRC に進む条件は [tsopt の TS の判定](tsopt.md#ts-の判定) を参照してください。
+TS 最適化が成功すると、反応モードの虚振動が 1 つ出ます。このとき `saddle_validation: "first_order"`、`n_imaginary_modes: 1` です。最後の PHVA は、オプティマイザが収束したときかエネルギープラトーで止まったときに実行し、それ以外では実行しなかったこと（skipped）を記録します。PHVA が失敗した場合は、final geometry を残したまま `hessian_status: "failed"` を記録します。プラトー停止の後を除き、`optimization_status` と `saddle_validation` は独立しているので、収束した実行が `saddle_validation: "higher_order"` で終わることもあり、それは一次の TS ではありません。`all` が IRC に進む条件は [tsopt の TS の判定](tsopt.md#ts-の判定) を参照してください。
 
 ### `freq`
 
@@ -418,6 +419,7 @@ IRC は `execution_status` と `scientific_status` を出し、方向ごとの�
 | `post_segments[].mlip` / `.gibbs_mlip` / `.dft` / `.gibbs_dft_mlip` | object | 1 つのレベルでの R・TS・P のエネルギーと、`barrier_kcal`・`delta_kcal`・`energies_kcal`。順に ML/MM の電子エネルギー（`--tsopt`）、ML/MM の Gibbs エネルギー（`--thermo`）、DFT のエネルギー（`--dft`）、DFT//ML/MM の Gibbs エネルギー（`--thermo` と `--dft`）です |
 | `post_segments[].tsopt.energy_valid` / `.structure_valid` | bool | `energy_valid`: 最終 TS のエネルギーが有限の数。`structure_valid`: 最終 TS の構造ファイルがあり、座標が有限。これらの確認のために追加の Hessian や最適化は実行しません |
 | `post_segments[].tsopt.n_opt_cycles` / `.max_cycles` | int / int\|null | TS 最適化で実行したサイクル数と設定上限。通常の非収束時にも記録します。 |
+| `post_segments[].tsopt.stopped_on_energy_plateau` | bool \| absent | TS 最適化がエネルギープラトーで止まったときに `true`（`tsopt` の `result.json` と同じ）。そのセグメントが IRC へ進むのは n_imag = 1 のときだけ |
 | `post_segments[].irc` / `.endpoint_assignment` / `.endpoint_opt` | object | 順に IRC の停止の診断、端点の向き付け、端点の最適化の収束記録。TS-only モードでは `endpoint_assignment.policy` は `higher_energy_endpoint_as_reactant`、`chemical_direction_known` は false。`endpoint_opt.reactant` と `.product` に `optimization_status`、`n_opt_cycles`、`max_cycles`、`stop_reason`（ある場合）を記録します。IRC がどう止まったかと結合変化が合うかは `scientific_status` に入りません。最適化した端点が意図した R と P かは、利用者が確かめます。 |
 | `post_segments[].thermo_symmetry` | object | 各段の freq が報告した状態別の点群と回転の対称数の記録。TS-only モードを含む R/TS/P を対象とし、有効な対称数の記録を持つ状態だけを含みます。欠けた状態は省き、どの状態にも有効な記録が無い場合だけ欄全体を省きます。 |
 | `key_output_files` | object | 今回の実行の出力の索引。ルートのファイルはファイル名 → 説明、各 `seg_NN` は `{description, files}` で、`files` はそのセグメントディレクトリからの相対パス。 |

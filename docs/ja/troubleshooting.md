@@ -17,7 +17,7 @@
 | 実行時に CUDA のメモリ不足（`torch.cuda.OutOfMemoryError`） | 固定 MM の層を確かめる、ML 領域を小さくする（`--radius`）、Hessian の範囲を絞る（`--hessian-cutoff`）、`Analytical` を選んでいたらデフォルトの `FiniteDifference` に戻す、VRAM の大きい GPU に移る | {ref}`CUDA メモリ不足 <ja-cuda-oom>` |
 | TS 最適化が収束しない（`TS optimization did not converge`）、または収束後の n_imag が 1 でない | まず TS 候補を確かめ、次にオプティマイザを切り替えてください（`tsopt --opt-mode` / `all --opt-mode-post`）。n_imag ≥ 2 なら `--flatten` を付けます | {ref}`TS 最適化 <ja-troubleshooting-ts>`、{ref}`TS が得られないとき <ja-ts-search-fails>` |
 | IRC が正常に終了しない | まず最適化後の端点を確かめ、次にステップを小さくしてください：`irc --step-size` または `all --irc-step-size` | {ref}`IRC <ja-troubleshooting-irc>` |
-| エネルギーが平坦なのに最適化が終わらない（MLIP のノイズフロアの可能性） | `--max-cycles` に任せるか、`--stop-plateau` で早期停止を有効にしてください。止まるのが早すぎる・遅すぎるときは `--stop-plateau-thresh` / `--stop-plateau-window` を調整します | {ref}`プラトーでの停止 <ja-optimizer-stalls-with-flat-energy--forces-just-above-threshold-mlip-force-noise-floor>` |
+| エネルギーが平坦なのに最適化が終わらない（MLIP のノイズフロアの可能性） | `--max-cycles` に任せるか、`opt` か `all` に `--stop-plateau` を付けて早期停止を有効にしてください。止まるのが早すぎる・遅すぎるときは `--stop-plateau-thresh` / `--stop-plateau-window` を調整します | {ref}`プラトーでの停止 <ja-optimizer-stalls-with-flat-energy--forces-just-above-threshold-mlip-force-noise-floor>` |
 | **インストール / 環境** | | |
 | UMA モデルで 401 / 403 / アクセス制限付きリポジトリのエラー（`huggingface_hub.errors.GatedRepoError`） | `hf auth login` でログインし、UMA モデルのライセンスに同意してください | {ref}`インストール / 環境の問題 <ja-installation-environment-problems>` |
 | `orb-models is required for the ORB backend`（AIMNet2 / MACE も同様） | バックエンドの追加パッケージを入れてください：`pip uninstall fairchem-core && pip install orb-models`（別の環境に）または `pip install "mlmm-toolkit[aimnet]"`。MACE も別の環境に入れます | {ref}`バックエンド固有の問題 <ja-troubleshooting-backends>` |
@@ -215,7 +215,7 @@ IPOPT/MUMPS が並列版 BLIS を使う環境では、入れ子の並列化で�
 - **症状**：`opt` / `tsopt` が終わらずに続くが、直近のサイクルでエネルギーがほぼ平坦になり、最大・RMS の力が `gau` / `baker` の閾値のわずか上で下がらなくなる。
 - **原因**：MLIP の力には数値精度によるノイズフロアがあります。大きな ML/MM 系では、これが標準の力の閾値を上回り、構造がほぼ止まっていても力が閾値を下回りません。
 - **対処**：
-  - 実行の上限は `--max-cycles`（デフォルト 100000）です。エネルギーが平坦になった時点で早く止めたいときは、`--stop-plateau`（`opt`、`tsopt`、`all`）を付けてください。`stalled`（未収束）として止まります。
+  - 実行の上限は `--max-cycles`（デフォルト 100000）です。`opt` や `all` の端点の最適化をエネルギーが平坦になった時点で早く止めたいときは、`--stop-plateau` を付けてください。`stalled`（未収束）として止まります。TS 最適化はデフォルトでプラトーで止まりますが、力の最大値と RMS の条件を満たした後に限るので、力が閾値のわずか上に留まる TS 最適化は `--max-cycles` まで続きます。
 
 (ja-troubleshooting-ts)=
 ### TS 最適化が収束しない・虚振動が複数残る

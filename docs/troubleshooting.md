@@ -17,7 +17,7 @@ Find your symptom in the quick table, then read the fix in the section it points
 | CUDA out of memory (`torch.cuda.OutOfMemoryError`) | Check the Frozen-MM layer, shrink the ML region (`--radius`), narrow the Hessian (`--hessian-cutoff`), return to the default `FiniteDifference` if you selected `Analytical`, or move to a larger GPU | {ref}`CUDA OOM <cuda-oom-torchcudaoutofmemoryerror>` |
 | TS optimization does not converge (`TS optimization did not converge`), or n_imag is not 1 after it | Check the TS candidate first, then switch the optimizer (`tsopt --opt-mode` / `all --opt-mode-post`); for n_imag ≥ 2, add `--flatten` | {ref}`TS optimization <troubleshooting-ts>`, {ref}`When the TS search fails <ts-search-fails>` |
 | IRC does not terminate properly | Check the optimized endpoints first, then reduce the step: `irc --step-size` or `all --irc-step-size` | {ref}`IRC <troubleshooting-irc>` |
-| Optimizer stalls at a flat energy (possible MLIP noise floor) | Let `--max-cycles` bound the run, or opt in to `--stop-plateau`; tune `--stop-plateau-thresh` / `--stop-plateau-window` if it stops too early or too late | {ref}`Plateau stop <optimizer-stalls-with-flat-energy--forces-just-above-threshold-mlip-force-noise-floor>` |
+| Optimizer stalls at a flat energy (possible MLIP noise floor) | Let `--max-cycles` bound the run, or add `--stop-plateau` to `opt` or `all`; tune `--stop-plateau-thresh` / `--stop-plateau-window` if it stops too early or too late | {ref}`Plateau stop <optimizer-stalls-with-flat-energy--forces-just-above-threshold-mlip-force-noise-floor>` |
 | **Installation & environment** | | |
 | UMA model 401 / 403 or gated-repo error (`huggingface_hub.errors.GatedRepoError`) | Run `hf auth login` and accept the UMA model license | {ref}`Installation / environment <installation-environment-problems>` |
 | `orb-models is required for the ORB backend` (or the same for AIMNet2 / MACE) | Install the backend package: `pip uninstall fairchem-core && pip install orb-models` (in a separate environment) or `pip install "mlmm-toolkit[aimnet]"`; MACE also goes in a separate environment | {ref}`Backend-specific <troubleshooting-backends>` |
@@ -221,7 +221,7 @@ Try in order:
 - **Symptom**: `opt` / `tsopt` keeps running while the energy stays flat and the forces stay just above the `gau` / `baker` thresholds.
 - **Cause**: MLIPs have finite numerical precision. For large ML/MM systems the noise floor can exceed the force thresholds, so the forces never drop further.
 - **Fix**:
-  - Runs stop at `--max-cycles` (default 100000). To stop earlier, add `--stop-plateau` (`opt`, `tsopt`, and `all`): the run stops as `stalled`, which is not converged.
+  - Runs stop at `--max-cycles` (default 100000). To stop `opt` or the endpoint optimizations of `all` earlier, add `--stop-plateau`: the run stops as `stalled`, which is not converged. TS optimization stops on a plateau by default, but only after both force criteria are met, so a TS optimization whose forces stay just above the threshold still runs to `--max-cycles`.
 
 (troubleshooting-ts)=
 ### TS optimization does not converge / multiple imaginary modes remain

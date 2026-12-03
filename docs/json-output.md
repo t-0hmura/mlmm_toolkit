@@ -94,7 +94,7 @@ When an optimization ends without converging, `result.json` records
 `"optimization_status": "not_converged"`. For what to change before a retry,
 see {ref}`Troubleshooting › Calculation / convergence <calculation--convergence>`.
 
-An optimizer may also report `"optimization_status": "stalled"`: the energy stopped decreasing over the configured window (an energy plateau) while the force/step convergence criteria remained unmet. `stop_reason` records the energy range, the window, and the failed criteria.
+An optimizer may also report `"optimization_status": "stalled"`: the energy stopped decreasing over the configured window (an energy plateau) while the force/step convergence criteria remained unmet. `stop_reason` records the energy range, the window, and the failed criteria. A TS optimization stops on a plateau only after the max and RMS force criteria are met, and the final PHVA then decides the outcome (`stopped_on_energy_plateau` in the [`tsopt`](#tsopt) table).
 
 ## Subcommand schemas
 
@@ -143,7 +143,8 @@ With microiteration, `final_max_force`, `final_rms_force`, `final_max_step`, and
 |-------|------|-------------|
 | `flatten_requested` / `flatten_enabled` | bool | Whether flatten iterations were configured |
 | `flatten_skip_reason` | string \| null | Reason no further flatten step was taken, when applicable |
-| `optimization_status` | string | Numerical optimizer outcome: `"converged"`, `"not_converged"`, or `"stalled"`; independent of saddle order |
+| `optimization_status` | string | Numerical optimizer outcome: `"converged"`, `"not_converged"`, or `"stalled"`; independent of saddle order, except after a plateau stop |
+| `stopped_on_energy_plateau` | bool | Present (`true`) only when the optimization stopped on an energy plateau after both force criteria were met. `optimization_status` is then `"converged"` if `n_imaginary_modes` is 1, and `"stalled"` otherwise |
 | `saddle_validation` | string | `"first_order"`, `"higher_order"`, `"no_imaginary"`, or `"unavailable"` from the final exact PHVA (partial Hessian vibrational analysis) |
 | `saddle_order_verified` | bool | `true` only for `saddle_validation: "first_order"` |
 | `hessian_status` | string | `"completed"`, `"failed"`, `"skipped"`, or `"unavailable"`; `hessian_error` gives the failure reason |
@@ -170,10 +171,10 @@ With microiteration, `final_max_force`, `final_rms_force`, `final_max_step`, and
 
 A successful TS optimization gives one imaginary mode along the reaction
 coordinate: `saddle_validation: "first_order"` with `n_imaginary_modes: 1`.
-The final PHVA runs after the optimizer converges or stops on an energy plateau
-(`stalled`); otherwise it is recorded as skipped, and a failed PHVA gives
+The final PHVA runs after the optimizer converges or stops on an energy plateau;
+otherwise it is recorded as skipped, and a failed PHVA gives
 `hessian_status: "failed"` and keeps the final geometry.
-`optimization_status` and `saddle_validation` are independent, so a converged
+Apart from a plateau stop, `optimization_status` and `saddle_validation` are independent, so a converged
 run can end with `saddle_validation: "higher_order"`; it is not a first-order
 TS. For when `all` goes on to IRC, see
 [tsopt › Reading the TS result](tsopt.md#reading-the-ts-result).
@@ -444,6 +445,7 @@ The `all` command additionally includes:
 | `post_segments[].mlip` / `.gibbs_mlip` / `.dft` / `.gibbs_dft_mlip` | object | R, TS, and P energies at one level, with `barrier_kcal`, `delta_kcal`, and `energies_kcal`: ML/MM electronic energies (`--tsopt`), ML/MM Gibbs energies (`--thermo`), DFT energies (`--dft`), and DFT//ML/MM Gibbs energies (`--thermo` with `--dft`) |
 | `post_segments[].tsopt.energy_valid` / `.structure_valid` | bool | `energy_valid`: the final TS energy is a finite number. `structure_valid`: the final TS structure file exists and its coordinates are finite. These checks run no extra Hessian or optimization. |
 | `post_segments[].tsopt.n_opt_cycles` / `.max_cycles` | int / int\|null | TS optimization cycles executed and configured limit. These are reported for both converged and normally non-converged runs. |
+| `post_segments[].tsopt.stopped_on_energy_plateau` | bool \| absent | `true` when the TS optimization stopped on an energy plateau, as in the `tsopt` `result.json`; the segment goes on to IRC only when n_imag = 1 |
 | `post_segments[].irc` / `.endpoint_assignment` / `.endpoint_opt` | object | IRC stop diagnostics, endpoint orientation, and endpoint-OPT convergence, respectively. In TS-only mode, `endpoint_assignment.policy` is `higher_energy_endpoint_as_reactant` and `chemical_direction_known` is false. `endpoint_opt.reactant` and `.product` report `optimization_status`, `n_opt_cycles`, `max_cycles`, and any `stop_reason`. How the IRC stopped and whether the bond changes match do not affect `scientific_status`; whether the optimized endpoints are the intended R and P is for you to check. |
 | `post_segments[].thermo_symmetry` | object | Point-group and rotational-symmetry provenance reported by `freq` for each of R, TS, and P, including TS-only runs. States with valid symmetry-number provenance are included; missing states are omitted, and the field is absent only when no state has valid provenance. |
 | `key_output_files` | object | Current-run output index: root filename → description; each `seg_NN` entry is `{description, files}` with paths relative to that segment directory. |

@@ -104,10 +104,10 @@ TS 最適化が成功すると、反応モードの虚振動が 1 つ出ます�
 
 | TS の結果 | `all` の次の動作 |
 | --- | --- |
-| 収束、n_imag = 1 | IRC を実行し、IRC の両端を最適化します。 |
+| 収束、n_imag = 1（プラトー停止の後も含む） | IRC を実行し、IRC の両端を最適化します。 |
 | 収束、n_imag ≥ 2 | 警告を出し、MEP の方向に最もよく合う虚振動（合うものが無ければ最も低い虚振動）に沿って IRC を実行します。結果は `partial` です。 |
 | 収束、n_imag = 0 | IRC の前で止まります。 |
-| 未収束（サイクル上限または `--stop-plateau`）、または `--skip-final-freq` で最後の Hessian を省略 | IRC の前で止まります。 |
+| 未収束（サイクル上限）、エネルギーのプラトーで停止して n_imag ≠ 1、または `--skip-final-freq` で最後の Hessian を省略 | IRC の前で止まります。 |
 | 最後の Hessian がエラーで失敗 | 実行全体が止まり（`execution_status` が `failed`、終了コード 1）、後のセグメントは処理しません。 |
 
 TS 最適化の終わり方の一覧は [`tsopt` の「TS の判定」](tsopt.md#ts-の判定) にあります。
@@ -214,7 +214,7 @@ result_all/
 | `--opt-mode-post` | `grad` / `hess` | `hess`（`--opt-mode` を明示したときはその値） | TS と IRC 後の端点のオプティマイザ: `grad` = TS は Dimer・端点は L-BFGS、`hess` = TS は RS-P-RFO・端点は RFO |
 | `--preopt/--no-preopt` | フラグ | `True` | スキャンと MEP 探索の前に入力構造を最適化 |
 | `--flatten/--no-flatten` | フラグ | `False` | TS 最適化の後に残った余分な虚振動を消す |
-| `--stop-plateau/--no-stop-plateau` | フラグ | `False` | 収束の前にエネルギーが変わらなくなったら最適化を止める。収束ではなく stalled として報告する。MM のマイクロイテレーションはこれでは止めない |
+| `--stop-plateau/--no-stop-plateau` | フラグ | TS は `True`、端点は `False` | エネルギーが変わらなくなったら最適化を止める。TS 最適化は力の最大値と RMS の条件を満たした後にだけ止め、最後の Hessian で虚振動が 1 つなら IRC へ進む。端点の最適化をこれで止めたときは、収束ではなく stalled として報告する。MM のマイクロイテレーションはこれでは止めない |
 | `--tsopt-max-cycles` | 整数 | `100000` | TS 最適化のサイクル上限 |
 | `--resume/--no-resume` | フラグ | `False` | 保存済みの MEP を使い、最初の未完了セグメントから再開 |
 | `--resume-segment` | 整数 | `None` | `--out-dir` の MEP を使い、セグメント N から後処理をやり直す（例 4） |
@@ -235,6 +235,7 @@ result_all/
 * **TS-only モードの `summary.log`**: [1] は TS と IRC の概要で、[2] は最適化した TS と端点から求めます。
 * **セグメントが IRC の前で止まったとき**: そのセグメントは IRC とその後の段を行わず、TS のファイルは `segments/seg_NN/ts/` に残ります。ほかのセグメントは後処理を続けます。`summary.json` は最初の停止を `pipeline_stop` に残し、止まったセグメントすべてを `stopped_segments` に列挙します。`irc_plot_all.png` は全セグメントに IRC があるときだけ描きます。
 * **端点の最適化**: 片方の端点の最適化が収束しない場合、そのセグメントは振動数と DFT の段を行わず、結果は `partial` になります。ほかのセグメントは後処理を続け、`segments/seg_NN/endpoint_opt/` を確認用に残します。端点の最適化がエラーで失敗した場合は、エラーを `segments/seg_NN/endpoint_opt/failure.json` に記録し、そのセグメントは振動数と DFT の段の前で止まります。TS と IRC の構造は残ります。
+* **端点の最適化の最初の Hessian**: `--opt-mode-post hess`（デフォルト）では、各端点の RFO を、IRC がその端で更新した Hessian から始めます。対象は、IRC の分岐が収束したときと、予測子がステップの上限に達して止まったときです。予測子で止まった分岐は、未収束のまま報告します。この Hessian は、ML 原子とリンク原子の MM 側の親原子が IRC の端の位置にある間だけ使います。マイクロイテレーションの MM 緩和は、これらの原子を動かしません。
 * **熱化学のファイル**: `all` は熱化学量を `thermoanalysis.yaml` から読むので、`--thermo` では `--no-dump` を指定してもこのファイルを残します。
 * **抽出の半径**: `-r 0` では半径による拡張を無効にし、`-c` と `--selected-resn` で選んだ残基からモデルを組みます。構造上の安全策として、ジスルフィド結合の相手や隣の残基の主鎖が加わることはあります。半径 0 は内部で 0.001 Å として扱います。
 * **`-c` を省いたとき**: 抽出を行わず、入力構造の全体を使います。ML 領域は入力の B-factor（`--detect-layer`、デフォルト有効）か `--model-pdb` から決めます。`--no-detect-layer` で `--model-pdb` も無いときは、エラーで止まります。1 構造のときは、このときも `-s` か `--tsopt` が必要です。
