@@ -4426,7 +4426,10 @@ class mlmm_mm_only(PySiCalc):
     def __init__(self, core: "MLMMCore", *, freeze_atoms: list[int] | None = None, **kwargs):
         super().__init__(charge=core.model_charge, mult=core.model_mult, **kwargs)
         self.core = core
-        self._freeze_atoms = list(freeze_atoms) if freeze_atoms else []
+        n_atoms = len(core._atoms_real_tpl)
+        self._frozen_indices = np.asarray(
+            [i for i in (freeze_atoms or []) if 0 <= i < n_atoms], dtype=np.intp
+        )
 
     def _run_core(self, coords, *, want_forces: bool):
         coord_ang = np.asarray(coords).reshape(-1, 3) * BOHR2ANG
@@ -4434,14 +4437,13 @@ class mlmm_mm_only(PySiCalc):
         atoms_real.set_positions(coord_ang)
         atoms_real.set_pbc(False)
         atoms_real.calc = self.core.calc_real_low
+        if want_forces:
+            # Request forces first so ASE caches the energy from the same MM call.
+            F_real = np.double(atoms_real.get_forces())
+            F_real[self._frozen_indices, :] = 0.0
         E_real = float(atoms_real.get_potential_energy())
         out = {"energy": E_real * EV2AU}
         if want_forces:
-            F_real = np.double(atoms_real.get_forces())
-            # Zero forces on frozen atoms
-            for i in self._freeze_atoms:
-                if 0 <= i < F_real.shape[0]:
-                    F_real[i, :] = 0.0
             out["forces"] = (F_real * (EV2AU / ANG2BOHR)).flatten()
         return out
 

@@ -10,12 +10,16 @@ from ase import Atoms
 from ase.calculators.calculator import Calculator, all_changes
 
 from mlmm.backends.mlmm_calc import (
+    EV2AU,
     _EmbedChargeCorrection,
     MLMMASECalculator,
     MLMMCore,
     _MLHighOut,
     _MMLowOut,
+    hessianffCalculator,
+    mlmm_mm_only,
 )
+from pysisyphus.constants import ANG2BOHR, BOHR2ANG
 
 
 def _force_only_core(*, with_link: bool) -> MLMMCore:
@@ -459,3 +463,56 @@ def test_ase_adapter_exposes_finalized_core_forces_without_recomposition() -> No
 
     assert np.array_equal(atoms.get_forces(), expected)
     assert atoms.get_potential_energy() == 1.5
+
+
+def test_mm_only_forces_use_one_kernel_call_and_match_energy_first(
+    monkeypatch, tmp_path
+) -> None:
+    calls = []
+
+    def energy_only(positions):
+        calls.append("energy")
+        return float(np.sum(positions**2) / 2)
+
+    def energy_and_forces(positions):
+        calls.append("energy_and_forces")
+        return float(np.sum(positions**2) / 2), -positions
+
+    # Initialize ASE without loading a topology. Keep calculate() and its cache real.
+    mm_calc = hessianffCalculator.__new__(hessianffCalculator)
+    Calculator.__init__(mm_calc)
+    monkeypatch.setattr(mm_calc, "_energy_from_positions", energy_only)
+    monkeypatch.setattr(mm_calc, "_energy_forces_from_positions", energy_and_forces)
+
+    atoms = Atoms("HHH")
+    coords = np.arange(1.0, 10.0)
+    reference = atoms.copy()
+    reference.set_positions(coords.reshape(-1, 3) * BOHR2ANG)
+    reference.calc = mm_calc
+    expected_energy = float(reference.get_potential_energy()) * EV2AU
+    expected_forces = reference.get_forces()
+    expected_forces[[0, 1]] = 0.0
+    expected_forces = (expected_forces * (EV2AU / ANG2BOHR)).flatten()
+    assert calls == ["energy", "energy_and_forces"]
+
+    mm_calc.reset()
+    calls.clear()
+    core = SimpleNamespace(
+        model_charge=0,
+        model_mult=2,
+        _atoms_real_tpl=atoms,
+        calc_real_low=mm_calc,
+    )
+    calc = mlmm_mm_only(core, freeze_atoms=[0, 1, 1, -1, 3], out_dir=tmp_path)
+    result = calc.get_forces(atoms.get_chemical_symbols(), coords)
+
+    assert result["energy"] == expected_energy
+    np.testing.assert_array_equal(result["forces"], expected_forces)
+    assert calls == ["energy_and_forces"]
+
+    mm_calc.reset()
+    calls.clear()
+    assert calc.get_energy(atoms.get_chemical_symbols(), coords) == {
+        "energy": expected_energy,
+    }
+    assert calls == ["energy"]
