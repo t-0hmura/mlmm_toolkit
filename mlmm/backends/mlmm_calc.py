@@ -611,8 +611,9 @@ def _uma_analytical_head_scope(model):
         for parameter, _ in parameter_flags:
             parameter.requires_grad_(False)
         # Backbone training enables functional composition dropout in UMA.
-        # Only the EFS head needs training=True to retain the force graph.
         model.eval()
+        # FAIR-Chem 2.26 detaches conservative predictions if the wrapper is in eval mode.
+        model.training = True
         head.train(True)
         for module, _ in dropout_flags:
             module.p = 0.0
@@ -830,7 +831,14 @@ class _UMABackend(_MLBackend):
 
                 def energy_fn(flat_pos: torch.Tensor):
                     batch.pos = flat_pos.view(-1, 3)
-                    return self.predictor.predict(batch)["energy"].squeeze()
+                    energy = self.predictor.predict(batch)["energy"].squeeze()
+                    if not energy.requires_grad:
+                        raise RuntimeError(
+                            "UMA analytical Hessian requires a differentiable energy, but the "
+                            "predictor returned energy without a gradient graph. Rerun with "
+                            "`--hessian-calc-mode FiniteDifference`."
+                        )
+                    return energy
 
                 # Analytical autograd Hessians allocate O(N²) tensors. Convert a
                 # CUDA allocation failure into an actionable user-facing error.

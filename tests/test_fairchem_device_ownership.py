@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import importlib.util
+from contextlib import contextmanager
 
 import numpy as np
 import pytest
@@ -55,7 +56,9 @@ def test_uma_head_scope_restores_mixed_state(wrapped, fail):
     before = _scope_state(model)
     try:
         with _uma_analytical_head_scope(model):
-            assert not model.training
+            assert model.training
+            if wrapped:
+                assert not inner.training
             assert all(not module.training for module in inner.backbone.modules())
             assert not inner.output_heads["other"].training
             assert head.training and head[0].training
@@ -115,7 +118,6 @@ class _ScopePredictor:
     def predict(self, batch):
         if self.head.training:
             self.derivative_calls += 1
-            assert not self.model.training
             assert all(not module.training for module in self.inner.backbone.modules())
             assert not self.inner.output_heads["other"].training
             assert self.inner.backbone.composition_dropout == 0.1
@@ -131,7 +133,11 @@ class _ScopePredictor:
             energy, batch.pos,
             create_graph=self.head.training, retain_graph=self.head.training,
         )[0]
-        return {"energy": energy.reshape(1), "forces": forces}
+        predictions = {"energy": energy.reshape(1), "forces": forces}
+        # FAIR-Chem 2.26 detaches conservative predictions in wrapper eval mode.
+        if not self.model.training:
+            predictions = {name: value.detach() for name, value in predictions.items()}
+        return predictions
 
 
 @pytest.mark.parametrize("fail", [False, True])
@@ -144,12 +150,12 @@ def test_uma_analytical_owner_uses_head_scope_and_restores(fail):
     predictor = _ScopePredictor(model, inner, head, fail=fail)
     batch = SimpleNamespace(pos=torch.tensor([[0.2, 0.3, 0.4]], dtype=torch.float64,
                                             requires_grad=True))
-    compute = _scope_owner_call(predictor, batch)
+    backend = _scope_backend(predictor)
     if fail:
         with pytest.raises(ValueError, match="injected predictor failure"):
-            compute()
+            backend.hessian_analytical(batch, 1, dtype=torch.float64)
     else:
-        hessian = compute()
+        hessian = backend.hessian_analytical(batch, 1, dtype=torch.float64)
         torch.testing.assert_close(hessian.reshape(3, 3), 2.0 * torch.eye(3, dtype=torch.float64))
     assert predictor.derivative_calls == 1
     assert _scope_state(model) == before
@@ -157,12 +163,49 @@ def test_uma_analytical_owner_uses_head_scope_and_restores(fail):
 from mlmm.backends.mlmm_calc import _uma_analytical_head_scope
 
 
-def _scope_owner_call(predictor, batch):
+def _scope_backend(predictor):
     backend = object.__new__(_UMABackend)
     backend.predictor = predictor
     backend._device = torch.device("cpu")
-    return lambda: backend.hessian_analytical(batch, 1, dtype=torch.float64)
+    return backend
 
+
+@pytest.mark.parametrize("wrapper_eval", [False, True], ids=["graph-kept", "graph-detached"])
+def test_uma_analytical_hessian_with_fairchem_226_detach(monkeypatch, wrapper_eval):
+    from types import SimpleNamespace
+
+    model, inner, head = _scope_model()
+    before = _scope_state(model)
+    predictor = _ScopePredictor(model, inner, head)
+    backend = _scope_backend(predictor)
+    atoms = Atoms("H2", positions=[[0.0, 0.0, 0.0], [0.0, 0.0, 0.74]])
+    dtype = torch.float64
+
+    def predict_atoms(atoms, need_grad):
+        # The conservative predictor differentiates internally to obtain forces.
+        batch = SimpleNamespace(pos=torch.tensor(atoms.positions, dtype=dtype, requires_grad=True))
+        return predictor.predict(batch), batch
+
+    monkeypatch.setattr(backend, "_predict", predict_atoms)
+    _, _, batch = backend.eval(atoms, need_grad=True)
+
+    if wrapper_eval:
+        @contextmanager
+        def head_scope_with_wrapper_in_eval(model):
+            with _uma_analytical_head_scope(model):
+                model.training = False
+                yield
+
+        monkeypatch.setattr(mlmm_calc, "_uma_analytical_head_scope", head_scope_with_wrapper_in_eval)
+        with pytest.raises(RuntimeError, match="--hessian-calc-mode FiniteDifference"):
+            backend.hessian_analytical(batch, len(atoms), dtype=dtype)
+    else:
+        analytical = backend.hessian_analytical(batch, len(atoms), dtype=dtype)
+        assert torch.count_nonzero(analytical).item() > 0
+        finite_difference = backend.hessian_fd(atoms, freeze_model=[], dtype=dtype)
+        torch.testing.assert_close(analytical, finite_difference)
+
+    assert _scope_state(model) == before
 
 
 @pytest.mark.parametrize(
