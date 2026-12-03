@@ -663,6 +663,70 @@ def test_tsopt_dump_trajectories_hold_one_oniom_frame_per_macro_step(tmp_path, m
     assert (tmp_path / "optimization_all_trj.xyz").read_text(encoding="utf-8") == trj
 
 
+@pytest.mark.parametrize("verify_outcome", ["converged", "continue", "macro_stop", "micro_stop"])
+def test_tsopt_microiteration_flushes_verify_hessian_once(
+    tmp_path, monkeypatch, capsys, verify_outcome
+):
+    import torch
+    import mlmm.workflows.tsopt as tsopt_mod
+    from pysisyphus.tsoptimizers.TSHessianOptimizer import TSHessianOptimizer
+
+    verify_line = "[hessian] Completed FiniteDifference Hessian: 1.00 s"
+
+    class VerifyingMacro(_FakeMacroOptimizer):
+        _refresh_and_verify_exact_saddle_model = (
+            TSHessianOptimizer._refresh_and_verify_exact_saddle_model
+        )
+
+        def __init__(self, geom, **kwargs):
+            super().__init__(geom, **kwargs)
+            self._deferred_cycle_output = []
+
+        def _refresh_exact_saddle_model(self, gradient):
+            print(verify_line)
+            return gradient, np.eye(3), np.array([-1.0, 1.0, 1.0]), np.eye(3)
+
+        def _verify_exact_vibrational_structure(self, eigvals, eigvecs):
+            return True, eigvecs[:, 0], True
+
+        def check_convergence(self):
+            if self.cur_cycle == 1:
+                self._refresh_and_verify_exact_saddle_model(np.zeros(3))
+                if verify_outcome == "macro_stop":
+                    self.stop_requested = True
+                    self.stop_reason = "test macro stop"
+            converged = self.cur_cycle == 2 or (
+                self.cur_cycle == 1 and verify_outcome == "converged"
+            )
+            return converged, _FakeConvInfo()
+
+    class Micro(_micro_writing_only_with_dump(converged=True)):
+        def run(self):
+            if verify_outcome == "micro_stop" and len(self.dumps) == 3:
+                self.is_converged = False
+                self.stop_reason = "maximum cycles reached"
+
+    _install_common_fakes(monkeypatch, tsopt_mod, Micro)
+    monkeypatch.setattr(tsopt_mod, "_calc_full_hessian_torch", lambda *a: torch.eye(3))
+    monkeypatch.setattr(
+        tsopt_mod, "resolve_partition_from_core", lambda *a: _micro_active_partition()
+    )
+    monkeypatch.setitem(tsopt_mod.TSOPT_CLASS_MAP, "rsprfo", VerifyingMacro)
+
+    outcome = tsopt_mod._run_microiter_tsopt(
+        _FakeGeom(), {}, {}, {}, {"max_cycles": 3, "print_every": 10},
+        {"micro_max_cycles": 1}, tmp_path,
+    )
+
+    printed_row = verify_outcome in {"converged", "continue"}
+    assert outcome["converged"] is printed_row
+    lines = capsys.readouterr().out.splitlines()
+    assert lines.count(verify_line) == 1
+    if printed_row:
+        assert lines[lines.index(verify_line) - 1].split()[0] == "1"
+    assert outcome["optimizer"]._deferred_cycle_output == []
+
+
 def test_opt_dump_trajectories_hold_one_oniom_frame_per_macro_step(tmp_path, monkeypatch):
     import mlmm.workflows.opt as opt_mod
 

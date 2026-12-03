@@ -3062,6 +3062,14 @@ def _run_microiter_tsopt(
         macro_optimizer = TSOPT_CLASS_MAP[mode](geometry, **rsirfo_args)
         macro_optimizer.prepare_opt()  # initialize Hessian from geometry.cart_hessian
 
+        # This loop prints its own rows instead of calling print_opt_progress().
+        deferred_cycle_output = getattr(macro_optimizer, "_deferred_cycle_output", [])
+
+        def _flush_macro_output():
+            for output in deferred_cycle_output:
+                print(output, end="" if output.endswith("\n") else "\n")
+            deferred_cycle_output.clear()
+
         # Microiteration progress table (pysisyphus-style with micro_steps column)
         micro_header = "cycle Δ(energy) max(|force|) rms(force) max(|step|) rms(step) micro_steps s/cycle".split()
         micro_col_fmts = "int float float float float float int float_short".split()
@@ -3094,6 +3102,7 @@ def _run_microiter_tsopt(
             total_macro_steps += 1
 
             if macro_optimizer.stop_requested:
+                _flush_macro_output()
                 # A real macro energy-plateau stall  is a distinct outcome
                 # from a generic stop; it is never convergence.
                 if macro_optimizer.is_stalled:
@@ -3131,6 +3140,7 @@ def _run_microiter_tsopt(
                     marks=marks,
                 )
                 printed_macro_rows += 1
+                _flush_macro_output()
                 print()  # blank line closes the table (print() shares the table's stdout path)
                 emit("[microiter] Converged!", detail=True)
                 break
@@ -3193,6 +3203,7 @@ def _run_microiter_tsopt(
             # further macro step is taken (a normal LBFGS return on max-cycle
             # exhaustion is not convergence).
             if _micro_out.converged is not True and not _micro_equilibrium:
+                _flush_macro_output()
                 emit(
                     "[microiter] Latest MM relaxation did not converge "
                     f"({_micro_stop_description}); "
@@ -3211,7 +3222,7 @@ def _run_microiter_tsopt(
             macro_print_every = getattr(
                 macro_optimizer, "print_every", opt_cfg.get("print_every", 1)
             )
-            if macro_progress_due(macro_iter, macro_print_every):
+            if macro_progress_due(macro_iter, macro_print_every) or deferred_cycle_output:
                 if printed_macro_rows and printed_macro_rows % 10 == 0:
                     micro_table.print_sep()
                 micro_table.print_row(
@@ -3220,6 +3231,7 @@ def _run_microiter_tsopt(
                     marks=marks,
                 )
                 printed_macro_rows += 1
+                _flush_macro_output()
 
         else:
             if run_macro:
