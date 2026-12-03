@@ -467,12 +467,14 @@ def test_opt_irc_hessian_seed_after_mm_relaxation(
         hessian_cache.discard("irc_endpoint")
 
     output = capsys.readouterr().out
+    # The last "relax" is the full-criteria MM relaxation that precedes the
+    # macro convergence recheck (D869).
     if reason is None:
-        assert events == ["relax", "rfo"]
+        assert events == ["relax", "rfo", "relax"]
         assert output.count("Reusing IRC endpoint Hessian") == 1
         assert "Rejected IRC endpoint Hessian" not in output
     else:
-        assert events == ["relax", "fresh", "rfo"]
+        assert events == ["relax", "fresh", "rfo", "relax"]
         assert output.count(f"Rejected IRC endpoint Hessian for RFO seeding: {reason}.") == 1
         assert "Reusing IRC endpoint Hessian" not in output
 
