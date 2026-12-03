@@ -195,10 +195,14 @@ def test_path_search_single_optimization_uses_the_selected_optimizer(tmp_path, m
 
 
 def test_recursive_search_passes_the_optimizer_to_hei_neighbours(tmp_path, monkeypatch) -> None:
+    class Image(SimpleNamespace):
+        def copy(self):
+            return Image(**vars(self))
+
     def mep():
         energies = [0.0, 1.0, 0.0]
         return SimpleNamespace(
-            images=[SimpleNamespace(energy=e) for e in energies],
+            images=[Image(energy=e) for e in energies],
             energies=energies, hei_idx=1, is_converged=True,
         )
 

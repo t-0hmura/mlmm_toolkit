@@ -119,6 +119,7 @@ from mlmm.workflows.scan_common import (
     scan_point_support,
 )
 from mlmm.domain.scan_coordinates import (
+    coordinate_delta,
     coordinate_atoms,
     coordinate_bounds,
     coordinate_kind,
@@ -338,10 +339,26 @@ def _build_scan2d_result_payload(
     return payload
 
 
+def _sort_values_by_reference(
+    values: np.ndarray, ref: Optional[float], kind: str
+) -> np.ndarray:
+    """Visit the targets in order of distance from the reference."""
+    if ref is None or not np.isfinite(ref):
+        return values
+    distances = (
+        [abs(coordinate_delta(kind, value, ref)) for value in values]
+        if kind == "dihedral"
+        else np.abs(values - ref)
+    )
+    return values[np.argsort(distances, kind="stable")]
+
+
 def _select_closest_state(
     states: Sequence[Dict[str, Any]],
     d1_target: float,
     d2_target: float,
+    kind1: str,
+    kind2: str,
 ):
     """
     Return the Geometry from `states` whose (d1_A, d2_A) is closest to the target.
@@ -352,7 +369,10 @@ def _select_closest_state(
         return None
     best_state = min(
         states,
-        key=lambda st: math.hypot(st["d1_A"] - d1_target, st["d2_A"] - d2_target),
+        key=lambda st: math.hypot(
+            coordinate_delta(kind1, st["d1_A"], d1_target),
+            coordinate_delta(kind2, st["d2_A"], d2_target),
+        ),
     )
     return best_state.get("geom")
 
@@ -360,6 +380,7 @@ def _select_closest_state(
 def _select_closest_state_1d(
     states: Sequence[Dict[str, Any]],
     d1_target: float,
+    kind1: str,
 ):
     """
     Return the Geometry from `states` whose d1_A is closest to the target.
@@ -370,7 +391,7 @@ def _select_closest_state_1d(
         return None
     best_state = min(
         states,
-        key=lambda st: abs(st["d1_A"] - d1_target),
+        key=lambda st: abs(coordinate_delta(kind1, st["d1_A"], d1_target)),
     )
     return best_state.get("geom")
 
@@ -1099,16 +1120,8 @@ def cli(
             d2_values = values_from_bounds(low2, high2, coordinate_step_cap(kind2, max_step_size, max_angle_step_size, max_dihedral_step_size))
             used_grid_stems: set[str] = set()
 
-            if math.isfinite(d1_ref):
-                d1_values = np.array(
-                    sorted(d1_values, key=lambda v: abs(v - d1_ref)),
-                    dtype=float,
-                )
-            if math.isfinite(d2_ref):
-                d2_values = np.array(
-                    sorted(d2_values, key=lambda v: abs(v - d2_ref)),
-                    dtype=float,
-                )
+            d1_values = _sort_values_by_reference(d1_values, d1_ref, kind1)
+            d2_values = _sort_values_by_reference(d2_values, d2_ref, kind2)
 
             N1, N2 = len(d1_values), len(d2_values)
             emit(f"[grid] d1 steps = {N1}  values({unit1})={list(map(lambda x: f'{x:.3f}', d1_values))}", narrative=True)
@@ -1123,7 +1136,7 @@ def cli(
 
                 # Choose the closest previously visited structure (in d1) as the
                 # starting point for the d1-biased relaxation.
-                start_outer = _select_closest_state_1d(grid_states, float(d1_target))
+                start_outer = _select_closest_state_1d(grid_states, float(d1_target), kind1)
                 if start_outer is None:
                     start_outer = geom_outer
                 geom_outer = _snapshot_geometry(start_outer)
@@ -1174,7 +1187,9 @@ def cli(
                     # For each (d1, d2) grid point, choose as initial structure the
                     # previously visited geometry whose scanned distances are closest
                     # to the current targets.
-                    start_inner = _select_closest_state(grid_states, float(d1_target), float(d2_target))
+                    start_inner = _select_closest_state(
+                        grid_states, float(d1_target), float(d2_target), kind1, kind2,
+                    )
                     if start_inner is None:
                         # Fallback: use the d1-relaxed structure for this slice.
                         start_inner = geom_outer

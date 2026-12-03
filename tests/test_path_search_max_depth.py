@@ -6,12 +6,19 @@ Chemical diagnostic failures must not overwrite the solver's convergence fact.
 
 from __future__ import annotations
 
+from copy import copy
+from types import SimpleNamespace
 
 import click
 import pytest
 
 from mlmm.core.defaults import SEARCH_KW
 from mlmm.workflows import path_search
+
+
+class Image(SimpleNamespace):
+    def copy(self):
+        return copy(self)
 
 
 def test_max_depth_option_is_declared_on_both_entry_points() -> None:
@@ -55,7 +62,7 @@ def test_single_optimizer_provenance_and_refined_hei_boundary(
         energies = [0.0, 0.0, 0.0]
         energies[hei] = 1.0
         return SimpleNamespace(
-            images=[SimpleNamespace(energy=energy) for energy in energies],
+            images=[Image(energy=energy) for energy in energies],
             energies=energies, hei_idx=hei, is_converged=True,
         )
 
@@ -118,7 +125,7 @@ def test_terminal_path_keeps_solver_fact_and_diagnostics(
     from types import SimpleNamespace
 
     def image(energy):
-        return SimpleNamespace(energy=energy, set_calculator=lambda _calc: None)
+        return Image(energy=energy, set_calculator=lambda _calc: None)
 
     def mep(converged):
         energies = [0.0, 1.0, 0.2]  # finite, interior HEI

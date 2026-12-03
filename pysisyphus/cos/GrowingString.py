@@ -86,7 +86,7 @@ class GrowingString(GrowingChainOfStates):
         self.reparam_in = reparam_every
         self._tangents = None
         self.tangent_list = list()
-        self.perp_forces_list = list()
+        self._perp_forces = None
         self.coords_list = list()
 
         left_frontier = self.get_new_image(self.lf_ind)
@@ -456,7 +456,8 @@ class GrowingString(GrowingChainOfStates):
         # of the force, without any spring forces. A desired image distribution is
         # achieved via periodic reparametrization.
         perp_forces = np.array([self.get_perpendicular_forces(i) for i in indices])
-        self.perp_forces_list.append(perp_forces.copy().flatten())
+        if not self.fully_grown:
+            self._perp_forces = perp_forces.copy()
         # Add climbing forces
         total_forces = self.set_climbing_forces(perp_forces)
         self._forces = total_forces.flatten()
@@ -470,7 +471,7 @@ class GrowingString(GrowingChainOfStates):
         self.new_image_inds = list()
         # Check if new images can be added for incomplete strings.
         if not self.fully_grown:
-            perp_forces = self.perp_forces_list[-1].reshape(len(self.images), -1)
+            perp_forces = self._perp_forces
             # Calculate norm and rms of the perpendicular force for every
             # node/image on the string.
             to_check = {
@@ -514,6 +515,8 @@ class GrowingString(GrowingChainOfStates):
                 self.log("Added new right frontier node.")
                 self.reparam_in = 0
             self.log(f"New image indices: {self.new_image_inds}")
+            if self.fully_grown:
+                self._perp_forces = None
 
         self.log(
             f"Current string size is {self.left_size}+{self.right_size}="

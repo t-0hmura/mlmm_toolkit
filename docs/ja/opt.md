@@ -103,6 +103,7 @@ result_opt/
 {ref}`mmCIF の入力 <ja-mmcif-input>` と、PDB の欄に入りきらない大きな PDB の入力では、元の識別子を保った `.cif` も書きます。
 
 * **final geometry**: `final_geometry.*` が最適化した構造です。[`freq`](freq.md) や経路探索に渡してください。
+* **軌跡**: 単一構造の L-BFGS または RFO が反復上限に達したとき、`--dump` の軌跡には最後のステップを適用した構造まで含まれます。
 * **要約**: `--out-json` を付けると、[`result.json`](json-output.md) に `optimization_status`、最後のエネルギー `energy_hartree`（拘束のエネルギーを除いた値）、サイクル数 `n_opt_cycles` が記録されます。マイクロイテレーションでは、MM の緩和のサイクル数 `n_micro_cycles` も記録されます。
 * **端末**: サイクルごとの表と実行時間が出ます。
 

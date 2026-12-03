@@ -27,6 +27,19 @@ def taylor_grad(gradient, hessian, step):
         return gradient + hessian @ step
 
 
+def _taylor_energy_and_gradient(energy, gradient, hessian, step):
+    """Evaluate both derivatives using one Hessian-vector product."""
+    if isinstance(hessian, torch.Tensor):
+        step_t = torch.as_tensor(step, dtype=hessian.dtype, device=hessian.device)
+        curvature = hessian @ step_t
+        quadratic = (step_t @ curvature).item()
+        curvature = curvature.cpu().numpy()
+    else:
+        curvature = hessian @ step
+        quadratic = step @ curvature
+    return energy + step @ gradient + 0.5 * quadratic, gradient + curvature
+
+
 class DWI:
 
     def __init__(self, n=4, maxlen=2):
@@ -87,16 +100,12 @@ class DWI:
         g1, g2 = self.gradients
         h1, h2 = self.hessians
 
-        t1 = taylor(e1, g1, h1, dx1)
-        t2 = taylor(e2, g2, h2, dx2)
-
-        E_dwi = w1*t1 + w2*t2
-
         if not gradient:
-            return E_dwi
+            return w1 * taylor(e1, g1, h1, dx1) + w2 * taylor(e2, g2, h2, dx2)
 
-        t1_grad = taylor_grad(g1, h1, dx1)
-        t2_grad = taylor_grad(g2, h2, dx2)
+        t1, t1_grad = _taylor_energy_and_gradient(e1, g1, h1, dx1)
+        t2, t2_grad = _taylor_energy_and_gradient(e2, g2, h2, dx2)
+        E_dwi = w1 * t1 + w2 * t2
 
         # The gradient of dx2_norm_n w.r.t the coordinates is formulated with
         # **2n instead of **n, so the square root can be easily reduced.

@@ -1012,6 +1012,7 @@ class Optimizer(metaclass=abc.ABCMeta):
             # Append to _trj.xyz file
             self.out_trj_handle.write(as_xyz_str + "\n")
             self.out_trj_handle.flush()
+            return as_xyz_str
 
     def final_summary(self):
         # If the optimization was stopped _forces may not be set, so
@@ -1075,6 +1076,8 @@ class Optimizer(metaclass=abc.ABCMeta):
             if self.max_cycles is None
             else range(self.last_cycle, self.max_cycles)
         )
+        last_dump_xyz = None
+        exhausted_cycles = False
         for self.cur_cycle in cycle_iter:
             start_time = time.time()
             self.log(highlight_text(f"Cycle {self.cur_cycle:03d}"))
@@ -1179,7 +1182,7 @@ class Optimizer(metaclass=abc.ABCMeta):
             self.cycle_times.append(elapsed_seconds)
 
             if self.dump:
-                self.write_cycle_to_file()
+                last_dump_xyz = self.write_cycle_to_file()
                 with open(self.current_fn, "w") as handle:
                     handle.write(self.geometry.as_xyz())
 
@@ -1321,21 +1324,28 @@ class Optimizer(metaclass=abc.ABCMeta):
             # ``itertools.count`` never exhausts.  This branch is reached only
             # for an explicitly finite cycle budget.
             self.table.print("Number of cycles exceeded!")
+            exhausted_cycles = True
 
         # Outside loop
         print()
-        if self.dump:
-            self.out_trj_handle.close()
-
-        if (not self.is_cos) and (not self.stopped):
-            print(self.final_summary())
-            # Remove 'current_geometry.xyz' file
-            try:
-                os.remove(self.current_fn)
-            except FileNotFoundError:
-                self.log(f"Tried to delete '{self.current_fn}'. Couldn't find it.")
+        try:
+            if (not self.is_cos) and (not self.stopped):
+                print(self.final_summary())
+                try:
+                    os.remove(self.current_fn)
+                except FileNotFoundError:
+                    self.log(f"Tried to delete '{self.current_fn}'. Couldn't find it.")
+            final_xyz = self.geometry.as_xyz()
+            if exhausted_cycles and not self.is_cos and last_dump_xyz is not None:
+                # Compare the atom rows. The comment can change when the final
+                # summary evaluates energy even if the coordinates are identical.
+                if final_xyz.split("\n", 2)[2] != last_dump_xyz.split("\n", 2)[2]:
+                    self.out_trj_handle.write(final_xyz + "\n")
+        finally:
+            if self.dump:
+                self.out_trj_handle.close()
         with open(self.final_fn, "w") as handle:
-            handle.write(self.geometry.as_xyz())
+            handle.write(final_xyz)
         print(f"Wrote final geometry to '{self.final_fn.name}'\n")
         self.postprocess_opt()
         sys.stdout.flush()

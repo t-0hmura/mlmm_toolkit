@@ -127,7 +127,7 @@ result_irc/
 * **要約**: `--out-json` を付けると、[`result.json`](json-output.md) に各分岐のフレーム数（`n_frames_forward`、`n_frames_backward`）、各分岐の止まり方、`bond_changes`、両端と TS のエネルギー（`energy_first_hartree`、`energy_ts_hartree`、`energy_last_hartree`）、`rigid_projection` に除いた剛体運動と最初の Hessian の情報が記録されます。
 * **端末**: 各分岐のステップの表と実行時間が出ます。
 
-> **補足:** YAML で `irc.prefix: trial` とすると、`result.json` 以外のファイルの名前が `trial_finished_irc_trj.xyz` のように `trial_` で始まり、`result.json` の `files` にも接頭辞つきの名前が記録されます。YAML の `irc.dump_every` に正の整数を指定すると、実行中に HDF5 のチェックポイント `irc_data.h5` も書きます（デフォルトは書きません）。
+> **補足:** YAML で `irc.prefix: trial` とすると、`result.json` 以外のファイルの名前が `trial_finished_irc_trj.xyz` のように `trial_` で始まり、`result.json` の `files` にも接頭辞つきの名前が記録されます。`irc.dump_every` に正の整数を指定すると、実行中に HDF5 のチェックポイントを保存します。ファイル名は `irc.dump_fn` で指定でき、既定値は `irc_data.h5` です。
 
 ---
 

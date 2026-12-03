@@ -319,10 +319,19 @@ def test_rotation_disabled_can_evaluate_energy_before_force_cache(tmp_path):
     assert np.all(np.isfinite(result["forces"]))
 
 
-def test_hessian_dimer_passes_geometry_constraints_to_dimer(tmp_path, monkeypatch):
+@pytest.mark.parametrize("dump", [False, True])
+def test_hessian_dimer_passes_geometry_constraints_to_dimer(tmp_path, monkeypatch, dump):
     import mlmm.workflows.tsopt as tsopt
 
     captured = {}
+
+    first = "1\nfirst\nH 0 0 0\n"
+    boundary = "1\nprevious step\nH 1 0 0\n"
+    repeated_boundary = "1\nnew segment starts\nH 1 0 0\n"
+    middle = "1\ncontinued\nH 2 0 0\n"
+    repeated_inner = "1\nwithin the same segment\nH 2 0 0\n"
+    last = "1\na different boundary\nH 3 0 0\n"
+    segments = iter((first + boundary, repeated_boundary + middle + repeated_inner, last))
 
     class FakeGeometry:
         atomic_numbers = [6, 1, 8, 7, 16]
@@ -345,7 +354,8 @@ def test_hessian_dimer_passes_geometry_constraints_to_dimer(tmp_path, monkeypatc
             captured["lbfgs_kwargs"] = kwargs
 
         def run(self):
-            return None
+            if dump:
+                (tmp_path / "optimization_trj.xyz").write_text(next(segments), encoding="utf-8")
 
     runner = object.__new__(tsopt.HessianDimer)
     runner.geom = FakeGeometry()
@@ -359,7 +369,8 @@ def test_hessian_dimer_passes_geometry_constraints_to_dimer(tmp_path, monkeypatc
     runner.mode_path = tmp_path / "mode.dat"
     runner.mem = 100
     runner.out_dir = tmp_path
-    runner.dump = False
+    runner.dump = dump
+    runner._last_dimer_atom_rows = None
     runner.optim_all_path = tmp_path / "all.xyz"
 
     monkeypatch.setattr(tsopt, "mlmm", lambda **kwargs: object())
@@ -378,3 +389,11 @@ def test_hessian_dimer_passes_geometry_constraints_to_dimer(tmp_path, monkeypatc
     np.testing.assert_allclose(basis.T @ basis, np.eye(3), atol=2.0e-12)
     assert runner.rigid_projection_info["effective_rank"] == 3
     assert captured["lbfgs_kwargs"]["line_search"] is False
+    if dump:
+        runner._dimer_segment("baker", 2)
+        runner._dimer_segment("baker", 2)
+        assert runner.optim_all_path.read_text(encoding="utf-8") == (
+            first + boundary + middle + repeated_inner + last
+        )
+    else:
+        assert not runner.optim_all_path.exists()

@@ -97,9 +97,13 @@ def test_kink_step_is_reported_as_kink_not_as_a_ts_segment(monkeypatch, tmp_path
     """
     from mlmm.workflows.all import _is_reactive_segment
 
+    class Image(SimpleNamespace):
+        def copy(self):
+            return Image(**vars(self))
+
     def image(state, energy):
         # ``state`` stands for the bonding pattern that _has_bond_change compares.
-        return SimpleNamespace(
+        return Image(
             state=state, energy=energy, coords3d=np.zeros((1, 3)),
             set_calculator=lambda _calc: None,
         )

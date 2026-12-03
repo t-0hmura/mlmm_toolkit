@@ -8,7 +8,7 @@ from mlmm.cli.completion import completion_guard, record_completion
 import contextlib
 import gc
 import io
-from itertools import count
+from itertools import count, islice
 import logging
 import sys
 import time
@@ -1873,6 +1873,7 @@ class HessianDimer:
 
         self.dump = bool(dump)
         self.optim_all_path = self.out_dir / "optimization_all_trj.xyz"
+        self._last_dimer_atom_rows: Optional[List[str]] = None
 
     @property
     def termination_status(self) -> str:
@@ -1979,9 +1980,27 @@ class HessianDimer:
         if torch.cuda.is_available():
             torch.cuda.empty_cache()
 
-        # Append to concatenated trajectory if dump enabled
+        # Each segment dumps its endpoints. Only the first frame can overlap
+        # the previous segment, and its comment may differ at the same geometry.
         if self.dump:
-            _append_xyz_trajectory(self.optim_all_path, self.out_dir / "optimization_trj.xyz")
+            part_path = self.out_dir / "optimization_trj.xyz"
+            if part_path.exists():
+                first_frame = True
+                with part_path.open("r", encoding="utf-8") as part, self.optim_all_path.open(
+                    "a", encoding="utf-8"
+                ) as combined:
+                    for header in part:
+                        if not header.strip():
+                            continue
+                        comment = part.readline()
+                        atom_rows = list(islice(part, int(header)))
+                        duplicate = first_frame and atom_rows == self._last_dimer_atom_rows
+                        first_frame = False
+                        if duplicate:
+                            continue
+                        combined.writelines((header, comment))
+                        combined.writelines(atom_rows)
+                        self._last_dimer_atom_rows = atom_rows
         return steps, converged
 
     # ----- Hessian caching for 0-step convergence -----
@@ -2323,6 +2342,7 @@ class HessianDimer:
     def run(self) -> None:
         if self.dump and self.optim_all_path.exists():
             self.optim_all_path.unlink()
+        self._last_dimer_atom_rows = None
 
         N = len(self.geom.atomic_numbers)
         H_final_reuse_cpu: Optional[torch.Tensor] = None

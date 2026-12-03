@@ -631,9 +631,9 @@ irc:
  check_bonds: false # 伝搬中の結合チェック
  out_dir: ./result_irc/ # 出力ディレクトリ
  prefix: "" # ファイル名の接頭辞
- dump_fn: irc_data.h5 # IRC データファイル名
+ dump_fn: irc_data.h5 # 途中保存のファイル名（ディレクトリは指定不可）
  dump_every: null # デフォルトでは無効。有効化する場合のみ正の間隔を指定
- max_pred_steps: 500 # 予測子-修正子の最大ステップ数
+ max_pred_steps: 500 # 予測子の最大ステップ数（正の整数）
  loose_cycles: 3 # 引き締め前の緩いサイクル数
  corr_func: mbs # EulerPC の修正子関数
 ```

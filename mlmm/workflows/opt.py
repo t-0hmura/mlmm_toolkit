@@ -130,16 +130,38 @@ def _paths_physically_alias(path_a: Path, path_b: Path) -> bool:
     return path_a.expanduser().resolve() == path_b.expanduser().resolve()
 
 
+_OPT_OPTIONAL_OUTPUTS = (
+    "final_geometry.pdb",
+    "final_geometry.gjf",
+    "optimization_all_trj.xyz",
+    "optimization_trj.xyz",
+    "optimization_all.pdb",
+    "optimization.pdb",
+    "result.json",
+    "summary.json",
+)
+
+
 def _reject_opt_output_collisions(
     out_dir: Path,
     protected_inputs: Sequence[Optional[Path]],
+    *,
+    prefix: str = "",
+    dump_restart: bool = False,
 ) -> None:
     """Reject fixed OPT outputs that would overwrite a consumed input."""
 
-    destinations = (
-        out_dir / "final_geometry.xyz",
-        out_dir / "final_geometry.pdb",
+    normalized_prefix = f"{prefix}_" if prefix else ""
+    destinations = [
+        out_dir / name for name in ("final_geometry.xyz", *_OPT_OPTIONAL_OUTPUTS)
+    ]
+    destinations.extend(
+        out_dir / f"{normalized_prefix}{name}"
+        for name in ("final_geometry.xyz", "current_geometry.xyz", "optimization_trj.xyz",
+                     "cos_hei_trj.xyz", "rebuilt_primitives.xyz")
     )
+    if dump_restart:
+        destinations.extend(out_dir.glob("restart_*.yaml"))
     for destination in destinations:
         for protected in protected_inputs:
             if protected is None:
@@ -153,16 +175,7 @@ def _reject_opt_output_collisions(
 def _invalidate_opt_optional_outputs(out_dir: Path) -> None:
     """Remove optional artifacts owned by an earlier OPT generation."""
 
-    for name in (
-        "final_geometry.pdb",
-        "final_geometry.gjf",
-        "optimization_all_trj.xyz",
-        "optimization_trj.xyz",
-        "optimization_all.pdb",
-        "optimization.pdb",
-        "result.json",
-        "summary.json",
-    ):
+    for name in _OPT_OPTIONAL_OUTPUTS:
         candidate = out_dir / name
         if candidate.is_file() or candidate.is_symlink():
             candidate.unlink()
@@ -977,6 +990,7 @@ def _run_microiter_opt(
         printed_macro_rows = 0
 
         macro_converged = False
+        last_dump_xyz = None
 
         macro_iterable = (
             count()
@@ -1051,10 +1065,10 @@ def _run_microiter_opt(
                 break
 
             if dump:
-                _frame = geometry.as_xyz() + "\n"
+                last_dump_xyz = geometry.as_xyz()
                 for _path in (macro_trj_path, optim_all_path):
                     with open(_path, "a") as f:
-                        f.write(_frame)
+                        f.write(last_dump_xyz + "\n")
 
             if macro_converged:
                 # Print the converged macro row with its final MM relaxation.
@@ -1151,6 +1165,12 @@ def _run_microiter_opt(
             if run_macro:
                 print()  # blank line closes the table (print() shares the table's stdout path)
                 emit(f"[microiter] Reached max macro iterations ({max_cycles}).", detail=True)
+                if dump and last_dump_xyz is not None:
+                    final_xyz = geometry.as_xyz()
+                    if final_xyz.splitlines()[2:] != last_dump_xyz.splitlines()[2:]:
+                        for traj_path in (macro_trj_path, optim_all_path):
+                            with traj_path.open("a") as trajectory:
+                                trajectory.write(final_xyz + "\n")
 
         # terminal outcome. A stalled latest micro (MM) relaxation must not
         # masquerade as clean macro convergence, and it must not be lost as a
@@ -1778,6 +1798,9 @@ def cli(
 
         out_dir_path = Path(opt_cfg["out_dir"]).resolve()
         error_out_dir = out_dir_path
+        common_kwargs = strip_inherited_keys(dict(opt_cfg), OPT_BASE_KW, mode="same")
+        common_kwargs["out_dir"] = str(out_dir_path)
+        optimizer_cfg = {**(rfo_cfg if use_rfo else lbfgs_cfg), **common_kwargs}
         _reject_opt_output_collisions(
             out_dir_path,
             (
@@ -1791,6 +1814,8 @@ def cli(
                 config_yaml,
                 Path(calc_cfg["calc_file"]) if calc_cfg.get("calc_file") else None,
             ),
+            prefix=optimizer_cfg.get("prefix", ""),
+            dump_restart=optimizer_cfg.get("dump_restart", False),
         )
 
         # movable_cutoff implies full distance-based layer assignment.
@@ -2047,9 +2072,6 @@ def cli(
         # Pass only opt-level values that differ from OPT_BASE defaults, so
         # optimizer-specific YAML (e.g. rfo.print_every / lbfgs.print_every)
         # is not overwritten by inherited defaults such as opt.print_every=100.
-        common_kwargs = strip_inherited_keys(dict(opt_cfg), OPT_BASE_KW, mode="same")
-        common_kwargs["out_dir"] = str(out_dir_path)
-
         def _build_optimizer(run_kind: str, max_cycles: Optional[int] = None):
             budget = {} if max_cycles is None else {"max_cycles": max_cycles}
             if run_kind == "lbfgs":

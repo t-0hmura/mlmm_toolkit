@@ -1465,11 +1465,11 @@ def _build_multistep_path(
 
     single_opt_executed = True
     left_end, left_conv = _optimize_single(
-        left_img, shared_calc, single_opt_kind, single_opt_cfg, out_dir,
+        left_img.copy(), shared_calc, single_opt_kind, single_opt_cfg, out_dir,
         tag=f"{tag0}_left", ref_pdb_path=ref_pdb_path, calc_cfg=calc_cfg,
     )
     right_end, right_conv = _optimize_single(
-        right_img, shared_calc, single_opt_kind, single_opt_cfg, out_dir,
+        right_img.copy(), shared_calc, single_opt_kind, single_opt_cfg, out_dir,
         tag=f"{tag0}_right", ref_pdb_path=ref_pdb_path, calc_cfg=calc_cfg,
     )
 

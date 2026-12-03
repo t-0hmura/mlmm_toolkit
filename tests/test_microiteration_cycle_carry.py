@@ -862,6 +862,55 @@ def test_opt_dump_trajectories_hold_one_oniom_frame_per_macro_step(tmp_path, mon
     assert (tmp_path / "optimization_all_trj.xyz").read_text(encoding="utf-8") == trj
 
 
+@pytest.mark.parametrize(("dump", "moves", "expected_frames"), [
+    (True, True, 2), (True, False, 1), (False, True, 0),
+])
+def test_opt_cycle_limit_dumps_final_macro_and_mm_geometry(
+    tmp_path, monkeypatch, dump, moves, expected_frames,
+):
+    import mlmm.workflows.opt as opt_mod
+
+    class GeometryWithTrajectory(_FakeGeom):
+        def as_xyz(self):
+            return f"2\nONIOM\nH {self.coords[0]} 0 0\nH {self.coords[3]} 0 0"
+
+    class Macro(_FakeMacroOptimizer):
+        def optimize(self):
+            step = np.zeros_like(self.geom.coords)
+            if moves:
+                step[0] = 0.25
+            return step
+
+    class Micro(_micro_writing_only_with_dump(converged=True)):
+        def __init__(self, geom, **kwargs):
+            super().__init__(geom, **kwargs)
+            self.geom = geom
+
+        def run(self):
+            super().run()
+            if moves:
+                self.geom.coords[3] = 2 * self.geom.coords[0]
+
+    _install_common_fakes(monkeypatch, opt_mod, Micro)
+    monkeypatch.setattr(opt_mod, "RFOptimizer", Macro)
+    geom = GeometryWithTrajectory()
+    outcome = opt_mod._run_microiter_opt(
+        geom, _FakeCalc(), {}, {}, {}, {"max_cycles": 1}, {"micro_max_cycles": 1},
+        tmp_path, partition=_micro_active_partition(), dump=dump,
+    )
+
+    assert outcome["converged"] is False
+    np.testing.assert_array_equal(geom.cart_coords[[0, 3]], [0.25, 0.5] if moves else [0., 0.])
+    for name in ("optimization_trj.xyz", "optimization_all_trj.xyz"):
+        path = tmp_path / name
+        if dump:
+            trajectory = path.read_text(encoding="utf-8")
+            assert trajectory.splitlines().count("2") == expected_frames
+            assert trajectory.endswith(geom.as_xyz() + "\n")
+        else:
+            assert not path.exists()
+
+
 def test_tsopt_initial_hessian_is_resolved_after_initial_mm_relaxation(
     tmp_path, monkeypatch
 ) -> None:

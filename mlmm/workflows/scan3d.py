@@ -175,6 +175,7 @@ RFO_KW.update({"out_dir": OUT_DIR_SCAN3D})
 BIAS_KW: Dict[str, Any] = deepcopy(_BIAS_KW_DEFAULT)
 
 _VOLUME_GRID_N = 50  # 50×50×50 RBF interpolation grid
+_RBF_EVAL_CHUNK_SIZE = 1024
 
 _snapshot_geometry = functools.partial(snapshot_geometry, coord_type_default="cart")
 
@@ -411,7 +412,10 @@ def _finalize_surface_and_plot(
     X_flat = XI.flatten()
     Y_flat = YI.flatten()
     Z_flat = ZI.flatten()
-    E_flat = rbf3d(X_flat, Y_flat, Z_flat)
+    E_flat = np.empty_like(X_flat, dtype=float)
+    for start in range(0, X_flat.size, _RBF_EVAL_CHUNK_SIZE):
+        batch = slice(start, start + _RBF_EVAL_CHUNK_SIZE)
+        E_flat[batch] = rbf3d(X_flat[batch], Y_flat[batch], Z_flat[batch])
 
     vmin = float(np.nanmin(E_flat)) if zmin is None else float(zmin)
     vmax = float(np.nanmax(E_flat)) if zmax is None else float(zmax)
@@ -1372,8 +1376,6 @@ def cli(
 
             # Caches for nearest-neighbor starting geometries
             d1_geoms: Dict[int, Any] = {}
-            d2_geoms: Dict[int, Dict[int, Any]] = {}
-            d3_geoms: Dict[Tuple[int, int], Dict[int, Any]] = {}
 
             geom_outer_initial = _snapshot_geometry(geom_outer)
 
@@ -1420,8 +1422,7 @@ def cli(
                 else:
                     geom_after_d1 = _snapshot_geometry(geom_outer_start)
 
-                if i_idx not in d2_geoms:
-                    d2_geoms[i_idx] = {}
+                d2_store: Dict[int, Any] = {}
 
                 for j_idx, d2_target in enumerate(d2_values):
                     d2_tag = distance_tag(d2_target)
@@ -1431,7 +1432,6 @@ def cli(
                     )
 
                     # Choose initial geometry for this (d1,d2)
-                    d2_store = d2_geoms[i_idx]
                     if not d2_store:
                         geom_mid = _snapshot_geometry(geom_after_d1)
                     else:
@@ -1472,10 +1472,7 @@ def cli(
                     else:
                         geom_after_d2 = _snapshot_geometry(geom_mid_start)
 
-                    key_ij = (i_idx, j_idx)
-                    if key_ij not in d3_geoms:
-                        d3_geoms[key_ij] = {}
-                    d3_store = d3_geoms[key_ij]
+                    d3_store: Dict[int, Any] = {}
 
                     trj_blocks = [] if dump else None
 
@@ -1600,6 +1597,9 @@ def cli(
                             }
                         )
 
+                    d3_store.clear()
+                    del geom_after_d2
+
                     if dump and trj_blocks:
                         trj_path = grid_dir / f"inner_path_d1_{i_idx:03d}_d2_{j_idx:03d}_trj.xyz"
                         try:
@@ -1620,6 +1620,8 @@ def cli(
                                 f"[write] WARNING: failed to write or convert '{trj_path}': {exc}",
                                 err=True,
                             )
+
+                d2_store.clear()
 
             # Add starting structure as an extra record for plotting
             if preopt_record is not None:

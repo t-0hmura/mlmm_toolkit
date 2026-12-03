@@ -168,31 +168,133 @@ class _IRCOutputCollisionError(click.UsageError):
     """An IRC output/input collision."""
 
 
+def _validated_irc_prefix(prefix: str) -> str:
+    value = str(prefix or "")
+    if value:
+        path = Path(value)
+        if path.is_absolute() or path.name != value or value in {".", ".."}:
+            raise click.BadParameter(
+                "irc.prefix must be a filename prefix without path components; "
+                f"got {prefix!r}."
+            )
+    return value
+
+
+def _validated_irc_filename(value: str, *, setting: str) -> str:
+    filename = str(value or "")
+    path = Path(filename)
+    if (
+        not filename
+        or path.is_absolute()
+        or path.name != filename
+        or filename in {".", ".."}
+    ):
+        raise click.BadParameter(
+            f"{setting} must be a filename without path components; got {value!r}."
+        )
+    return filename
+
+
 def _prepare_irc_output_dir(
     path: Path,
     *,
     prefix: str = "",
+    dump_fn: Optional[str] = None,
     protected_inputs: Tuple[Optional[Path], ...] = (),
 ) -> Path:
     """Invalidate command-owned IRC artifacts before a real generation."""
     resolved = Path(path).resolve()
-    resolved.mkdir(parents=True, exist_ok=True)
+    prefix = _validated_irc_prefix(prefix)
     normalized_prefix = f"{prefix}_" if prefix else ""
     owned = [
         *(resolved / f"{normalized_prefix}{name}" for name in _IRC_GENERATION_FILENAMES),
         resolved / "result.json",
         resolved / "summary.json",
     ]
+    if dump_fn is not None:
+        filename = _validated_irc_filename(dump_fn, setting="irc.dump_fn")
+        owned.append(resolved / f"{normalized_prefix}{filename}")
     reserved = {candidate.resolve() for candidate in owned}
+    existing = [candidate for candidate in owned if candidate.exists()]
     for protected in protected_inputs:
-        if protected is not None and Path(protected).resolve() in reserved:
+        if protected is None:
+            continue
+        protected = Path(protected).resolve()
+        if protected in reserved or (
+            protected.exists() and any(protected.samefile(candidate) for candidate in existing)
+        ):
             raise _IRCOutputCollisionError(
                 f"Input {protected} collides with a reserved IRC output path "
                 f"under {resolved}."
             )
+    resolved.mkdir(parents=True, exist_ok=True)
     for candidate in owned:
         candidate.unlink(missing_ok=True)
     return resolved
+
+
+def _validate_resolved_irc_config(irc_cfg: Dict[str, Any]) -> None:
+    """Validate resolved IRC numerics before any output directory mutation."""
+
+    for name in (
+        "downhill",
+        "forward",
+        "backward",
+        "force_inflection",
+        "check_bonds",
+        "never_stop",
+        "require_pos_def_hessian",
+    ):
+        if name in irc_cfg and not isinstance(irc_cfg[name], bool):
+            raise click.BadParameter(
+                f"irc.{name} must be a YAML boolean (true or false)."
+            )
+
+    def finite(name: str) -> float:
+        try:
+            value = float(irc_cfg[name])
+        except (KeyError, TypeError, ValueError) as exc:
+            raise click.BadParameter(f"irc.{name} must be a finite number.") from exc
+        if not np.isfinite(value):
+            raise click.BadParameter(f"irc.{name} must be a finite number.")
+        return value
+
+    def integer(name: str, minimum: int) -> int:
+        value = irc_cfg.get(name)
+        if isinstance(value, bool):
+            raise click.BadParameter(f"irc.{name} must be an integer >= {minimum}.")
+        try:
+            resolved = int(value)
+        except (TypeError, ValueError, OverflowError) as exc:
+            raise click.BadParameter(
+                f"irc.{name} must be an integer >= {minimum}."
+            ) from exc
+        if resolved != value or resolved < minimum:
+            raise click.BadParameter(f"irc.{name} must be an integer >= {minimum}.")
+        return resolved
+
+    if finite("step_length") <= 0.0:
+        raise click.BadParameter("irc.step_length must be positive.")
+    # ``None`` is the canonical unlimited-cycle value shared by the CLI,
+    # defaults, and the bundled IRC engine.  Validate a concrete limit when
+    # one is supplied, but do not turn the no-limit contract into an error.
+    if irc_cfg.get("max_cycles") is not None:
+        integer("max_cycles", 1)
+    integer("root", 0)
+    integer("max_pred_steps", 1)
+    for name in ("rms_grad_thresh", "energy_thresh", "energy_increase_thresh"):
+        if finite(name) < 0.0:
+            raise click.BadParameter(f"irc.{name} must be non-negative.")
+    if (
+        irc_cfg.get("hard_rms_grad_thresh") is not None
+        and finite("hard_rms_grad_thresh") < 0.0
+    ):
+        raise click.BadParameter("irc.hard_rms_grad_thresh must be non-negative.")
+    displ_name = "displ_energy" if irc_cfg.get("displ") == "energy" else "displ_length"
+    if finite(displ_name) <= 0.0:
+        raise click.BadParameter(f"irc.{displ_name} must be positive.")
+    if finite("imag_below") > 0.0:
+        raise click.BadParameter("irc.imag_below must be non-positive.")
 
 
 def _collect_irc_output_files(eulerpc: EulerPC) -> Dict[str, str]:
@@ -657,7 +759,12 @@ def cli(
         finalize_dft_calculator_config(
             ctx, calc_cfg, output_dir=irc_cfg["out_dir"]
         )
+        _validate_resolved_irc_config(irc_cfg)
         _validate_irc_directions(irc_cfg)
+        irc_cfg["prefix"] = _validated_irc_prefix(str(irc_cfg.get("prefix") or ""))
+        irc_cfg["dump_fn"] = _validated_irc_filename(
+            str(irc_cfg.get("dump_fn") or ""), setting="irc.dump_fn"
+        )
         if read_hess and irc_cfg.get("hessian_init", "calc") != "calc":
             raise click.BadParameter(
                 "--read-hess needs hessian_init: calc.", param_hint="--read-hess"
@@ -765,7 +872,8 @@ def cli(
         )
         out_dir_path = _prepare_irc_output_dir(
             out_dir_path,
-            prefix=str(irc_cfg.get("prefix") or ""),
+            prefix=irc_cfg["prefix"],
+            dump_fn=irc_cfg["dump_fn"] if irc_cfg.get("dump_every") is not None else None,
             protected_inputs=irc_protected_inputs,
         )
 

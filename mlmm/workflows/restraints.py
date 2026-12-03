@@ -24,6 +24,7 @@ from pysisyphus.constants import ANG2BOHR, AU2EV
 from mlmm.core.pes_composition import (
     clone_pes_result,
     compose_additive_pes_result,
+    hessian_coordinate_dofs,
 )
 from mlmm.domain.scan_coordinates import (
     coordinate_delta,
@@ -65,6 +66,7 @@ def harmonic_pair_energy_forces_hessian(
     pairs: Sequence[Tuple[int, int, float]],
     *,
     need_hessian: bool = True,
+    hessian_dofs: Optional[np.ndarray] = None,
 ) -> Tuple[float, np.ndarray, Optional[np.ndarray]]:
     """Evaluate harmonic pair energy, force, and exact Cartesian Hessian.
 
@@ -75,8 +77,9 @@ def harmonic_pair_energy_forces_hessian(
     coords = np.asarray(coords_bohr, dtype=float).reshape(-1, 3)
     n_atoms = coords.shape[0]
     force = np.zeros((n_atoms, 3), dtype=float)
+    size = 3 * n_atoms if hessian_dofs is None else len(hessian_dofs)
     hessian = (
-        np.zeros((3 * n_atoms, 3 * n_atoms), dtype=float)
+        np.zeros((size, size), dtype=float)
         if need_hessian
         else None
     )
@@ -89,6 +92,11 @@ def harmonic_pair_energy_forces_hessian(
         raise ValueError(
             "Harmonic restraint force constant must be finite and non-negative."
         )
+
+    rows_by_atom = {}
+    if hessian is not None and hessian_dofs is not None:
+        for row, dof in enumerate(hessian_dofs):
+            rows_by_atom.setdefault(dof // 3, []).append(row)
 
     for pair_index, (i_raw, j_raw, target_ang) in enumerate(pairs, start=1):
         i, j = int(i_raw), int(j_raw)
@@ -128,12 +136,22 @@ def harmonic_pair_energy_forces_hessian(
             block = k * (
                 outer + (displacement / distance) * (identity - outer)
             )
-            i_slice = slice(3 * i, 3 * i + 3)
-            j_slice = slice(3 * j, 3 * j + 3)
-            hessian[i_slice, i_slice] += block
-            hessian[j_slice, j_slice] += block
-            hessian[i_slice, j_slice] -= block
-            hessian[j_slice, i_slice] -= block
+            if hessian_dofs is None:
+                i_slice = slice(3 * i, 3 * i + 3)
+                j_slice = slice(3 * j, 3 * j + 3)
+                hessian[i_slice, i_slice] += block
+                hessian[j_slice, j_slice] += block
+                hessian[i_slice, j_slice] -= block
+                hessian[j_slice, i_slice] -= block
+            else:
+                i_rows = rows_by_atom.get(i, [])
+                j_rows = rows_by_atom.get(j, [])
+                i_axes = hessian_dofs[i_rows] % 3
+                j_axes = hessian_dofs[j_rows] % 3
+                hessian[np.ix_(i_rows, i_rows)] += block[np.ix_(i_axes, i_axes)]
+                hessian[np.ix_(j_rows, j_rows)] += block[np.ix_(j_axes, j_axes)]
+                hessian[np.ix_(i_rows, j_rows)] -= block[np.ix_(i_axes, j_axes)]
+                hessian[np.ix_(j_rows, i_rows)] -= block[np.ix_(j_axes, i_axes)]
 
     return float(energy), force.reshape(-1), hessian
 
@@ -144,12 +162,14 @@ def harmonic_internal_energy_forces_hessian(
     restraints: Sequence[Tuple],
     *,
     need_hessian: bool = True,
+    hessian_dofs: Optional[np.ndarray] = None,
 ) -> Tuple[float, np.ndarray, Optional[np.ndarray]]:
     """Evaluate distance/angle/dihedral harmonic restraints."""
     coords = np.asarray(coords_bohr, dtype=float).reshape(-1, 3)
     if restraints and all(coordinate_kind(item) == "distance" for item in restraints):
         return harmonic_pair_energy_forces_hessian(
-            coords, float(k_ev) * H_EVAA_2_AU, restraints, need_hessian=need_hessian
+            coords, float(k_ev) * H_EVAA_2_AU, restraints,
+            need_hessian=need_hessian, hessian_dofs=hessian_dofs,
         )
     if not np.isfinite(coords).all():
         raise ValueError("Harmonic restraint coordinates must be finite.")
@@ -173,19 +193,26 @@ def harmonic_internal_energy_forces_hessian(
     energy, force = energy_force(coords)
     hessian = None
     if need_hessian:
-        size = coords.size
-        hessian = np.zeros((size, size), dtype=float)
-        affected = sorted({3 * int(atom) + axis
-                           for item in restraints for atom in item[:-1]
-                           for axis in range(3)})
+        dofs = np.arange(coords.size) if hessian_dofs is None else hessian_dofs
+        hessian = np.zeros((dofs.size, dofs.size), dtype=float)
+        affected = {
+            3 * int(atom) + axis
+            for item in restraints
+            for atom in item[:-1]
+            for axis in range(3)
+        }
         step = 1.0e-4
         flat = coords.reshape(-1)
-        for column in affected:
-            plus = flat.copy(); plus[column] += step
-            minus = flat.copy(); minus[column] -= step
+        for local_column, column in enumerate(dofs):
+            if column not in affected:
+                continue
+            plus = flat.copy()
+            minus = flat.copy()
+            plus[column] += step
+            minus[column] -= step
             _, force_plus = energy_force(plus.reshape(-1, 3))
             _, force_minus = energy_force(minus.reshape(-1, 3))
-            hessian[:, column] = -(force_plus - force_minus) / (2.0 * step)
+            hessian[:, local_column] = -(force_plus[dofs] - force_minus[dofs]) / (2.0 * step)
         hessian = 0.5 * (hessian + hessian.T)
     return energy, force, hessian
 
@@ -334,11 +361,13 @@ class HarmonicBiasCalculator:
         base = self.base.get_hessian(elem, coords_bohr)
         if not self._restraints:
             return clone_pes_result(base)
+        hessian_dofs = hessian_coordinate_dofs(base, n_atoms=coords_bohr.shape[0])
         energy, forces, hessian = harmonic_internal_energy_forces_hessian(
             coords_bohr,
             self.k_evAA,
             self._restraints,
             need_hessian=True,
+            hessian_dofs=hessian_dofs,
         )
         assert hessian is not None
         return compose_additive_pes_result(
@@ -346,7 +375,7 @@ class HarmonicBiasCalculator:
             n_atoms=coords_bohr.shape[0],
             energy_delta=energy,
             force_delta_full=forces,
-            hessian_delta_full=hessian,
+            hessian_delta_mapped=hessian,
             constrained_atoms=self._constrained_atoms,
             hessian_constrained_atoms=self._hessian_constrained_atoms,
         )

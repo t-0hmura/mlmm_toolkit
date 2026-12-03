@@ -636,23 +636,9 @@ class IRC:
         if isinstance(proj_hessian, torch.Tensor):
             eigvals, eigvecs = torch.linalg.eigh(proj_hessian)
             eigvals = eigvals.to(torch.double).cpu().numpy()
-            mw_cart_displs = P.T @ eigvecs if P is not None else eigvecs
-            d = torch.as_tensor(
-                self.mm_inv2,
-                dtype=proj_hessian.dtype,
-                device=proj_hessian.device,
-            )
-            if d.ndim == 2:
-                d = torch.diagonal(d)
-            cart_displs = d.unsqueeze(1) * mw_cart_displs
         else:
             eigvals, eigvecs = np.linalg.eigh(proj_hessian)
-            mw_cart_displs = eigvecs if P is None else P.T.dot(eigvecs)
-            d = np.asarray(self.mm_inv2)
-            if d.ndim == 2:
-                d = np.diagonal(d)
-            cart_displs = d[:, None] * mw_cart_displs
-        
+
         nus = eigval_to_wavenumber(eigvals)
         nu_root = nus[self.root]
         assert nu_root <= self.imag_below, (
@@ -669,16 +655,27 @@ class IRC:
         self.log(min_msg)
         print(min_msg)
 
-        # Mass-weighted
-        mw_trans_vec = mw_cart_displs[:, self.root]
+        mode = eigvecs[:, self.root]
+        if P is not None:
+            mw_trans_vec = P.T @ mode
+        else:
+            # Detach the selected column from the full eigensystem's storage.
+            mw_trans_vec = mode.clone() if isinstance(mode, torch.Tensor) else mode.copy()
         if isinstance(mw_trans_vec, torch.Tensor):
+            inverse_masses = torch.as_tensor(
+                self.mm_inv2, dtype=proj_hessian.dtype, device=proj_hessian.device,
+            )
+            if inverse_masses.ndim == 2:
+                inverse_masses = torch.diagonal(inverse_masses)
+            trans_vec = (inverse_masses * mw_trans_vec).cpu().numpy()
             mw_trans_vec = mw_trans_vec.cpu().numpy()
-        
-        # Not mass-weighted
-        trans_vec = cart_displs[:, self.root]
-        if isinstance(trans_vec, torch.Tensor):
-            trans_vec = trans_vec.cpu().numpy()
+        else:
+            inverse_masses = np.asarray(self.mm_inv2)
+            if inverse_masses.ndim == 2:
+                inverse_masses = np.diagonal(inverse_masses)
+            trans_vec = inverse_masses * mw_trans_vec
 
+        del eigvecs, mode, proj_hessian, P
         mw_trans_vec = self._full(mw_trans_vec)
         trans_vec = self._full(trans_vec)
 

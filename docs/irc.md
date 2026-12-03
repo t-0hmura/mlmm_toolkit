@@ -127,7 +127,7 @@ The `.pdb` files are written for PDB/mmCIF input or with `--ref-pdb`. {ref}`mmCI
 * **Summary**: with `--out-json`, [`result.json`](json-output.md) records the number of frames of each branch (`n_frames_forward`, `n_frames_backward`), how each branch stopped, `bond_changes`, the energies of the two ends and the TS (`energy_first_hartree`, `energy_ts_hartree`, `energy_last_hartree`), and the removed rigid motions and the starting Hessian under `rigid_projection`.
 * **Console**: the step table of each branch and the elapsed time.
 
-> **Note:** with YAML `irc.prefix: trial`, every file name other than `result.json` starts with `trial_`, as in `trial_finished_irc_trj.xyz`, and `files` in `result.json` records the prefixed names. A positive YAML `irc.dump_every` also writes the HDF5 checkpoint `irc_data.h5` during the run; it is off by default.
+> **Note:** with YAML `irc.prefix: trial`, every file name other than `result.json` starts with `trial_`, as in `trial_finished_irc_trj.xyz`, and `files` in `result.json` records the prefixed names. Set `irc.dump_every` to a positive integer to save an HDF5 checkpoint during the run. Set `irc.dump_fn` to choose its filename, which defaults to `irc_data.h5`.
 
 ---
 

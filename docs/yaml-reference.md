@@ -675,9 +675,9 @@ irc:
  check_bonds: false # Check bonds during propagation
  out_dir: ./result_irc/ # Output directory
  prefix: "" # Filename prefix
- dump_fn: irc_data.h5 # IRC data filename
+ dump_fn: irc_data.h5 # Checkpoint filename without directory components
  dump_every: null # Disabled by default; set a positive dump stride to opt in
- max_pred_steps: 500 # Predictor-corrector max steps
+ max_pred_steps: 500 # Maximum predictor steps (positive integer)
  loose_cycles: 3 # Loose cycles before tightening
  corr_func: mbs # EulerPC corrector function
 ```
