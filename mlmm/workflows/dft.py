@@ -60,6 +60,7 @@ from mlmm.cli.common_options import (
 )
 from mlmm.cli.decorators import load_merged_yaml_cfg, make_is_param_explicit, render_cli_exception
 from mlmm.core.defaults import DFT_KW as _DFT_KW_DEFAULT
+from mlmm.core.dft_settings import DFTSettings
 from mlmm.io.pdb_indexing import (
     PDBOrdinalAtom,
     parse_pdb_ordinal_atoms,
@@ -71,6 +72,7 @@ EV2AU = 1.0 / AU2EV
 
 # Module-level alias (deepcopy at use-site for mutable safety)
 DFT_KW = _DFT_KW_DEFAULT
+DFT_RESULT_SETTINGS_KEY = "dft_settings"
 
 
 def _reject_redundant_backend_option(
@@ -294,6 +296,17 @@ def _prepare_ml_region_workspace(
 
 def _hartree_to_kcalmol(Eh: float) -> float:
     return float(Eh * AU2KCALPERMOL)
+
+
+def _result_dft_settings(
+    resolved_settings: DFTSettings, engine_label: str, effective_ecp: Any
+) -> Dict[str, Any]:
+    return {
+        **resolved_settings.scientific_identity(),
+        "engine": engine_label,
+        "effective_ecp": effective_ecp,
+        "scf_stepwise_grid": resolved_settings.scf_stepwise_grid,
+    }
 
 
 def _build_dft_result_payload(
@@ -1585,6 +1598,7 @@ def cli(
                 "embedcharge": bool(calc_kw.get("embedcharge", False)),
                 "n_mm_charges": n_mm_charges,
             },
+            DFT_RESULT_SETTINGS_KEY: _result_dft_settings(resolved_settings, engine_label, _ecp),
             "energy": {
                 "hartree": e_h,
                 "kcal_per_mol": e_kcal,

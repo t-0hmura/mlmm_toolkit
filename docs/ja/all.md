@@ -59,7 +59,7 @@ mlmm all -i TS_candidate.pdb -c 'SAM,GPP,MG' -l 'SAM:1,GPP:-3' \
 
 プロセス停止後は、元のコマンドに `--resume` を付け、同じ `--out-dir` で再開します。完了したセグメントは保持し、最初の未完了セグメントを保存済みの HEI からやり直します。
 
-セグメント N から後処理をやり直すときは、元のコマンドと同じ入力・抽出・層・経路・計算バックエンドのオプションと、同じ `--out-dir` を指定し、`--resume-segment N` を足してください。`--precision-post` 以外の後処理のオプション（`--tsopt-max-cycles` など）は変えられます。
+セグメント N から後処理をやり直すときは、元のコマンドと同じ入力・抽出・層・経路・計算バックエンドのオプションと、同じ `--out-dir` を指定し、`--resume-segment N` を足してください。`--precision-post` 以外の後処理のオプション（`--tsopt-max-cycles` など）は変えられます。全セグメントをまとめた DFT エネルギー図と DFT に基づくギブズエネルギー図は、全セグメントでエネルギーを決める DFT の設定が一致する場合に作成します。
 
 ```bash
 mlmm all -i 1.R.pdb 3.P.pdb -c 'SAM,GPP,MG' -l 'SAM:1,GPP:-3' \

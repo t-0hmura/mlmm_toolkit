@@ -163,6 +163,27 @@ def retained_public_artifact(path: Path, *, out_dir: Path, resume_segment: int) 
     return True
 
 
+def resume_checkpoint(summary: Mapping[str, Any], segment: int) -> dict[str, Any]:
+    """Keep the MEP and completed prefix before invalidating post-processing."""
+    checkpoint = dict(summary)
+    for key in (
+        "pipeline_stop", "stopped_segments", "rate_limiting_step",
+        "overall_reaction_energy_kcal", "overall_reaction_energy_method",
+        "observed_item_ids", "key_output_files", "current_output_paths",
+    ):
+        checkpoint.pop(key, None)
+    checkpoint.update(
+        post_segments=retained_post_segments(summary, segment),
+        energy_diagrams=retained_energy_diagrams(summary, segment),
+        resumed_from_segment=segment,
+        stopped_before_irc=False,
+        execution_status="failed",
+        scientific_status="failed",
+        scientific_status_reasons=["post-processing in progress"],
+    )
+    return checkpoint
+
+
 def invalidate_from_segment(out_dir: Path, segment: int) -> list[Path]:
     root = Path(out_dir).resolve(); removed: list[Path] = []
     segments_root = root / "segments"
@@ -174,7 +195,7 @@ def invalidate_from_segment(out_dir: Path, segment: int) -> list[Path]:
                 if candidate.is_dir() and not candidate.is_symlink(): shutil.rmtree(candidate)
                 else: candidate.unlink(missing_ok=True)
                 removed.append(candidate)
-    for name in _REGENERATED_ROOT_OUTPUTS:
+    for name in _REGENERATED_ROOT_OUTPUTS - {"summary.json"}:
         candidate = root / name
         if candidate.is_file() or candidate.is_symlink():
             candidate.unlink(missing_ok=True); removed.append(candidate)

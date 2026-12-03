@@ -790,7 +790,8 @@ class DefaultGroup(click.Group):
             or (token.startswith("-o") and "-o" in output_spellings and token != "-o")
             for token in raw[1:]
         )
-        if not output_explicit and parsed.get("config_yaml"):
+        # all takes its output directory from Click, including the default.
+        if command_name != "all" and not output_explicit and parsed.get("config_yaml"):
             try:
                 from mlmm.core.utils import load_yaml_dict
 

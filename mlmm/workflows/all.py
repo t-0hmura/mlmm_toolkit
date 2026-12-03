@@ -114,7 +114,7 @@ from mlmm.workflows import tsopt as _ts_opt
 from mlmm.workflows import freq as _freq_cli
 from mlmm.workflows import irc as _irc_cli
 
-from mlmm.io.trj2fig import run_trj2fig
+from mlmm.io.trj2fig import build_figure, run_trj2fig, transform_series
 from mlmm.io.plotly_image import write_plotly_image
 from mlmm.io.path_mode_cache import load_path_mode_cache, write_path_mode_cache
 from mlmm.io.summary import (
@@ -165,6 +165,7 @@ from mlmm.core.utils import (
     read_xyz_as_blocks,
     read_xyz_first_last,
     verbose_level,
+    yaml_section_has_key,
     xyz_blocks_first_last,
 )
 from mlmm.workflows._opt_freq_common import _normalize_geom_freeze
@@ -188,6 +189,7 @@ from mlmm.workflows._segment_resume import (
     build_resume_identity,
     file_sha256,
     invalidate_from_segment,
+    resume_checkpoint,
     load_previous_manifest,
     next_resume_segment,
     parm7_content_sha256,
@@ -2681,16 +2683,6 @@ def _geom_from_angstrom(elems: Sequence[str],
     return _path_search._new_geom_from_coords(elems, coords_bohr, coord_type="cart", freeze_atoms=freeze_atoms)
 
 
-def _load_segment_end_geoms(seg_pdb: Path, freeze_atoms: Sequence[int]) -> Tuple[Any, Any]:
-    """
-    Load first/last model as Geometries from a per-segment pocket PDB.
-    """
-    coords_list, elems = _pdb_models_to_coords_and_elems(seg_pdb)
-    gL = _geom_from_angstrom(elems, coords_list[0], freeze_atoms)
-    gR = _geom_from_angstrom(elems, coords_list[-1], freeze_atoms)
-    return gL, gR
-
-
 def _orient_irc_endpoint_geometries(
     g_left: Any,
     g_right: Any,
@@ -2882,7 +2874,8 @@ def _irc_and_match(seg_idx: int,
                    *,
                    resolved_calc_template: _ResolvedCalculatorTemplate,
                    ts_xyz_path: Optional[Path] = None,
-                   mep_dir: Optional[Path] = None,
+                   endpoint_trajectory: Optional[Path] = None,
+                   expects_mep_endpoints: bool = False,
                    real_parm7: Optional[Path] = None,
                    model_pdb: Optional[Path] = None,
                    detect_layer: bool = False,
@@ -2907,7 +2900,7 @@ def _irc_and_match(seg_idx: int,
                    bond_cfg: Optional[Mapping[str, Any]] = None) -> Dict[str, Any]:
     """
     Run EulerPC IRC from a TS geometry, then map the IRC endpoints to (left, right)
-    by comparing bond states with the MEP segment endpoints (when ``mep_dir`` is given).
+    by comparing bond states with the MEP segment endpoints (when a segment trajectory is provided).
 
     Endpoint matching logic (when MEP endpoints exist):
       - Compute bond change sets at IRC's two endpoints (`bond_changes.compare_structures`).
@@ -2916,7 +2909,7 @@ def _irc_and_match(seg_idx: int,
       - On tie, prefer the orientation whose forward endpoint shares more atoms
         with the MEP reactant side (= side selected by `seg_idx`-based ordering convention).
 
-    For TSOPT-only mode (``mep_dir`` is ``None``), the original (first, last)
+    For TSOPT-only mode, the original (first, last)
     IRC endpoints are kept as (left, right).
 
     GPU memory handling: caller-supplied TS geometry can retain TS-stage
@@ -3054,17 +3047,18 @@ def _irc_and_match(seg_idx: int,
     if public_root is not None:
         _claim_public_output(manifest, public_root, finished_pdb)
 
-    try:
-        run_trj2fig(
-            finished_trj,
-            [irc_plot],
-            unit="kcal",
-            reference="init",
-            reverse_x=False,
-        )
-        close_matplotlib_figures()
-    except Exception as e:
-        _echo(f"[irc] WARNING: failed to plot finished IRC trajectory: {e}", err=True)
+    if plot_enabled():
+        try:
+            run_trj2fig(
+                finished_trj,
+                [irc_plot],
+                unit="kcal",
+                reference="init",
+                reverse_x=False,
+            )
+            close_matplotlib_figures()
+        except Exception as e:
+            _echo(f"[irc] WARNING: failed to plot finished IRC trajectory: {e}", err=True)
     current_plot = manifest.claim_optional(plot_key)
     if public_root is not None:
         _claim_public_output(manifest, public_root, irc_plot)
@@ -3109,7 +3103,6 @@ def _irc_and_match(seg_idx: int,
         left_tag = "forward"
         right_tag = "backward"
         reverse_irc = False
-        expects_mep_endpoints = mep_dir is not None
         endpoint_assignment: Dict[str, Any] = {
             "method": "raw",
             "reversed": False,
@@ -3118,21 +3111,18 @@ def _irc_and_match(seg_idx: int,
             ),
         }
 
-        # Orient against the MEP segment endpoints (mep_dir/mep_seg_NN.pdb).
-        # Without mep_dir (TSOPT-only) the raw IRC orientation is kept.
-        gL_end = None
-        gR_end = None
-        if expects_mep_endpoints:
-            seg_pocket_path = mep_dir / f"mep_seg_{seg_idx:02d}.pdb"
-            if seg_pocket_path.exists():
-                try:
-                    gL_end, gR_end = _load_segment_end_geoms(seg_pocket_path, [])
-                except Exception as e:
-                    endpoint_assignment["method"] = "unresolved"
-                    endpoint_assignment["reason"] = f"mep_endpoint_load_failed:{e}"
-                    click.echo(f"[post] WARNING: failed to load segment endpoints: {e}", err=True)
-            else:
-                endpoint_assignment["reason"] = "mep_endpoint_trajectory_missing"
+        gL_end = gR_end = None
+        if endpoint_trajectory is not None:
+            try:
+                mep_elems, first, last = read_xyz_first_last(endpoint_trajectory)
+                gL_end = _geom_from_angstrom(mep_elems, first, [])
+                gR_end = _geom_from_angstrom(mep_elems, last, [])
+            except Exception as exc:
+                endpoint_assignment["method"] = "unresolved"
+                endpoint_assignment["reason"] = f"mep_endpoint_load_failed:{exc}"
+                click.echo(f"[post] WARNING: failed to load segment endpoints: {exc}", err=True)
+        elif expects_mep_endpoints:
+            endpoint_assignment["reason"] = "mep_endpoint_trajectory_missing"
 
         # Map IRC endpoints to left/right using bond-change analysis
         if gL_end is not None and gR_end is not None:
@@ -3809,47 +3799,26 @@ def _merge_irc_trajectories_to_single_plot(
     trj_and_flags: Sequence[Tuple[Path, bool]],
     out_png: Path,
 ) -> None:
-    """
-    Build a single IRC plot over all reactive segments using trj2fig.
-    """
+    """Plot the IRC energies in reaction order across all segments."""
     if not plot_enabled():
         return
-    all_blocks: List[str] = []
-    for trj_path, reverse in trj_and_flags:
-        if not isinstance(trj_path, Path) or not trj_path.exists():
-            continue
-        try:
-            blocks = read_xyz_as_blocks(trj_path)
-        except click.ClickException as e:
-            click.echo(str(e), err=True)
-            continue
-        if not blocks:
-            continue
-        if reverse:
-            blocks = list(reversed(blocks))
-        all_blocks.extend("\n".join(b) for b in blocks)
-
-    if not all_blocks:
-        return
-
-    tmp_trj = out_png.with_name(f"{out_png.stem}_trj.xyz")
-    ensure_dir(tmp_trj.parent)
+    energies: List[float] = []
     try:
-        tmp_trj.write_text("\n".join(all_blocks) + "\n", encoding="utf-8")
-    except Exception as e:
-        click.echo(f"[irc_all] WARNING: Failed to write concatenated IRC trajectory: {e}", err=True)
-        return
+        for trajectory, reverse in trj_and_flags:
+            if not trajectory.is_file():
+                continue
+            blocks = read_xyz_as_blocks(trajectory, strict=True)
+            segment = _required_xyz_block_energies(blocks, path=trajectory, context="IRC")
+            energies.extend(reversed(segment) if reverse else segment)
+        if not energies:
+            return
+        values, ylabel, _ = transform_series(energies, "init", "kcal", False)
+        ensure_dir(out_png.parent)
+        if write_plotly_image(build_figure(values, ylabel, False), out_png, scale=2) is not None:
+            _echo(f"[irc_all] Wrote aggregated IRC plot → {out_png}")
+    except Exception as exc:
+        _echo(f"[irc_all] WARNING: failed to plot aggregate IRC energies: {exc}", err=True)
 
-    try:
-        run_trj2fig(tmp_trj, [out_png], unit="kcal", reference="init", reverse_x=False)
-        click.echo(f"[irc_all] Wrote aggregated IRC plot → {out_png}")
-    except Exception as e:
-        click.echo(f"[irc_all] WARNING: failed to plot concatenated IRC trajectory: {e}", err=True)
-    finally:
-        try:
-            tmp_trj.unlink()
-        except Exception:
-            logger.debug("Failed to unlink temp trajectory file", exc_info=True)
 
 
 def _run_freq_for_state(pdb_path: Path,
@@ -4185,6 +4154,15 @@ def _run_opt_for_state(
 def _dft_succeeded(result: Dict[str, Any]) -> bool:
     """Return True only if DFT converged and produced a valid energy."""
     return bool(result) and not result.get("_dft_failed", True)
+
+
+def _common_dft_settings(settings: Sequence[Any]) -> Optional[Dict[str, Any]]:
+    """Return the first DFT record if the energy settings match."""
+    if not settings or any(not isinstance(value, dict) or not value for value in settings):
+        return None
+    ignored = {"max_cycle", "lowmem", "scf_stepwise_grid", "engine"}
+    comparable = [{k: v for k, v in value.items() if k not in ignored} for value in settings]
+    return settings[0] if all(value == comparable[0] for value in comparable[1:]) else None
 
 
 def _dft_energy_ha(result: Dict[str, Any]) -> Optional[float]:
@@ -5679,8 +5657,20 @@ def cli(
         stop_plateau_thresh=stop_plateau_thresh,
         stop_plateau_window=stop_plateau_window,
     )
+    if "thresh_post" not in explicit_params and any(
+        yaml_section_has_key(merged_yaml_cfg, ((section,),), "thresh")
+        for section in ("rsirfo", "hessian_dimer")
+    ):
+        tsopt_overrides.pop("thresh", None)
     if print_every_override is not None:
         tsopt_overrides["print_every"] = print_every_override
+    if do_tsopt:
+        _ts_opt.validate_ts_optimizer_settings(
+            merged_yaml_cfg,
+            tsopt_overrides.get("opt_mode", tsopt_opt_mode_default),
+            tsopt_overrides,
+        )
+
     tsopt_reference_mode_applicable = _tsopt_reference_mode_is_applicable(
         tsopt_overrides.get("opt_mode", tsopt_opt_mode_default)
     )
@@ -6099,9 +6089,6 @@ def cli(
         return
 
     out_dir = out_dir.resolve()
-    # Remove the pre-0.4 aggregate trajectory name so a resumed output tree
-    # cannot present both the retired and canonical filenames.
-    (out_dir / "mep.pdb").unlink(missing_ok=True)
     work_dir = out_dir / WORK_DIRNAME  # pipeline-wide scratch (safe to rm -rf)
     session.resources.own_exclusive_lock(work_dir / ".run.lock")
     previous_manifest_payload: Optional[Dict[str, Any]] = None
@@ -6501,6 +6488,7 @@ def cli(
     # is link-free; link H atoms are generated exclusively from parm7 bonds that
     # cross the ML/MM boundary.
     from mlmm.workflows.dft import (
+        DFT_RESULT_SETTINGS_KEY,
         _prepare_ml_region_workspace,
         write_ml_region_pdb_pair,
         write_ml_region_xyz_pair,
@@ -6828,6 +6816,12 @@ def cli(
                 f"The saved MEP has no verified HEI artifact for segment "
                 f"{int(resume_segment):02d}."
             )
+        saved_mep = out_dir / "mep_trj.xyz"
+        if not saved_mep.is_file():
+            raise click.ClickException(
+                f"The saved MEP trajectory required for resume is missing: {saved_mep}"
+            )
+        _publish_root_summary(resume_checkpoint(previous_root_summary, int(resume_segment)))
         invalidate_from_segment(out_dir, int(resume_segment))
         for _public_name in (
             "summary.log", "summary.json", "irc_plot_all.png",
@@ -6842,6 +6836,9 @@ def cli(
             f"segment {int(resume_segment):02d}.",
             narrative=True,
         )
+
+    # Retire the old output name only after locking and validating the run.
+    (out_dir / "mep.pdb").unlink(missing_ok=True)
 
     # With --embedcharge-cutoff, every stage measures the cutoff on one
     # structure (--ref-pdb, else the first input) and embeds the same charges.
@@ -6988,10 +6985,15 @@ def cli(
                 err=True,
             )
 
-        # EulerPC IRC; a MEP segment maps the IRC ends onto its MEP endpoints.
+        # Use the manifest-verified XYZ that supplied the displayed MEP PDB.
+        mep_key = f"path.mep.{seg_idx:02d}.trajectory"
+        endpoint_trajectory = (
+            manifest.path(mep_key) if not ts_only and mep_key in manifest.produced else None
+        )
         irc_res = _irc_and_match(seg_idx=seg_idx,
                                  seg_dir=seg_dir,
-                                 mep_dir=None if ts_only else path_dir,
+                                 endpoint_trajectory=endpoint_trajectory,
+                                 expects_mep_endpoints=not ts_only,
                                  ref_pdb_for_seg=ts_pdb,
                                  seg_pocket_pdb=irc_model_pdb,
                                  g_ts=g_ts,
@@ -7632,6 +7634,9 @@ def cli(
                     au_to_kcal=AU2KCALPERMOL,
                     diagram_path=str((seg_dir / "energy_diagram_DFT").with_suffix(".png")) if plot_enabled() else None,
                     structures=_structs_seg,
+                )
+                record["dft"]["settings"] = _common_dft_settings(
+                    [result.get(DFT_RESULT_SETTINGS_KEY) for result in (dR, dT, dP)]
                 )
             if GR_dftMLIP is not None and GT_dftMLIP is not None and GP_dftMLIP is not None:
                 record["gibbs_dft_mlip"] = build_energy_level_dict(
@@ -8449,10 +8454,6 @@ def cli(
     # downstream summary/copy path has the same contract.
     final_trj = (out_dir if resuming else path_dir) / "mep_trj.xyz"
     current_path_images: Dict[str, Path] = {}
-    if resuming and not final_trj.is_file():
-        raise click.ClickException(
-            f"The saved MEP trajectory required for resume is missing: {final_trj}"
-        )
     if refine_path and not resuming:
         _echo_section(
             f"====== [all] Stage 2/{stage_total} — MEP search on full-system "
@@ -8734,16 +8735,16 @@ def cli(
         current_path_images = {}
         manifest.declare("path_opt.mep_plot", [path_dir / "mep_plot.png"])
         manifest.declare("path_opt.energy_diagram", [path_dir / "energy_diagram_MEP.png"])
-        try:
-            run_trj2fig(final_trj, [path_dir / "mep_plot.png"], unit="kcal", reference="init", reverse_x=False)
-            close_matplotlib_figures()
-            current_plot = manifest.claim_optional("path_opt.mep_plot")
-            if current_plot is not None:
-                current_path_images[current_plot.name] = current_plot
-                if plot_enabled():
+        if plot_enabled():
+            try:
+                run_trj2fig(final_trj, [path_dir / "mep_plot.png"], unit="kcal", reference="init", reverse_x=False)
+                close_matplotlib_figures()
+                current_plot = manifest.claim_optional("path_opt.mep_plot")
+                if current_plot is not None:
+                    current_path_images[current_plot.name] = current_plot
                     _echo_detail(f"[plot] Saved energy plot → '{current_plot}'")
-        except Exception as e:
-            _echo(f"[plot] WARNING: Failed to plot concatenated MEP: {e}", err=True)
+            except Exception as e:
+                _echo(f"[plot] WARNING: Failed to plot concatenated MEP: {e}", err=True)
 
         # PDB conversion of concatenated trajectory
         try:
@@ -9372,14 +9373,18 @@ def cli(
         post_segment_logs.append(segment_log)
     _publish_provisional_root_summary(post_segment_logs)
 
+    comparable_dft = do_dft and _common_dft_settings([
+        (segment.get("dft") or {}).get("settings") for segment in post_segment_logs
+    ]) is not None
+
     _all_diagram_specs = [
         (True, tsopt_seg_energies, "energy_diagram_MLIP_all",
          f"({_primary_diagram_label}, TSOPT + IRC; all segments)", None),
         (do_thermo, g_mlip_seg_energies, "energy_diagram_G_MLIP_all",
          f"({_primary_diagram_label} + Thermal Correction; all segments)", "ΔG (kcal/mol)"),
-        (do_dft, dft_seg_energies, "energy_diagram_DFT_all",
+        (comparable_dft, dft_seg_energies, "energy_diagram_DFT_all",
          f"({dft_method_fallback}; all segments)", None),
-        (do_dft and do_thermo, g_dft_mlip_seg_energies, "energy_diagram_G_DFT_plus_MLIP_all",
+        (comparable_dft and do_thermo, g_dft_mlip_seg_energies, "energy_diagram_G_DFT_plus_MLIP_all",
          f"({dft_method_fallback} // ML/MM + Thermal Correction; all segments)", "ΔG (kcal/mol)"),
     ]
     from mlmm.workflows._all_helpers import has_complete_segment_energy_series

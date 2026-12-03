@@ -369,7 +369,7 @@ def run_trj2fig(
         energy_provenance = ["mlip-recomputed"] * len(energies)
     values, ylabel, is_delta = transform_series(energies, reference, unit, reverse_x)
 
-    need_plot = any(Path(o).suffix.lower() != ".csv" for o in outs)
+    need_plot = any(o.suffix.lower() != ".csv" for o in out_paths)
     fig = build_figure(values, ylabel, reverse_x) if need_plot else None
 
     save_outputs(out_paths, fig, energies, values, unit, is_delta)

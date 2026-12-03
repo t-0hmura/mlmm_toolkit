@@ -1,5 +1,7 @@
+import re
 import click
 import pytest
+import yaml
 from click.testing import CliRunner
 from pathlib import Path
 
@@ -71,18 +73,22 @@ def test_all_post_dft_accepts_explicit_convert_files_forwarding(
     assert "--dry-run completed" in result.output
 
 
-def test_all_show_config_separates_canonical_primary_and_post_dft(tmp_path) -> None:
+def test_all_show_config_separates_canonical_primary_and_post_dft(tmp_path, monkeypatch) -> None:
     require_repo_files("tests/smoke")
-    from mlmm.workflows.all import cli as all_cli
+    from mlmm.cli.app import cli as root_cli
 
     root = Path(__file__).resolve().parents[1]
     pdb = root / "tests" / "smoke" / "p_complex_layered.pdb"
     parm = root / "tests" / "smoke" / "p_complex.parm7"
+    from mlmm.core import utils
+
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(utils, "_base_dir", tmp_path)
     post_out = tmp_path / "post_dft"
     result = CliRunner().invoke(
-        all_cli,
+        root_cli,
         [
-            "-i", str(pdb), "-i", str(pdb), "--parm", str(parm),
+            "all", "-i", str(pdb), "-i", str(pdb), "--parm", str(parm),
             "-q", "-1", "--tsopt", "--dft",
             "--dft-func-basis", "hf/sto-3g", "--dft-engine", "cpu",
             "--dft-out-dir", str(post_out), "--show-config", "--dry-run",
@@ -98,7 +104,10 @@ def test_all_show_config_separates_canonical_primary_and_post_dft(tmp_path) -> N
     assert "basis: sto-3g" in result.output
     assert "charge: -1" in result.output
     assert "engine: cpu" in result.output
-    assert f"out_dir_override: {post_out}" in result.output
+    block = re.search(r"^post_dft:\n(?: +[^\n]*\n)+", result.output, re.MULTILINE)
+    assert block is not None
+    post_dft = yaml.safe_load(block[0])["post_dft"]
+    assert Path(post_dft["out_dir_override"]).resolve() == post_out
 
 
 def test_all_show_config_primary_dft_uses_explicit_state(tmp_path) -> None:

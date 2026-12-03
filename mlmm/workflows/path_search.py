@@ -518,15 +518,15 @@ def _run_gsm_between(
         click.echo(f"[{tag}] Wrote '{final_trj}'.")
 
     # Energy plot for the segment
-    try:
-        if wrote_with_energy:
-            run_trj2fig(final_trj, [seg_dir / "mep_plot.png"], unit="kcal", reference="init", reverse_x=False)
-            if plot_enabled():
+    if plot_enabled():
+        try:
+            if wrote_with_energy:
+                run_trj2fig(final_trj, [seg_dir / "mep_plot.png"], unit="kcal", reference="init", reverse_x=False)
                 emit(f"[{tag}] Saved energy plot → '{seg_dir / 'mep_plot.png'}'", detail=True)
-        else:
-            click.echo(f"[{tag}] WARNING: Energies missing; skipping plot.", err=True)
-    except Exception as e:
-        click.echo(f"[{tag}] WARNING: Failed to plot energy: {e}", err=True)
+            else:
+                click.echo(f"[{tag}] WARNING: Energies missing; skipping plot.", err=True)
+        except Exception as e:
+            click.echo(f"[{tag}] WARNING: Failed to plot energy: {e}", err=True)
 
     # If PDB input exists, convert intermediate _trj.xyz to PDB
     _maybe_convert_to_pdb(final_trj, ref_pdb_path, seg_dir / "final_geometries.pdb")
@@ -731,12 +731,12 @@ def _run_dmf_between(
     click.echo(f"[{tag}] Wrote '{final_trj}'.")
     _maybe_convert_to_pdb(final_trj, ref_pdb_path, seg_dir / "final_geometries.pdb")
 
-    try:
-        run_trj2fig(final_trj, [seg_dir / "mep_plot.png"], unit="kcal", reference="init", reverse_x=False)
-        if plot_enabled():
+    if plot_enabled():
+        try:
+            run_trj2fig(final_trj, [seg_dir / "mep_plot.png"], unit="kcal", reference="init", reverse_x=False)
             emit(f"[{tag}] Saved energy plot → '{seg_dir / 'mep_plot.png'}'", detail=True)
-    except Exception as e:
-        click.echo(f"[{tag}] WARNING: Failed to plot energy: {e}", err=True)
+        except Exception as e:
+            click.echo(f"[{tag}] WARNING: Failed to plot energy: {e}", err=True)
 
     # Convert ASE images back to pysisyphus Geometries
     from pysisyphus.helpers import geom_loader as gl
@@ -2731,12 +2731,12 @@ def cli(
         final_trj = out_dir_path / "mep_trj.xyz"
         _write_xyz_trj_with_energy(combined_all.images, combined_all.energies, final_trj)
         emit(f"[write] Wrote '{final_trj}'.", detail=True)
-        try:
-            run_trj2fig(final_trj, [out_dir_path / "mep_plot.png"], unit="kcal", reference="init", reverse_x=False)
-            if plot_enabled():
+        if plot_enabled():
+            try:
+                run_trj2fig(final_trj, [out_dir_path / "mep_plot.png"], unit="kcal", reference="init", reverse_x=False)
                 emit(f"[plot] Saved energy plot → '{out_dir_path / 'mep_plot.png'}'", detail=True)
-        except Exception as e:
-            click.echo(f"[plot] WARNING: Failed to plot final energy: {e}", err=True)
+            except Exception as e:
+                click.echo(f"[plot] WARNING: Failed to plot final energy: {e}", err=True)
 
         if pdb_input and is_convert_file_enabled():
             try:

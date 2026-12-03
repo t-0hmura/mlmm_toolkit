@@ -9,13 +9,29 @@ import pytest
 from click.testing import CliRunner
 
 from _repo_files import require_repo_files
+from mlmm.core.dft_settings import resolve_dft_settings
 from mlmm.core.result_commit import ResultCommitError
 from mlmm.backends.pyscf_dft import _subtract_packed_mm_hcore
 from mlmm.workflows.dft import (
     _apply_explicit_dft_overrides,
     _build_dft_result_payload,
     _finalize_dft_result,
+    _result_dft_settings,
 )
+
+
+def test_result_dft_settings_distinguish_functional_and_grid_level() -> None:
+    def result(func_basis: str, grid_level: int):
+        settings = resolve_dft_settings({
+            "backend": "dft",
+            "dft": {"func_basis": func_basis, "grid_level": grid_level},
+        })
+        return _result_dft_settings(settings, "pyscf(cpu)", None)
+
+    baseline = result("b3lyp/sto-3g", 3)
+    assert baseline == result("b3lyp/sto-3g", 3)
+    assert baseline != result("pbe/sto-3g", 3)
+    assert baseline != result("b3lyp/sto-3g", 5)
 
 
 def test_standalone_dft_accepts_pyscf_object_defaults_without_false_conflict(

@@ -254,6 +254,24 @@
       "TS",
       "P"
      ],
+     "settings": {
+      "auxbasis": null,
+      "basis": "def2-svp",
+      "charge": 0,
+      "conv_tol": 1e-09,
+      "density_fit": false,
+      "effective_ecp": null,
+      "embedcharge": false,
+      "embedcharge_cutoff": null,
+      "engine": "pyscf(cpu)",
+      "functional": "wb97m-v",
+      "grid_level": 3,
+      "lowmem": true,
+      "max_cycle": 100,
+      "multiplicity": 1,
+      "pyscf": {},
+      "scf_stepwise_grid": true
+     },
      "structures": {
       "P": "<tmp>/out/segments/seg_01/structures/product.pdb",
       "R": "<tmp>/out/segments/seg_01/structures/reactant.pdb",

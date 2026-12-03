@@ -29,6 +29,7 @@ from click.testing import CliRunner
 
 from mlmm.cli import cli as root_cli
 from mlmm.core import utils
+from mlmm.core.dft_settings import resolve_dft_settings
 from mlmm.core.result_commit import MLMM_RUN_ID_ENV, with_current_run_id
 from mlmm.workflows import all as all_workflow
 from mlmm.workflows import dft
@@ -328,11 +329,24 @@ def run_all(
         cmd = [str(part) for part in cmd]
         if cmd[1:4] != ["-m", "mlmm", "dft"]:
             return real_run(cmd, *args, **kwargs)
-        calls.append(("dft", cmd[4:]))
-        out = Path(option(cmd, "--out-dir"))
-        frame = read_frame(Path(option(cmd, "-i")))
+        dft_args = cmd[4:]
+        calls.append(("dft", dft_args))
+        out = Path(option(dft_args, "--out-dir"))
+        frame = read_frame(Path(option(dft_args, "-i")))
         energy = dft_energy(frame)
+        dft_options: Dict[str, Any] = {"func_basis": option(dft_args, "--func-basis")}
+        for name in ("grid_level", "max_cycle"):
+            value = option(dft_args, "--" + name.replace("_", "-"))
+            if value is not None:
+                dft_options[name] = int(value)
+        settings = resolve_dft_settings({
+            "backend": "dft",
+            "model_charge": int(option(dft_args, "-q")),
+            "model_mult": int(option(dft_args, "-m")),
+            "dft": dft_options,
+        })
         write(out / "result.yaml", yaml.safe_dump({
+            dft.DFT_RESULT_SETTINGS_KEY: dft._result_dft_settings(settings, "pyscf(cpu)", None),
             "energy": {"hartree": energy, "converged": True},
             "mlmm_energy": {"E_total_ml_dft_mm_hartree": energy - 0.5},
         }, sort_keys=False))
