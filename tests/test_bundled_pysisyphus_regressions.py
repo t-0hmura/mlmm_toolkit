@@ -569,6 +569,72 @@ def test_automatic_climbing_never_selects_fixed_endpoint() -> None:
     assert ChainOfStates.get_climbing_indices(cos) == ()
 
 
+@pytest.mark.parametrize(
+    "climb,started,expected",
+    [(False, True, ()), ("one", False, ()), ("one", True, (1,))],
+)
+def test_climbing_only_reads_image_energies_when_active(climb, started, expected):
+    energy_calls = []
+
+    def get_energy(_atoms, coords):
+        energy_calls.append(coords[0])
+        return {"energy": 2.0 - (coords[0] - 1.0)**2}
+
+    images = [Geometry(["H"], [float(i), 0.0, 0.0]) for i in range(3)]
+    for image in images:
+        image.set_calculator(SimpleNamespace(get_energy=get_energy))
+    chain = ChainOfStates(images, climb=climb)
+    chain.started_climbing = started
+
+    assert chain.get_climbing_indices() == expected
+    assert energy_calls == ([0.0, 1.0, 2.0] if expected else [])
+
+
+@pytest.mark.parametrize(
+    "coord_type,freeze_atoms,cached",
+    [
+        ("cart", (), True),
+        ("cart", (0,), True),
+        ("dlc", (), True),
+        ("cart", (), False),
+    ],
+)
+def test_geom_lanczos_reuses_only_the_current_base_gradient(
+    coord_type, freeze_atoms, cached
+):
+    from pysisyphus.modefollow.lanczos import geom_lanczos, lanczos
+
+    coords = np.array([0.0, 0.0, 0.0, 1.8, 0.0, 0.0, -0.5, 1.7, 0.0])
+    geom = Geometry(["O", "H", "H"], coords, coord_type=coord_type,
+                    freeze_atoms=freeze_atoms)
+    force_calls = []
+    diagonal = np.arange(1.0, 10.0)
+
+    def get_forces(_atoms, cart_coords):
+        force_calls.append(cart_coords.copy())
+        gradient = diagonal * cart_coords + 0.5
+        return {"energy": 0.0, "forces": -gradient}
+
+    geom.set_calculator(SimpleNamespace(get_forces=get_forces))
+    coords = geom.coords.copy()
+    guess = np.arange(1.0, coords.size + 1.0)
+
+    def get_gradient(coords):
+        return -geom.get_energy_and_forces_at(coords)["forces"]
+
+    expected_eigval, expected_mode = lanczos(coords, get_gradient, guess=guess, max_cycles=2)
+    reference_calls = force_calls.copy()
+    if cached:
+        geom.calc_energy_and_forces()
+    force_calls.clear()
+
+    eigval, mode = geom_lanczos(geom, guess=guess, max_cycles=2)
+
+    assert eigval == expected_eigval
+    np.testing.assert_array_equal(mode, expected_mode)
+    np.testing.assert_array_equal(force_calls, reference_calls[int(cached):])
+
+
 def test_growing_string_reparametrization_guards_zero_density() -> None:
     assert GrowingString._reparam_step_fraction(0.0, 0.0, 1.0e-3) is None
     with pytest.raises(ValueError, match="coincident parameter densities"):

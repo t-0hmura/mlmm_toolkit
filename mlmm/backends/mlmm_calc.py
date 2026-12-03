@@ -1115,11 +1115,19 @@ class _OrbBackend(_ASEMLBackend):
             if isinstance(result, dict):
                 for key in ("energy", "free_energy", "total_energy", "E"):
                     if key in result:
-                        return result[key].reshape(-1)[0]
+                        result = result[key]
+                        break
+                else:
+                    raise RuntimeError(
+                        f"ORB predict() output has no energy key: {sorted(result)}"
+                    )
+            energy = result.reshape(-1)[0]
+            if not energy.requires_grad:
                 raise RuntimeError(
-                    f"ORB predict() output has no energy key: {sorted(result)}"
+                    "The predicted energy has no autograd graph. "
+                    "Retry with --hessian-calc-mode FiniteDifference."
                 )
-            return result.reshape(-1)[0]
+            return energy
 
         donated_before = None
         try:

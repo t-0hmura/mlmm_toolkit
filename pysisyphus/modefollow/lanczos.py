@@ -5,9 +5,11 @@ import numpy as np
 
 
 def lanczos(coords, grad_getter, dx=5e-3, dl=1e-2, guess=None, max_cycles=25,
-            reortho=True, logger=None):
+            reortho=True, logger=None, *, base_gradient=None):
     """Lanczos method to determine smallest eigenvalue & -vector.
 
+    If supplied, base_gradient must be the gradient at coords in the same
+    coordinate system used by grad_getter.
     See [1] for description of algorithm.
     """
 
@@ -33,7 +35,7 @@ def lanczos(coords, grad_getter, dx=5e-3, dl=1e-2, guess=None, max_cycles=25,
     Q = np.zeros((coords.size, max_cycles))
     qs = list()
     # Gradient at current coordinates; does not change.
-    grad_l = grad_getter(coords)
+    grad_l = grad_getter(coords) if base_gradient is None else base_gradient
     for i in range(max_cycles):
         # Normalize q
         q = r_prev / beta_prev
@@ -98,7 +100,7 @@ def lanczos(coords, grad_getter, dx=5e-3, dl=1e-2, guess=None, max_cycles=25,
     return w_min, eigenvector
 
 
-def geom_lanczos(geom, *args, **kwargs):
+def geom_lanczos(geom, *args, base_gradient=None, **kwargs):
     """Wraps Lanczos algorithm for use with Geometry objects."""
     coords = geom.coords.copy()
 
@@ -106,4 +108,18 @@ def geom_lanczos(geom, *args, **kwargs):
         results = geom.get_energy_and_forces_at(coords)
         return -results["forces"]
 
-    return lanczos(coords, grad_getter, *args, **kwargs)
+    # The Geometry cache stores Cartesian forces. Match the coordinates and
+    # force projection used by get_energy_and_forces_at before reusing them.
+    cached_forces = getattr(geom, "_forces", None)
+    if (
+        base_gradient is None
+        and cached_forces is not None
+        and np.array_equal(geom.get_temporary_coords(coords), geom.cart_coords)
+    ):
+        forces = cached_forces.copy()
+        geom.zero_frozen_forces(forces)
+        if geom.coord_type != "cart":
+            forces = geom.internal.transform_forces(forces)
+        base_gradient = -forces
+
+    return lanczos(coords, grad_getter, *args, base_gradient=base_gradient, **kwargs)

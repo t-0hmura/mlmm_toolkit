@@ -619,14 +619,14 @@ class ChainOfStates:
         return start_climbing
 
     def get_climbing_indices(self):
+        if not (self.climb and self.started_climbing):
+            return ()
+
         # Index of the highest energy image (HEI)
         hei_index = self.get_hei_index()
 
         move_inds = self.moving_indices
-        # Don't climb if not yet enabled or requested.
-        if not (self.climb and self.started_climbing):
-            climb_indices = tuple()
-        elif self.fixed_climb_indices is not None:
+        if self.fixed_climb_indices is not None:
             climb_indices = self.fixed_climb_indices
             _ = "index" if len(climb_indices) == 1 else "indices"
             self.log(f"Returning fixed climbing {_}.")

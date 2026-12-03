@@ -287,14 +287,15 @@ class GrowingString(GrowingChainOfStates):
     def image_inds(self):
         return self.full_string_image_inds
 
-    def spline(self, tangents=False):
+    def spline(self, tangents=False, *, points=None):
         if (not tangents) and (self.param == "energy") and self.fully_grown:
             u = self.get_cur_param_density(kind="energy")
         else:
             u = self.get_cur_param_density()
-        reshaped = self.coords.reshape(-1, self.coords_length)
+        if points is None:
+            points = self.coords.reshape(-1, self.coords_length)
         # To use splprep we have to transpose the coords.
-        transp_coords = reshaped.transpose()
+        transp_coords = points.T
         # Spline in batches as scipy can't handle > 11 rows at once
         tcks, us = zip(
             *[
@@ -330,11 +331,19 @@ class GrowingString(GrowingChainOfStates):
             new_points[anchors] = old[anchors]
             self.coords = new_points.flatten()
             return
-        tcks, us = self.spline()
-        # Reparametrize mesh
-        new_points = np.vstack([splev(desired_param_density, tck) for tck in tcks])
-        # Flatten along first dimension.
-        new_points = new_points.reshape(-1, len(self.images)).T
+        points = self.coords.reshape(-1, self.coords_length)
+        varying = np.any(points != points[0], axis=0)
+        all_vary = varying.all()
+        tcks, _ = self.spline(points=points if all_vary else points[:, varying])
+        fitted = np.vstack(
+            [splev(desired_param_density, tck) for tck in tcks]
+        ).T
+        new_points = fitted
+        if not all_vary:
+            new_points = np.empty(points.shape)
+            # Copy constant columns exactly, eliminating any rounding from the old spline.
+            new_points[:] = points[0]
+            new_points[:, varying] = fitted
         # With a climbing image we ignore the just splined coordinates for the CI
         # and restore its original coordinates.
         for index in self.get_climbing_indices():
