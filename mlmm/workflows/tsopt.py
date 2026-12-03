@@ -48,7 +48,7 @@ from pysisyphus.tsoptimizers.RSPRFOptimizer import RSPRFOptimizer  # Banerjee P-
 from pysisyphus.TablePrinter import TablePrinter
 
 # local helpers from mlmm
-from mlmm.backends.mlmm_calc import mlmm, mlmm_mm_only
+from mlmm.backends.mlmm_calc import _MLHighHessianCache, mlmm, mlmm_mm_only
 from mlmm.core.defaults import (
     OUT_DIR_TSOPT,
     GEOM_KW_DEFAULT,
@@ -4505,9 +4505,13 @@ def cli(
 
             if use_microiter:
                 # --- Microiteration path ---
+                # Seed, exact verification, and terminal PHVA have separate
+                # MM calculators and bases but can share the vacuum ML evaluator.
+                shared_ml_high = {"_ml_high_hessian_cache": _MLHighHessianCache()}
+                microiter_calc_cfg = {**calc_cfg, **shared_ml_high}
                 microiter_outcome = _run_microiter_tsopt(
                     geometry,
-                    calc_cfg,
+                    microiter_calc_cfg,
                     rsirfo_cfg,
                     lbfgs_cfg,
                     opt_cfg,
@@ -4538,6 +4542,7 @@ def cli(
                 _heavy_cycle_ledger.debit(initial_run_cycles)
             else:
                 # --- Standard non-microiteration Hessian TS path ---
+                shared_ml_high = {}
                 base_calc = mlmm(**calc_cfg)
                 geometry.set_calculator(base_calc)
 
@@ -4629,6 +4634,7 @@ def cli(
                 calc_cfg,
                 partial=partial_hessian_flatten_effective,
             )
+            terminal_hessian_cfg = {**mlmm_kwargs_for_heavy, **shared_ml_high}
             device = _torch_device(simple_cfg.get("device", calc_cfg.get("ml_device", "auto")))
 
             # Determine active atoms for frequency analysis based on --active-dof-mode.
@@ -4690,7 +4696,7 @@ def cli(
 
             def _calc_freqs_and_modes() -> Tuple[np.ndarray, torch.Tensor]:
                 H, _energy_ha = _freq_calc_full_hessian_torch(
-                    geometry, mlmm_kwargs_for_heavy, device, refresh_geom_meta=True,
+                    geometry, terminal_hessian_cfg, device, refresh_geom_meta=True,
                 )
                 _store_ts_hessian(
                     H,
@@ -4791,7 +4797,7 @@ def cli(
                     restart_opt_cfg["max_cycles"] = remaining_cycles
                     outcome = _run_microiter_tsopt(
                         geometry,
-                        calc_cfg,
+                        microiter_calc_cfg,
                         rsirfo_cfg,
                         lbfgs_cfg,
                         restart_opt_cfg,

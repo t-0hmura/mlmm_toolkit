@@ -21,8 +21,9 @@ import warnings
 import shutil
 import tempfile
 import time
+from collections import OrderedDict
 from contextlib import contextmanager, nullcontext
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 from concurrent.futures import ThreadPoolExecutor
 
@@ -2269,6 +2270,20 @@ def validate_parmed_atom_order(
             )
 
 
+@dataclass
+class _MLHighHessianCache:
+    """Share a vacuum ML backend and its Hessians across the TS Hessian bases."""
+
+    backend_settings: Optional[tuple] = None
+    backend: Optional[_MLBackend] = None
+    hessians: OrderedDict[tuple, tuple[torch.device, torch.Tensor]] = field(
+        default_factory=OrderedDict
+    )
+
+
+_ML_HESSIAN_FD_STEP_ANG = 1.0e-3
+
+
 class MLMMCore:
     """ONIOM-like ML/MM engine supporting multiple MLIP backends.
 
@@ -2343,6 +2358,7 @@ class MLMMCore:
         use_cmap: bool = True,
         _high_level_backend: Optional[Any] = None,
         _skip_high_level_backend: bool = False,
+        _ml_high_hessian_cache: Optional[_MLHighHessianCache] = None,
         **kwargs,
     ):
         if kwargs:
@@ -2574,9 +2590,9 @@ class MLMMCore:
         # evaluator while retaining the ordinary ML/MM preparation, MM
         # calculators, and subtractive recombination.
         self._ml_backend = _high_level_backend
+        self._ml_high_hessian_cache = None
         if self._ml_backend is None and not _skip_high_level_backend:
-            self._ml_backend = _create_ml_backend(
-                self.backend_name,
+            backend_options = dict(
                 uma_model=uma_model,
                 uma_task_name=uma_task_name,
                 uma_precision=uma_precision,
@@ -2596,6 +2612,24 @@ class MLMMCore:
                 analytical_hessian=(hessian_calc_mode == "Analytical"),
                 compile_model=compile_model,
             )
+            if not embedcharge and self.backend_name in {"uma", "orb", "mace", "aimnet2"}:
+                self._ml_high_hessian_cache = _ml_high_hessian_cache
+            cache = self._ml_high_hessian_cache
+            self._ml_backend_settings = tuple(
+                (name, value) for name, value in backend_options.items()
+                if name not in {"dft_settings", "calc_file", "calc_factory"}
+            )
+            backend_settings = (self.backend_name, self._ml_backend_settings)
+            if cache is not None and cache.backend_settings == backend_settings:
+                self._ml_backend = cache.backend
+            else:
+                self._ml_backend = _create_ml_backend(self.backend_name, **backend_options)
+                # Custom evaluators and backends with their own embedding state
+                # or teardown cannot share an evaluator between calculators.
+                if cache is not None and self._can_cache_ml_high():
+                    cache.backend = self._ml_backend
+                    cache.backend_settings = backend_settings
+                    cache.hessians.clear()
 
         # Point-charge embedding correction
         self.embedcharge = bool(embedcharge)
@@ -3355,6 +3389,43 @@ class MLMMCore:
         )
         return np.zeros(len(atom_indices), dtype=np.float64)
 
+    def _can_cache_ml_high(self) -> bool:
+        backend = self._ml_backend
+        return (
+            getattr(getattr(backend, "set_embedding", None), "__func__", None)
+            is _MLBackend.set_embedding
+            and not callable(getattr(backend, "close", None))
+            and not getattr(self, "embedcharge", False)
+            and getattr(self, "_embed_correction", None) is None
+        )
+
+    def _ml_high_hessian_key(self, atoms: Atoms, freeze_model: Sequence[int]) -> tuple:
+        backend = self._ml_backend
+        return (
+            backend,
+            self._ml_backend_settings,
+            self.backend_name,
+            self.model_charge,
+            self.model_mult,
+            getattr(backend, "precision", None),
+            getattr(backend, "_orb_precision", None),
+            getattr(backend, "uma_task_name", None),
+            getattr(backend, "model_charge", None),
+            getattr(backend, "model_mult", None),
+            getattr(backend, "_model_charge", None),
+            getattr(backend, "_model_mult", None),
+            self._ml_hessian_mode,
+            _ML_HESSIAN_FD_STEP_ANG,
+            self.H_dtype,
+            self.ml_device,
+            backend.device,
+            tuple(freeze_model),
+            atoms.numbers.tobytes(),
+            atoms.positions.tobytes(),
+            atoms.cell.array.tobytes(),
+            atoms.pbc.tobytes(),
+        )
+
     def _eval_ml_high(
         self,
         atoms_model_LH: Atoms,
@@ -3376,26 +3447,41 @@ class MLMMCore:
 
         H_high = None
         if return_hessian:
-            n_mlLH = len(atoms_model_LH)
-            if self._ml_hessian_mode == "analytical" and self._ml_backend.supports_analytical_hessian:
-                t0 = time.perf_counter()
-                H_high = self._ml_backend.hessian_analytical(opaque, n_mlLH, dtype=self.H_dtype)
-                local_timing["ml_hessian_mode"] = "Analytical"
-                local_timing["ml_hessian_s"] = time.perf_counter() - t0
+            analytical = self._ml_hessian_mode == "analytical"
+            if analytical and not self._ml_backend.supports_analytical_hessian:
+                raise RuntimeError(
+                    "The requested analytical Hessian is unavailable for "
+                    f"the {self.backend_name} backend. Select "
+                    "hessian_calc_mode='FiniteDifference' explicitly."
+                )
+            t0 = time.perf_counter()
+            cache = getattr(self, "_ml_high_hessian_cache", None)
+            key = (
+                self._ml_high_hessian_key(atoms_model_LH, freeze_model)
+                if cache is not None and self._can_cache_ml_high() else None
+            )
+            cached = cache.hessians.get(key) if key is not None else None
+            if cached is not None:
+                cache.hessians.move_to_end(key)
+                device, hessian_cpu = cached
+                H_high = hessian_cpu.to(device=device, copy=True)
+                emit("[hessian] Reused cached high-level ML Hessian.", narrative=True)
+            elif analytical:
+                H_high = self._ml_backend.hessian_analytical(
+                    opaque, len(atoms_model_LH), dtype=self.H_dtype,
+                )
             else:
-                if self._ml_hessian_mode == "analytical" and not self._ml_backend.supports_analytical_hessian:
-                    raise RuntimeError(
-                        "The requested analytical Hessian is unavailable for "
-                        f"the {self.backend_name} backend. Select "
-                        "hessian_calc_mode='FiniteDifference' explicitly."
-                    )
-                t0 = time.perf_counter()
                 H_high = self._ml_backend.hessian_fd(
                     atoms_model_LH, freeze_model,
-                    eps_ang=1.0e-3, dtype=self.H_dtype, device=self.ml_device,
+                    eps_ang=_ML_HESSIAN_FD_STEP_ANG, dtype=self.H_dtype, device=self.ml_device,
                 )
-                local_timing["ml_hessian_mode"] = "FiniteDifference"
-                local_timing["ml_hessian_s"] = time.perf_counter() - t0
+            if key is not None and cached is None:
+                # Keep the retained copies off the accelerator between Hessian calls.
+                cache.hessians[key] = (H_high.device, H_high.detach().to(device="cpu", copy=True))
+                if len(cache.hessians) > 2:
+                    cache.hessians.popitem(last=False)
+            local_timing["ml_hessian_mode"] = "Analytical" if analytical else "FiniteDifference"
+            local_timing["ml_hessian_s"] = time.perf_counter() - t0
 
         return _MLHighOut(E=E_model_high, F=F_model_high, H=H_high, timing=local_timing)
 
@@ -4275,6 +4361,7 @@ class mlmm(PySiCalc):
         use_cmap: bool = True,
         _high_level_backend: Optional[Any] = None,
         _skip_high_level_backend: bool = False,
+        _ml_high_hessian_cache: Optional[_MLHighHessianCache] = None,
         **kwargs,
     ):
 
@@ -4340,6 +4427,7 @@ class mlmm(PySiCalc):
             use_cmap=use_cmap,
             _high_level_backend=_high_level_backend,
             _skip_high_level_backend=_skip_high_level_backend,
+            _ml_high_hessian_cache=_ml_high_hessian_cache,
         )
 
         self.out_hess_torch = bool(out_hess_torch)
