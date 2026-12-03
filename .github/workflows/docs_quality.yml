@@ -37,6 +37,15 @@ jobs:
           set -o pipefail
           python .github/scripts/run_docs_quality.py | tee docs_quality_timing.log
 
+      - name: Install Sphinx dependencies
+        run: |
+          pip install -r docs/requirements_docs.txt
+
+      - name: Build documentation
+        run: |
+          cd docs
+          make html SPHINXOPTS="-W --keep-going"
+
       - name: Upload docs quality timing log
         if: always()
         uses: actions/upload-artifact@v4

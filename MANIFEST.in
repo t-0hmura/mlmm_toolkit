@@ -7,6 +7,7 @@ recursive-include docs *.md
 recursive-include skills *.md *.yaml *.ps1
 recursive-include examples *
 recursive-include tests *
+recursive-include hessian_ff/tests *.py
 prune tests/smoke
 include pysisyphus/LICENSE
 include thermoanalysis/LICENSE

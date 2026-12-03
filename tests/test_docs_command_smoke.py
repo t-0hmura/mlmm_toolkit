@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import importlib.util
+import subprocess
 from pathlib import Path
 
+import pytest
 from _repo_files import require_repo_files
 
 
@@ -68,3 +70,35 @@ def test_dynamic_smoke_normalizes_parm_alias_and_skips_resume(tmp_path: Path) ->
         ]
     )
     assert selected == ["mlmm all -i R.pdb P.pdb --parm7 system.parm7"]
+
+
+@pytest.mark.parametrize(
+    ("inputs", "extensions"),
+    [
+        (["TS.pdb"], [".pdb"]),
+        (["R.xyz", "P.xyz"], [".xyz", ".xyz"]),
+        (["R.cif", "I.mmcif", "P.cif"], [".cif", ".mmcif", ".cif"]),
+    ],
+)
+def test_dynamic_smoke_preserves_count_and_structure_formats(tmp_path, inputs, extensions):
+    smoke = _load_smoke_module()
+    fixture = smoke._prepare_fixture_files(tmp_path)
+    args = smoke._sanitize_all_args(["all", "-i", *inputs, "--tsopt"], fixture)
+
+    start = args.index("-i") + 1
+    stop = next(i for i in range(start, len(args)) if args[i].startswith("-"))
+    paths = [Path(value) for value in args[start:stop]]
+    assert [path.suffix for path in paths] == extensions
+    assert len(set(paths)) == len(extensions)
+    assert all(path.is_file() for path in paths)
+
+
+def test_dynamic_smoke_rejects_an_unexpected_plan(monkeypatch):
+    smoke = _load_smoke_module()
+
+    def run(*args, **kwargs):
+        return subprocess.CompletedProcess(args, 0, "[all] Planned stages: path_opt.\n", "")
+
+    monkeypatch.setattr(smoke.subprocess, "run", run)
+    with pytest.raises(RuntimeError, match="expected ts-only"):
+        smoke._run_all_dry_run_smoke([f"{smoke.TOOL_NAME} all -i TS.pdb --tsopt"])

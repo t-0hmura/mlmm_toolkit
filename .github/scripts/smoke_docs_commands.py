@@ -23,6 +23,7 @@ sys.path.insert(0, str(REPO_ROOT))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from mlmm.cli import cli as root_cli  # noqa: E402
+from mlmm.core.utils import collect_option_values  # noqa: E402
 
 from docs_command_contract import (  # noqa: E402
     extract_docs_commands,
@@ -31,7 +32,7 @@ from docs_command_contract import (  # noqa: E402
 )
 
 
-_ALL_ONLY_PATH_EXTS = {".pdb", ".xyz", ".gjf", ".yaml", ".yml", ".json"}
+_ALL_ONLY_PATH_EXTS = {".pdb", ".cif", ".mmcif", ".xyz", ".gjf", ".yaml", ".yml", ".json"}
 
 
 def _prepare_fixture_files(tmp: Path) -> dict[str, Path]:
@@ -43,6 +44,8 @@ def _prepare_fixture_files(tmp: Path) -> dict[str, Path]:
     r_pdb = tmp / "R.pdb"
     p_pdb = tmp / "P.pdb"
     xyz = tmp / "input.xyz"
+    cif = tmp / "input.cif"
+    mmcif = tmp / "input.mmcif"
     gjf = tmp / "input.gjf"
     cfg = tmp / "config.yaml"
     parm7 = tmp / "fixture.parm7"
@@ -51,8 +54,17 @@ def _prepare_fixture_files(tmp: Path) -> dict[str, Path]:
 
     r_pdb.write_text(pdb_text, encoding="utf-8")
     p_pdb.write_text(pdb_text, encoding="utf-8")
-    xyz.write_text("1\n\nC 0.0 0.0 0.0\n", encoding="utf-8")
-    gjf.write_text("%chk=test\n#p hf/3-21g\n\nTitle\n\n0 1\nC 0.0 0.0 0.0\n\n", encoding="utf-8")
+    xyz.write_text("2\n\nC 0.0 0.0 0.0\nC 1.4 0.0 0.0\n", encoding="utf-8")
+    from Bio.PDB import MMCIFIO, PDBParser
+
+    writer = MMCIFIO()
+    writer.set_structure(PDBParser(QUIET=True).get_structure("fixture", r_pdb))
+    writer.save(str(cif))
+    mmcif.write_bytes(cif.read_bytes())
+    gjf.write_text(
+        "%chk=test\n#p hf/3-21g\n\nTitle\n\n0 1\nC 0.0 0.0 0.0\nC 1.4 0.0 0.0\n\n",
+        encoding="utf-8",
+    )
     cfg.write_text("extract:\n  radius: 2.6\n", encoding="utf-8")
     calc_file.write_text(
         "from ase.calculators.emt import EMT\n\n"
@@ -82,6 +94,8 @@ def _prepare_fixture_files(tmp: Path) -> dict[str, Path]:
         "r_pdb": r_pdb,
         "p_pdb": p_pdb,
         "xyz": xyz,
+        "cif": cif,
+        "mmcif": mmcif,
         "gjf": gjf,
         "config": cfg,
         "parm7": parm7,
@@ -90,13 +104,27 @@ def _prepare_fixture_files(tmp: Path) -> dict[str, Path]:
     }
 
 
+def _fixture_input(value: str, index: int, fixture: dict[str, Path]) -> str:
+    extension = Path(value).suffix.lower()
+    key = extension.removeprefix(".")
+    if extension == ".pdb":
+        if index == 1:
+            return str(fixture["p_pdb"])
+        key = "r_pdb"
+
+    template = fixture[key]
+    if index == 0:
+        return str(template)
+
+    path = template.with_name(f"{index + 1}_{template.name}")
+    if not path.exists():
+        path.write_bytes(template.read_bytes())
+    return str(path)
+
+
 def _sanitize_all_args(args: list[str], fixture: dict[str, Path]) -> list[str]:
     out: list[str] = []
-    staged_scan = any(tok in {"-s", "--scan-lists"} for tok in args)
-    fixture_inputs = [str(fixture["r_pdb"])]
-    if not staged_scan:
-        fixture_inputs.append(str(fixture["p_pdb"]))
-    saw_input = False
+    input_count = 0
     saw_dry_run = False
     saw_center = False
     saw_parm = False
@@ -139,10 +167,11 @@ def _sanitize_all_args(args: list[str], fixture: dict[str, Path]) -> list[str]:
             i += 2
             continue
         if tok in {"-i", "--input"}:
-            saw_input = True
-            out.extend([tok, *fixture_inputs])
+            out.append(tok)
             i += 1
             while i < len(args) and not args[i].startswith("-"):
+                out.append(_fixture_input(args[i], input_count, fixture))
+                input_count += 1
                 i += 1
             continue
         if tok == "--config":
@@ -171,10 +200,8 @@ def _sanitize_all_args(args: list[str], fixture: dict[str, Path]) -> list[str]:
             ext = Path(tok).suffix.lower()
             if ext == ".pdb":
                 out.append(str(fixture["r_pdb"]))
-            elif ext == ".xyz":
-                out.append(str(fixture["xyz"]))
-            elif ext == ".gjf":
-                out.append(str(fixture["gjf"]))
+            elif ext in {".cif", ".mmcif", ".xyz", ".gjf"}:
+                out.append(str(fixture[ext[1:]]))
             else:
                 out.append(str(fixture["config"]))
             i += 1
@@ -183,8 +210,10 @@ def _sanitize_all_args(args: list[str], fixture: dict[str, Path]) -> list[str]:
         out.append(tok)
         i += 1
 
-    if not saw_input:
-        out.extend(["-i", *fixture_inputs])
+    if not input_count:
+        out.extend(["-i", str(fixture["r_pdb"])])
+        if not collect_option_values(args, ("-s", "--scan-lists")):
+            out.append(str(fixture["p_pdb"]))
     if not saw_center:
         out.extend(["-c", "LIG"])
     if not saw_parm:
@@ -216,6 +245,8 @@ def _select_executable_all_commands(commands: list[str]) -> list[str]:
         tokens = shlex.split(cmd)
         if not tokens or tokens[0] != TOOL_NAME or "--resume" in tokens or "--resume-segment" in tokens:
             continue
+        if {"-h", "--help", "--help-advanced", "--version"}.intersection(tokens):
+            continue
         if len(tokens) >= 2 and tokens[1] == "all":
             selected.add(cmd)
             continue
@@ -223,6 +254,26 @@ def _select_executable_all_commands(commands: list[str]) -> list[str]:
             if any(tok in {"-i", "--input"} for tok in tokens[1:]):
                 selected.add(cmd)
     return sorted(selected)
+
+
+def _expected_mode(args: list[str]) -> str:
+    if collect_option_values(args, ("-s", "--scan-lists")):
+        return "scan"
+    if len(collect_option_values(args, ("-i", "--input"))) == 1:
+        return "ts-only"
+    return "endpoint"
+
+
+def _planned_mode(stdout: str) -> str | None:
+    prefix = "[all] Planned stages: "
+    for line in stdout.splitlines():
+        if line.startswith(prefix):
+            stages = set(line.removeprefix(prefix).removesuffix(".").split(" -> "))
+            if {"path_opt", "path_search"} & stages:
+                return "scan" if "scan" in stages else "endpoint"
+            if {"tsopt", "irc"} <= stages and "scan" not in stages:
+                return "ts-only"
+    return None
 
 
 def _run_all_dry_run_smoke(commands: list[str]) -> None:
@@ -253,7 +304,7 @@ def _run_all_dry_run_smoke(commands: list[str]) -> None:
         fixture = _prepare_fixture_files(Path(tmpdir))
         # Many EN/JA pages intentionally repeat the same canonical invocation.
         # Sanitize first and execute each distinct CLI contract once.
-        cases: dict[tuple[str, ...], str] = {}
+        cases: dict[tuple[str, ...], tuple[str, str]] = {}
         for raw in all_cmds:
             tokens = shlex.split(raw)
             if not tokens or tokens[0] != TOOL_NAME:
@@ -264,9 +315,9 @@ def _run_all_dry_run_smoke(commands: list[str]) -> None:
             if args[0] != "all":
                 continue
             dry_args = _sanitize_all_args(args, fixture)
-            cases.setdefault(tuple(dry_args), raw)
+            cases.setdefault(tuple(dry_args), (raw, _expected_mode(args)))
 
-        for dry_args_tuple, raw in cases.items():
+        for dry_args_tuple, (raw, expected_mode) in cases.items():
             dry_args = list(dry_args_tuple)
             try:
                 completed = subprocess.run(
@@ -287,6 +338,11 @@ def _run_all_dry_run_smoke(commands: list[str]) -> None:
                 raise RuntimeError(
                     f"[dry-run-smoke] failed for docs command:\n  {raw}\n"
                     f"sanitized args:\n  {TOOL_NAME} {' '.join(dry_args)}\n\n"
+                    f"stdout:\n{completed.stdout}\n\nstderr:\n{completed.stderr}"
+                )
+            if _planned_mode(completed.stdout) != expected_mode:
+                raise RuntimeError(
+                    f"[dry-run-smoke] expected {expected_mode} for docs command:\n  {raw}\n"
                     f"stdout:\n{completed.stdout}\n\nstderr:\n{completed.stderr}"
                 )
     print(

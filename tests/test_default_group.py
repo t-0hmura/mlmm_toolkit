@@ -211,28 +211,43 @@ def test_run_log_does_not_wait_for_a_process_that_outlives_the_command(tmp_path:
     out = tmp_path / "result"
     script = textwrap.dedent(
         """
-        import sys, time
-        from multiprocessing import resource_tracker
+        import subprocess
+        import sys
         from pathlib import Path
         from mlmm.cli import default_group as dg
 
+        helpers = []
+
+        class ObservedTee(dg._FdTee):
+            def __init__(self, sink):
+                super().__init__(sink)
+                helpers.append(self._process)
+
+        dg._FdTee = ObservedTee
         out = Path(sys.argv[1])
         out.mkdir()
         sink = dg._RunLogSink(out, "[command] mlmm probe\\n")
-        with dg._capture_run_log(sink):
-            # A PNG export starts this tracker; it keeps stdout and stderr open.
-            resource_tracker.ensure_running()
-            print("python-stdout")
-            start = time.monotonic()
-        print(f"left the capture in {time.monotonic() - start:.1f} s")
+        child = None
+        try:
+            with dg._capture_run_log(sink):
+                # Like a PNG export's resource tracker, the child inherits
+                # the log pipes. It stays alive until we signal it via stdin.
+                child = subprocess.Popen(
+                    [sys.executable, "-c", "import sys; sys.stdin.buffer.read(1)"],
+                    stdin=subprocess.PIPE,
+                )
+                print("python-stdout")
+            assert child.poll() is None, "child exited before the release signal"
+            assert len(helpers) == 1 and helpers[0].poll() == 0, "log helper did not finish"
+        finally:
+            if child is not None:
+                child.communicate(input=b"R", timeout=30)
         """
     )
     result = subprocess.run(
         [sys.executable, "-c", script, str(out)], capture_output=True, text=True, timeout=120
     )
     assert result.returncode == 0, result.stderr
-    seconds = float(result.stdout.rsplit("left the capture in ", 1)[1].split()[0])
-    assert seconds < 2.0
     assert "python-stdout" in (out / "run.log").read_text(encoding="utf-8")
 
 

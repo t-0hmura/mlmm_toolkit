@@ -137,6 +137,61 @@ def _notebook() -> dict:
     return notebook
 
 
+def test_pypi_examples_ignore_debug_checkout_and_cache_each_tag(monkeypatch, tmp_path) -> None:
+    app, _ = _execute_app(monkeypatch, tmp_path)
+    checkout = tmp_path / "debug"
+    local = checkout / "examples" / "input.pdb"
+    local.parent.mkdir(parents=True)
+    local.write_text("debug fixture", encoding="utf-8")
+    app.update(REPO_DIR=str(checkout), _debug_install=True, _release_tag="v1")
+    downloads = []
+
+    def retrieve(url, destination):
+        downloads.append(url)
+        Path(destination).write_text(url, encoding="utf-8")
+
+    monkeypatch.setattr(urllib.request, "urlretrieve", retrieve)
+    example = app["_example_file"]
+    assert Path(example("input.pdb")) == local
+    assert downloads == []
+
+    app["_debug_install"] = False
+    first = Path(example("input.pdb"))
+    assert first.read_text(encoding="utf-8").endswith("/v1/examples/input.pdb")
+    app["_release_tag"] = "v2"
+    second = Path(example("input.pdb"))
+    assert second.read_text(encoding="utf-8").endswith("/v2/examples/input.pdb")
+    assert first != second
+    assert Path(example("input.pdb")) == second
+    assert len(downloads) == 2
+
+
+def test_interrupted_example_download_can_be_retried(monkeypatch, tmp_path) -> None:
+    app, _ = _execute_app(monkeypatch, tmp_path)
+    app.update(_debug_install=False, _release_tag="v1")
+    attempts = []
+
+    def retrieve(url, destination):
+        path = Path(destination)
+        attempts.append(path)
+        if len(attempts) == 1:
+            path.write_text("partial", encoding="utf-8")
+            raise urllib.error.ContentTooShortError("interrupted", None)
+        path.write_text("complete", encoding="utf-8")
+
+    monkeypatch.setattr(urllib.request, "urlretrieve", retrieve)
+    example = app["_example_file"]
+    with pytest.raises(RuntimeError, match="retry or use your own files"):
+        example("nested/input.pdb")
+    assert not attempts[0].exists()
+
+    cached = Path(example("nested/input.pdb"))
+    assert cached.read_text(encoding="utf-8") == "complete"
+    assert Path(example("nested/input.pdb")) == cached
+    assert len(attempts) == 2
+    assert not attempts[1].exists()
+
+
 def test_colab_debug2_result_workflow_is_integrated_without_regressions() -> None:
     notebook = _notebook()
     setup = notebook["cells"][1]["source"]
@@ -4474,7 +4529,7 @@ def test_colab_gui_routes_scientific_options_and_round_trips_sessions() -> None:
     assert "b_extract = W.Button(description='Extract ML region & use it'" in app
     assert "prep_radius = W.BoundedFloatText(" in app
     # The wheel ships no examples, so Load example resolves them from the git
-    # tag matching the installed release (a source checkout is used when present).
+    # tag matching the installed release (a source checkout is used only for a debug install).
     assert "def _example_file(relpath):" in app
     assert "raw.githubusercontent.com/t-0hmura/mlmm_toolkit" in app
     assert "Run Setup first" not in app

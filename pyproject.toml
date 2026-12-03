@@ -129,7 +129,11 @@ version = {attr = "mlmm._version.__version__"}
 [tool.setuptools.packages.find]
 where = ["."]
 include = ["mlmm*", "pysisyphus*", "thermoanalysis*", "hessian_ff*"]
+exclude = ["hessian_ff.tests", "hessian_ff.tests.*"]
 
 [tool.setuptools.package-data]
 mlmm = ["py.typed"]
 hessian_ff = ["native/*.cpp", "native/Makefile"]
+
+[tool.setuptools.exclude-package-data]
+hessian_ff = ["tests/*", "tests/**/*"]
