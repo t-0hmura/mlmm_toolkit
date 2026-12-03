@@ -65,3 +65,71 @@ def test_embedding_numerical_hessian_uses_negative_force_derivative() -> None:
     )
     np.testing.assert_allclose(force0, [[-0.4, 0.9, -1.6]])
     np.testing.assert_allclose(hessian, stiffness, atol=1.0e-10)
+
+
+@pytest.mark.parametrize("budget,per_child", [(1, 1), (2, 1), (5, 2)])
+def test_xtb_embedding_pair_stays_within_thread_budget(monkeypatch, budget, per_child):
+    import threading
+
+    from mlmm.backends import xtb_embedcharge_correction as xtb
+
+    calls = []
+    caller = threading.get_ident()
+    barrier = threading.Barrier(2, timeout=5) if budget > 1 else None
+
+    def state(*, ncores, with_embedding, **kwargs):
+        calls.append((with_embedding, ncores, threading.get_ident()))
+        if barrier is not None:
+            barrier.wait()
+        return float(with_embedding), None, None
+
+    monkeypatch.setattr(xtb, "_run_xtb_state", state)
+    assert xtb.delta_embedcharge_minus_noembed(
+        ["H"], [[0, 0, 0]], [[1, 0, 0]], [0.1], 0, 2, False, False, ncores=budget,
+    ) == (1.0, None, None)
+    assert sorted((embedded, threads) for embedded, threads, _ in calls) == [
+        (False, per_child), (True, per_child),
+    ]
+    if budget == 1:
+        assert all(thread == caller for _, _, thread in calls)
+    else:
+        assert len({thread for _, _, thread in calls}) == 2
+
+
+@pytest.mark.parametrize("budget", [1, 2, 5])
+def test_xtb_embedding_hessian_preserves_pair_parallelism(monkeypatch, budget):
+    import threading
+
+    calls = []
+    caller = threading.get_ident()
+    barrier = threading.Barrier(2, timeout=3) if budget > 1 else None
+
+    def state(*, coords_q_ang, mm_charges, ncores, with_embedding, mode,
+              charges_out=None, **kwargs):
+        assert mode == "grad"
+        calls.append((tuple(coords_q_ang.ravel()), with_embedding, ncores, threading.get_ident()))
+        if barrier is not None:
+            barrier.wait()
+        if charges_out is not None:
+            charges_out.append(np.zeros(len(coords_q_ang)))
+        return float(with_embedding), np.zeros_like(coords_q_ang), np.zeros((len(mm_charges), 3))
+
+    monkeypatch.setattr(xtb, "_run_xtb_state", state)
+    energy, forces, hessian = xtb.delta_embedcharge_minus_noembed(
+        ["H"], [[0, 0, 0]], [[1, 0, 0]], [0.1], 0, 2, True, True, ncores=budget,
+    )
+
+    assert energy == 1.0
+    np.testing.assert_array_equal(forces, np.zeros((2, 3)))
+    np.testing.assert_array_equal(hessian, np.zeros((6, 6)))
+    # One pair at the reference geometry and six pairs for the QM displacements.
+    assert len(calls) == 14
+    assert len({coords for coords, *_ in calls}) == 7
+    for first, second in zip(calls[::2], calls[1::2]):
+        assert first[0] == second[0]
+        assert {first[1], second[1]} == {False, True}
+        assert first[2] == second[2] == 1
+        if budget == 1:
+            assert first[3] == second[3] == caller
+        else:
+            assert first[3] != second[3]

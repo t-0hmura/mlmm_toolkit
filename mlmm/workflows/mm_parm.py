@@ -955,8 +955,8 @@ def ambertools_route(
                 "(3) for a modified residue / covalent cross-link (which tleap cannot build "
                 "automatically), prepare the topology yourself with tleap (lib/frcmod + a `bond` "
                 "command for the cross-link) and supply it to the compute subcommands via --parm. "
-                "If that parm uses 4-point water (OPC/TIP4P), run with --mm-backend openmm, or "
-                "convert the water to 3-point OPC3 so mlmm-toolkit's default MM backend handles it."
+                "For 4-point water (OPC/TIP4P), use --mm-backend openmm without --embedcharge. "
+                "For electrostatic embedding or the default MM backend, use 3-point water such as OPC3."
             )
 
         mol2, frcmod = antechamber_parametrize(rn, charge, mult, tmpdir)

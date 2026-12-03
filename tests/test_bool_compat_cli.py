@@ -26,7 +26,11 @@ def test_option_name_normalization_stops_at_end_of_options() -> None:
     ]
 
 
-def test_all_bool_options_accept_toggle_and_value_styles() -> None:
+def test_all_bool_options_accept_toggle_and_value_styles(monkeypatch) -> None:
+    from mlmm.backends import _determinism
+
+    # This test checks parsing; strict mode itself persists for the whole process.
+    monkeypatch.setattr(_determinism, "setup_deterministic", lambda: None)
     runner = CliRunner()
     ctx = click.Context(root_cli)
 

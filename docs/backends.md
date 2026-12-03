@@ -118,7 +118,7 @@ mlmm all -i r_complex.pdb p_complex.pdb -c PRE -q -1 --deterministic
 
 | ML backend | `--deterministic` |
 |---|---|
-| `uma` | Supported; check that two runs match for the installed model version |
+| `uma` | Requires `--uma-workers 1` |
 | `orb` / `mace` | PyTorch's deterministic mode is turned on; check that two runs match for the installed backend version |
 | `aimnet2` | **Not supported**: the run stops with an error (see [Notes](#notes)) |
 | `custom` (`--calc-file`) | **Not supported**: the run stops with an error, because the supplied calculator is outside mlmm-toolkit's control |
@@ -146,7 +146,7 @@ set separately.
 
 ## Electrostatic embedding
 
-`--embedcharge` includes MM charges in the high-level calculation using ONIOM-EE. The treatment depends on the backend.
+`--embedcharge` includes MM charges in the high-level calculation using ONIOM-EE. The treatment depends on the backend. With OpenMM, electrostatic embedding requires a topology without virtual sites.
 
 - **MLIPs**: electrostatic effects from MM point charges are corrected at the xTB level.
 - **MACE-POLAR**: MACE-POLAR itself computes the polarization and electrostatic interaction with MM charges. xTB is not required. External charges use MACE-POLAR's Gaussian-basis operators.

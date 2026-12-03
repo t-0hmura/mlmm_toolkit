@@ -338,22 +338,26 @@ def _delta_embed_minus_vac(
         symbols=symbols, coords_q_ang=coords_q_ang,
         charge=charge, multiplicity=multiplicity, mode=mode,
         xtb_cmd=xtb_cmd, xtb_acc=xtb_acc,
-        xtb_workdir=xtb_workdir, xtb_keep_files=xtb_keep_files, ncores=ncores,
+        xtb_workdir=xtb_workdir, xtb_keep_files=xtb_keep_files,
+        ncores=max(1, ncores // 2),
     )
-
-    with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
-        fut_embed = pool.submit(
-            _run_xtb_state, with_embedding=True,
-            mm_coords_ang=mm_coords_ang, mm_charges=mm_charges,
-            charges_out=charges_out, **common_kw,
-        )
-        fut_vac = pool.submit(
-            _run_xtb_state, with_embedding=False,
-            mm_coords_ang=np.zeros((0, 3), dtype=np.float64),
-            mm_charges=np.zeros((0,), dtype=np.float64), **common_kw,
-        )
-        embed_e, embed_fq, embed_fm = fut_embed.result()
-        vac_e, vac_fq, _ = fut_vac.result()
+    embed_kw = dict(
+        with_embedding=True, mm_coords_ang=mm_coords_ang,
+        mm_charges=mm_charges, charges_out=charges_out,
+    )
+    vac_kw = dict(
+        with_embedding=False, mm_coords_ang=np.zeros((0, 3), dtype=np.float64),
+        mm_charges=np.zeros((0,), dtype=np.float64),
+    )
+    if ncores < 2:
+        embed_e, embed_fq, embed_fm = _run_xtb_state(**embed_kw, **common_kw)
+        vac_e, vac_fq, _ = _run_xtb_state(**vac_kw, **common_kw)
+    else:
+        with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
+            fut_embed = pool.submit(_run_xtb_state, **embed_kw, **common_kw)
+            fut_vac = pool.submit(_run_xtb_state, **vac_kw, **common_kw)
+            embed_e, embed_fq, embed_fm = fut_embed.result()
+            vac_e, vac_fq, _ = fut_vac.result()
 
     de_ev = float(embed_e - vac_e)
     if not need_forces:
@@ -481,7 +485,7 @@ def delta_embedcharge_minus_noembed(
 
     run_ncores = _resolve_ncores(ncores)
     if need_hessian:
-        run_ncores = 1
+        run_ncores = min(run_ncores, 2)
 
     req_force = bool(need_forces) or bool(need_hessian)
     qm_charges = [] if need_hessian else None

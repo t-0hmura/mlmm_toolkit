@@ -87,3 +87,40 @@ def test_mace_off23_display_alias_maps_to_upstream_size(
         "device": "cpu",
         "default_dtype": "float64",
     }
+
+
+@pytest.mark.parametrize("spec,factory,expected", [
+    ("omol:/tmp/MACE-Variant.model", "omol", "/tmp/MACE-Variant.model"),
+    ("omol:https://example.test/MACE-Variant.model", "omol", "https://example.test/MACE-Variant.model"),
+    ("omol:MACE-OMOL-0", "omol", "extra_large"),
+    ("MACE-OMOL-0", "omol", "extra_large"),
+    ("mace-omol-ft.model", "off", "mace-omol-ft.model"),
+    ("extra_large", "off", "extra_large"),
+    ("mace_omol_0", "off", "mace_omol_0"),
+    ("maceomol0", "off", "maceomol0"),
+])
+def test_mace_omol_preserves_custom_model_spelling(monkeypatch, spec, factory, expected):
+    calculators = ModuleType("mace.calculators")
+    calculators.MACECalculator = calculators.mace_anicc = calculators.mace_mp = object()
+    calculators.mace_off = lambda *, model, **kwargs: ("off", model)
+    calculators.mace_omol = lambda *, model, **kwargs: ("omol", model)
+    monkeypatch.setattr(mlmm_calc, "HAS_MACE", True)
+    monkeypatch.setitem(sys.modules, "mace", ModuleType("mace"))
+    monkeypatch.setitem(sys.modules, "mace.calculators", calculators)
+
+    backend = mlmm_calc._MACEBackend(mace_model=spec, ml_device=torch.device("cpu"))
+    assert backend._ase_calc == (factory, expected)
+
+
+def test_mace_centering_preserves_fixed_atom_distances():
+    import numpy as np
+    from ase import Atoms
+    from ase.constraints import FixAtoms
+
+    atoms = Atoms("H2", positions=[[10, 0, 0], [11, 0, 0]], constraint=FixAtoms([0]))
+    centered = mlmm_calc._MACEBackend._centered(atoms)
+
+    np.testing.assert_allclose(centered.positions, [[-0.5, 0, 0], [0.5, 0, 0]])
+    assert centered.get_distance(0, 1) == atoms.get_distance(0, 1)
+    np.testing.assert_array_equal(centered.constraints[0].get_indices(), [0])
+    assert atoms.positions[0, 0] == 10.0

@@ -879,6 +879,7 @@ class _ASEMLBackend(_MLBackend):
     _device: torch.device
     _model_charge: int = 0
     _model_mult: int = 1
+    _forces_first = False
 
     @property
     def supports_analytical_hessian(self) -> bool:
@@ -898,8 +899,12 @@ class _ASEMLBackend(_MLBackend):
         atoms_copy.info["charge"] = self._model_charge
         atoms_copy.info["mult"] = self._model_mult
         atoms_copy.info["spin"] = int(self._model_mult)
-        E = float(atoms_copy.get_potential_energy())
-        F = np.array(atoms_copy.get_forces(), dtype=np.float64)
+        if self._forces_first:
+            F = np.array(atoms_copy.get_forces(), dtype=np.float64)
+            E = float(atoms_copy.get_potential_energy())
+        else:
+            E = float(atoms_copy.get_potential_energy())
+            F = np.array(atoms_copy.get_forces(), dtype=np.float64)
         # Keep the prepared Atoms object as the opaque analytical-Hessian input.
         return E, F, atoms_copy
 
@@ -1248,11 +1253,16 @@ class _MACEBackend(_ASEMLBackend):
                     device=device_str,
                     default_dtype=mace_dtype,
                 )
-        elif model_lower.startswith("omol") or model_lower.startswith("mace-omol"):
-            # MACE-OMOL loads via the dedicated mace_omol factory. mace_off treats any non-preset,
-            # non-URL string as a LOCAL file path, so the default "MACE-OMOL-0"
-            # raises FileNotFoundError. mace_omol maps "extra_large"/None to the
-            # published OMOL-0 checkpoint.
+        elif model_lower.startswith("omol:"):
+            alias = mace_model.split(":", 1)[1].strip() or None
+            if alias is not None and alias.lower() in (
+                "extra_large", "mace-omol-0", "mace_omol_0", "maceomol0",
+            ):
+                alias = "extra_large"
+            self._ase_calc = mace_omol(
+                model=alias, device=device_str, default_dtype=mace_dtype
+            )
+        elif model_lower in ("omol", "mace-omol", "omol-extra_large", "mace-omol-0"):
             self._ase_calc = mace_omol(
                 model="extra_large", device=device_str, default_dtype=mace_dtype
             )
@@ -1281,7 +1291,9 @@ class _MACEBackend(_ASEMLBackend):
         """
         centered = atoms.copy()
         xyz = centered.get_positions()
-        centered.set_positions(xyz - 0.5 * (xyz.min(axis=0) + xyz.max(axis=0)))
+        centered.set_positions(
+            xyz - 0.5 * (xyz.min(axis=0) + xyz.max(axis=0)), apply_constraint=False
+        )
         return centered
 
     def eval(self, atoms: Atoms, need_grad: bool = True) -> Tuple[float, np.ndarray, Any]:
@@ -1343,6 +1355,9 @@ class _MACEBackend(_ASEMLBackend):
 
 class _AIMNet2Backend(_ASEMLBackend):
     """AIMNet2 ML backend."""
+
+    # A force request also fills the ASE energy cache in one inference.
+    _forces_first = True
 
     def __init__(
         self,
@@ -1512,7 +1527,10 @@ def _create_ml_backend(
         is_deterministic_active,
         is_deterministic_requested,
         setup_deterministic,
+        validate_uma_workers,
     )
+    if backend == "uma":
+        validate_uma_workers(workers)
     if is_deterministic_requested():
         setup_deterministic()
     if backend == "aimnet2" and is_deterministic_active():
@@ -1589,6 +1607,7 @@ def _create_ml_backend(
             dft_settings,
             model_charge=model_charge,
             model_mult=model_mult,
+            device=ml_device,
         )
     else:
         raise ValueError(
@@ -2035,6 +2054,7 @@ class OpenMMCalculator(Calculator):
         device: str = "auto",
         cuda_idx: int = 0,
         threads: int = 16,
+        embedcharge: bool = False,
         **kwargs,
     ):
         super().__init__(**kwargs)
@@ -2078,15 +2098,20 @@ class OpenMMCalculator(Calculator):
             nonbondedMethod=app.NoCutoff,
             rigidWater=False
         )
-        self.integrator = mm.VerletIntegrator(0 * unit.femtoseconds)
-        self.context = mm.Context(self.system, self.integrator, platform, properties)
-        self.context.setPositions(inpcrd.positions)
         # Virtual sites (4-point water OPC/TIP4P EPW, lone pairs): OpenMM's getForces() does NOT
         # redistribute their force to the parent atoms outside MD integration, so an external
         # optimizer would treat them as spurious DOF (stalls). We zero their force each eval and
         # rely on computeVirtualSites() to keep their positions correct from the parents.
         self._vsite_idx = [i for i in range(self.system.getNumParticles())
                            if self.system.isVirtualSite(i)]
+        if embedcharge and self._vsite_idx:
+            raise ValueError(
+                "OpenMM topologies with virtual sites cannot use --embedcharge. "
+                "Use a water model without virtual sites for electrostatic embedding."
+            )
+        self.integrator = mm.VerletIntegrator(0 * unit.femtoseconds)
+        self.context = mm.Context(self.system, self.integrator, platform, properties)
+        self.context.setPositions(inpcrd.positions)
 
     def calculate(self, atoms: Atoms = None, properties=None, system_changes=all_changes):
         """Compute energy and forces for the given atoms."""
@@ -2155,27 +2180,15 @@ class OpenMMCalculator(Calculator):
         """
         from mlmm.io.hessian_calc import hessian_calc
 
-        if not return_partial_hessian:
-            H_full = hessian_calc(atoms, self, delta=delta, info_path=info_path, dtype=dtype)
-            return H_full, None
-
-        H_movable, movable = hessian_calc(
-            atoms, self, delta=delta, info_path=info_path, dtype=dtype, return_partial=True
+        if self._vsite_idx:
+            fixed = _fixed_indices_from_constraints(atoms) | set(self._vsite_idx)
+            atoms = atoms.copy()
+            atoms.set_constraint(FixAtoms(indices=sorted(fixed)))
+        hessian = hessian_calc(
+            atoms, self, delta=delta, info_path=info_path, dtype=dtype,
+            return_partial=return_partial_hessian,
         )
-        fixed = _fixed_indices_from_constraints(atoms)
-        excluded = fixed | set(self._vsite_idx)
-        active_atoms = np.asarray(
-            [i for i in range(len(atoms)) if i not in excluded],
-            dtype=np.int64,
-        )
-        if active_atoms.size == 0:
-            return np.zeros((0, 0), dtype=dtype), active_atoms
-        if active_atoms.size == movable.size:
-            return H_movable, active_atoms
-        # Drop the virtual-site rows/cols to match the hessian_ff convention.
-        local = np.searchsorted(movable, active_atoms)
-        idx3 = (3 * local[:, None] + np.arange(3)).ravel()
-        return H_movable[np.ix_(idx3, idx3)], active_atoms
+        return hessian if return_partial_hessian else (hessian, None)
 
 
 #                          ML/MM Core (Multi-Backend)
@@ -2384,6 +2397,14 @@ class MLMMCore:
         if (
             _high_level_backend is None
             and not _skip_high_level_backend
+            and str(backend or "uma").strip().lower() == "uma"
+        ):
+            from mlmm.backends._determinism import validate_uma_workers
+
+            validate_uma_workers(workers)
+        if (
+            _high_level_backend is None
+            and not _skip_high_level_backend
             and int(workers or 1) > 1
             and hessian_calc_mode == "Analytical"
         ):
@@ -2530,7 +2551,6 @@ class MLMMCore:
 
         self._n_real = len(real_top.atoms)
         self._idx_map_real_to_model = {idx: pos for pos, idx in enumerate(self.selection_indices)}
-        self._update_active_dof_mappings()
 
         self.H_double = bool(H_double)
         self.H_dtype = torch.float64 if self.H_double else torch.float32
@@ -2594,6 +2614,16 @@ class MLMMCore:
             self._charge_check_done = True
         else:
             self._charge_check_done = False
+
+        self.mm_backend = str(mm_backend).strip().lower()
+        self._virtual_site_indices = ()
+        if self.mm_backend == "openmm":
+            self.calc_real_low = OpenMMCalculator(
+                parm7=self.real_parm7, rst7=self.real_rst7, device=mm_device,
+                cuda_idx=mm_cuda_idx, threads=mm_threads, embedcharge=embedcharge,
+            )
+            self._virtual_site_indices = tuple(self.calc_real_low._vsite_idx)
+        self._update_active_dof_mappings()
 
         # DFT and other energy-only high-level methods can replace only this
         # evaluator while retaining the ordinary ML/MM preparation, MM
@@ -2667,12 +2697,7 @@ class MLMMCore:
             )
 
         # MM backend selection: hessian_ff or openmm
-        self.mm_backend = str(mm_backend).strip().lower()
         if self.mm_backend == "openmm":
-            self.calc_real_low = OpenMMCalculator(
-                parm7=self.real_parm7, rst7=self.real_rst7,
-                device=mm_device, cuda_idx=mm_cuda_idx, threads=mm_threads
-            )
             self.calc_model_low = OpenMMCalculator(
                 parm7=self.model_parm7, rst7=self.model_rst7,
                 device=mm_device, cuda_idx=mm_cuda_idx, threads=mm_threads
@@ -2893,6 +2918,7 @@ class MLMMCore:
         # the effective geometry constraints. An explicitly frozen atom must
         # never reappear merely because it lies inside the Hessian cutoff.
         hess_freeze_set = set(self.hess_freeze_atoms) | freeze_set
+        hess_freeze_set.update(getattr(self, "_virtual_site_indices", ()))
         self.effective_hess_freeze_atoms = sorted(hess_freeze_set)
         self.hess_active_atoms = [i for i in range(self._n_real) if i not in hess_freeze_set]
         self.n_hess_active = len(self.hess_active_atoms)

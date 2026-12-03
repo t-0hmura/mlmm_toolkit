@@ -11,6 +11,7 @@ import os
 import re
 import sys
 import uuid
+from contextlib import nullcontext
 from pathlib import Path
 from typing import Any, Dict, Mapping, Optional, Sequence, Tuple
 
@@ -699,7 +700,13 @@ class PySCFDFTSession:
             return result
         if key != self._last_key:
             mol = self._make_mol(symbols, coords)
-            energy, guess = self._run_scf(mol)
+            try:
+                energy, guess = self._run_scf(mol)
+            except Exception:
+                self._scanner = None
+                self._last_key = None
+                self._cache.clear()
+                raise
             self._last_key = key
             self._last_symbols = symbols
             self._last_coords = coords.copy()
@@ -780,10 +787,11 @@ class DFTBackend:
 
     name = "dft"
 
-    def __init__(self, settings: DFTSettings):
+    def __init__(self, settings: DFTSettings, *, device: Optional[torch.device] = None):
         self.settings = settings
         self.session = PySCFDFTSession(settings)
-        self._device = torch.device("cuda" if settings.engine == "gpu" else "cpu")
+        self._device = (torch.device(device or "cuda") if settings.engine == "gpu"
+                        else torch.device("cpu"))
         self._mm_indices: list[int] = []
         self._last_mm_forces: Optional[np.ndarray] = None
         self._closed = False
@@ -791,6 +799,13 @@ class DFTBackend:
     @property
     def device(self) -> torch.device:
         return self._device
+
+    def _device_context(self):
+        if self._device.type == "cuda" and self._device.index is not None:
+            import cupy
+
+            return cupy.cuda.Device(self._device.index)
+        return nullcontext()
 
     @property
     def supports_analytical_hessian(self) -> bool:
@@ -801,7 +816,8 @@ class DFTBackend:
         self.session.set_embedding(coords, charges)
 
     def eval(self, atoms, need_grad: bool = True):
-        result = self.session.evaluate(atoms, need_forces=need_grad)
+        with self._device_context():
+            result = self.session.evaluate(atoms, need_forces=need_grad)
         forces = (
             np.zeros((len(atoms), 3), dtype=float)
             if result["forces_au"] is None
@@ -814,14 +830,15 @@ class DFTBackend:
         return float(result["energy_au"]) * AU2EV, forces, atoms.copy()
 
     def energy(self, atoms) -> float:
-        return float(self.session.evaluate(atoms, need_forces=False)["energy_au"]) * AU2EV
+        with self._device_context():
+            return float(self.session.evaluate(atoms, need_forces=False)["energy_au"]) * AU2EV
 
     def mm_forces(self) -> Tuple[list[int], Optional[np.ndarray]]:
         return list(self._mm_indices), self._last_mm_forces
 
     def save_scf_checkpoint(self, path=None, atoms=None):
         if atoms is not None:
-            self.session.evaluate(atoms, need_forces=False)
+            self.energy(atoms)
         return self.session.save_last_checkpoint(path)
 
     def load_scf_checkpoint(self, path, atoms=None) -> bool:
@@ -853,7 +870,8 @@ class DFTBackend:
             self._closed = True
 
     def hessian_analytical(self, opaque, n_atoms: int, *, dtype: torch.dtype):
-        hessian = self.session.hessian(opaque) * AU2EV * ANG2BOHR * ANG2BOHR
+        with self._device_context():
+            hessian = self.session.hessian(opaque) * AU2EV * ANG2BOHR * ANG2BOHR
         return torch.as_tensor(hessian, dtype=dtype, device=self._device).reshape(n_atoms, 3, n_atoms, 3)
 
     def hessian_fd(self, atoms, freeze_model, *, eps_ang=1.0e-3, dtype=torch.float32, device=torch.device("cpu")):
@@ -880,6 +898,7 @@ class DFTBackend:
 def create_dft_backend(
     values: Mapping[str, Any], *, model_charge: Optional[int] = None,
     model_mult: Optional[int] = None,
+    device: Optional[torch.device] = None,
 ) -> DFTBackend:
     charge = values.get("charge", 0) if model_charge is None else model_charge
     multiplicity = (
@@ -893,7 +912,7 @@ def create_dft_backend(
         "embedcharge_cutoff": values.get("embedcharge_cutoff"),
         "dft_settings": dict(values),
     })
-    return DFTBackend(settings)
+    return DFTBackend(settings, device=device)
 
 
 __all__ = ["DFTBackend", "PySCFDFTSession", "create_dft_backend"]

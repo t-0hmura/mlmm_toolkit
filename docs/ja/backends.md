@@ -85,7 +85,7 @@ mlmm all -i r_complex.pdb p_complex.pdb -c PRE -q -1 --deterministic
 
 | ML バックエンド | `--deterministic` |
 |---|---|
-| `uma` | 対応。インストールしたモデルの版で 2 回の計算が一致するか確かめてください |
+| `uma` | `--uma-workers 1` が必要です |
 | `orb` / `mace` | PyTorch の決定論的モードは有効になります。インストールした版で 2 回の計算が一致するか確かめてください |
 | `aimnet2` | **非対応**：エラーで止まります（[使用上の注意点](#使用上の注意点)） |
 | `custom`（`--calc-file`） | **非対応**：エラーで止まります。渡された calculator は mlmm-toolkit の制御の外にあるためです |
@@ -100,7 +100,7 @@ mlmm all -i r_complex.pdb p_complex.pdb -c PRE -q -1 --deterministic
 
 ## 静電埋め込み
 
-`--embedcharge`を付けると、ONIOM-EEの形でMM電荷を高レベル計算に取り込みます。電荷の扱い方は、バックエンドごとに決まります。
+`--embedcharge`を付けると、ONIOM-EEの形でMM電荷を高レベル計算に取り込みます。電荷の扱い方は、バックエンドごとに決まります。OpenMM で静電埋め込みを使うには、仮想サイトを含まないトポロジーが必要です。
 
 - **MLIP**：MM点電荷からの静電効果をxTB計算レベルで補正します。
 - **MACE-POLAR**：MM電荷による分極と静電相互作用を、MACE-POLAR自身で計算します。xTBは不要です。外部電荷はMACE-POLARのGaussian基底の演算で扱います。

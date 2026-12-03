@@ -340,3 +340,103 @@ def test_path_dry_run_rejects_invalid_method_from_config(
     assert result.exit_code != 0
     assert message in result.output
     assert "[Dry run] --dry-run completed." not in result.output
+
+
+@pytest.fixture
+def four_point_water_system(tmp_path):
+    """Amber topology with an isolated Li ion and a four-site water molecule."""
+    import numpy as np
+    import parmed as pmd
+
+    pytest.importorskip("openmm")
+    water = pmd.Structure()
+    for name, mass, number, charge, epsilon, radius in [
+        ("O", 16.0, 8, 0.0, 0.2128, 1.7772),
+        ("H1", 1.0, 1, 0.6791, 0.0, 0.0),
+        ("H2", 1.0, 1, 0.6791, 0.0, 0.0),
+        ("EPW", 0.0, 0, -1.3582, 0.0, 0.0),
+    ]:
+        atom_cls = pmd.ExtraPoint if number == 0 else pmd.Atom
+        atom = atom_cls(name=name, type=name, atomic_number=number, mass=mass, charge=charge)
+        atom.atom_type = pmd.AtomType(name, None, mass, number)
+        atom.atom_type.set_lj_params(epsilon, radius)
+        water.add_atom(atom, "WAT", 1)
+    for i, j, distance in [(0, 1, 0.8724), (0, 2, 0.8724), (1, 2, 1.3712), (0, 3, 0.1594)]:
+        bond_type = pmd.BondType(0.0, distance)
+        water.bond_types.append(bond_type)
+        water.bonds.append(pmd.Bond(water.atoms[i], water.atoms[j], type=bond_type))
+    water.coordinates = np.array([[8., 0., 0.], [8.54, 0.69, 0.],
+                                  [8.54, -0.69, 0.], [8.1594, 0., 0.]])
+    ion = pmd.Structure()
+    atom = pmd.Atom(name="LI", type="Li+", atomic_number=3, mass=6.94, charge=1.0)
+    atom.atom_type = pmd.AtomType("Li+", None, 6.94, 3)
+    atom.atom_type.set_lj_params(0.0183, 1.137)
+    ion.add_atom(atom, "LI", 1)
+    ion.coordinates = np.zeros((1, 3))
+    system = ion + water
+    pdb, model, parm = (tmp_path / name for name in ("real.pdb", "model.pdb", "real.parm7"))
+    system.save(str(pdb))
+    ion.save(str(model))
+    pmd.amber.AmberParm.from_structure(system).save(str(parm))
+    return system.coordinates, dict(
+        input_pdb=str(pdb), model_pdb=str(model), real_parm7=str(parm),
+        model_charge=1, mm_backend="openmm", mm_threads=1, mm_device="cpu",
+        ml_device="cpu", use_bfactor_layers=False, print_vram=False, print_timing=False,
+    )
+
+
+def test_openmm_four_point_water_hessian_uses_only_independent_coordinates(
+    four_point_water_system, monkeypatch
+):
+    import numpy as np
+    import torch
+
+
+    class ZeroHighLevel:
+        def eval(self, atoms, need_grad=True):
+            return 0.0, np.zeros_like(atoms.positions), None
+
+        def hessian_fd(self, atoms, freeze_model, *, dtype, device, **kwargs):
+            return torch.zeros((len(atoms), 3, len(atoms), 3), dtype=dtype, device=device)
+
+    coords, settings = four_point_water_system
+    core = MLMMCore(**settings, return_partial_hessian=True, _high_level_backend=ZeroHighLevel())
+    try:
+        real_mm = core.calc_real_low
+        assert real_mm._vsite_idx == [4]
+        original = real_mm.get_forces
+        displaced = []
+
+        def record(atoms):
+            displaced.append(atoms.positions.copy())
+            return original(atoms)
+
+        monkeypatch.setattr(real_mm, "get_forces", record)
+        result = core.compute(coords, return_hessian=True)
+        assert core.hess_active_atoms == [0, 1, 2, 3]
+        assert result["hessian"].shape == (4, 3, 4, 3)
+        assert torch.isfinite(result["hessian"]).all()
+        # One call at the reference geometry plus six displacements per atom.
+        assert len(displaced) == 25
+        np.testing.assert_array_equal(
+            np.asarray(displaced)[:, 4], np.broadcast_to(displaced[0][4], (25, 3))
+        )
+        np.testing.assert_array_equal(result["within_partial_hessian"]["active_atoms"], [0, 1, 2, 3])
+        core.freeze_atoms.append(4)
+        explicitly_fixed = core.compute(coords, return_hessian=True)
+        torch.testing.assert_close(result["hessian"], explicitly_fixed["hessian"])
+        assert result["energy"] == explicitly_fixed["energy"]
+    finally:
+        core.cleanup()
+
+
+def test_openmm_four_point_water_embedding_fails_before_model_load(
+    four_point_water_system, monkeypatch
+):
+    from mlmm.backends import mlmm_calc
+
+    _, settings = four_point_water_system
+    monkeypatch.setattr(mlmm_calc, "_create_ml_backend",
+                        lambda *args, **kwargs: pytest.fail("high-level model was loaded"))
+    with pytest.raises(ValueError, match="OpenMM.*virtual sites.*embedcharge"):
+        MLMMCore(**settings, embedcharge=True)

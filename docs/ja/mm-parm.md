@@ -141,7 +141,7 @@ python -c "import parmed as pmd; p=pmd.load_file('system.parm7'); assert not p.c
 * **力場が知らないアミノ酸**: `extract` がアミノ酸として扱う残基（`extract` の付録）を tleap が知らないと、作成は止まります。メッセージは、`-l` に書いて GAFF2 のパラメータを付ける、入力の残基を変える、tleap でトポロジーを自分で作る、の 3 つの対処を示します。
 * **リガンドの電荷と水素**: 残基の水素の数が電荷・多重度と合わないと、電子数の確認で止まります（SAM では水素 22 個が電荷 0、23 個が +1）。tleap が既にパラメータを持つ残基への `-l`・`--ligand-mult` は使われず、警告が出ます。
 * **力場の組**: `ff19SB` は ff19SB と phosaa19SB・ff19SB_modAA、OPC3 の水とそのイオンのパラメータを読み込みます。`ff14SB` は ff14SB と phosaa14SB・ff14SB_modAA、TIP3P の水とそのイオンのパラメータを読み込みます。どちらも lipid21・RNA.OL3・DNA.OL21・GLYCAM_06j-1・GAFF2 を読み込みます。
-* **仮想サイトを持つ水**: デフォルトの MM バックエンド `hessian_ff` は、質量の無い仮想サイトを持つ水（OPC・TIP4P/-Ew・TIP5P）のトポロジーを拒み、その数と原子の通し番号を表示します。3 点の水を使うか、計算を `--mm-backend openmm` で実行してください。
+* **仮想サイトを持つ水**: デフォルトの MM バックエンド `hessian_ff` は、質量の無い仮想サイトを持つ水（OPC・TIP4P/-Ew・TIP5P）のトポロジーを拒み、その数と原子の通し番号を表示します。3 点水を使うか、`--embedcharge` を付けずに `--mm-backend openmm` で実行してください。
 * **必要なもの**: [AmberTools](installation.md) の tleap・antechamber・parmchk2 が `PATH` にあることが必要で、`--add-h` には PDBFixer も要ります。
 
 ---

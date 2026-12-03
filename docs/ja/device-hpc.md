@@ -9,7 +9,7 @@ ML/MM 計算機の ML と MM の部分をどのデバイス（GPU か CPU）で�
 | パラメータ | デフォルト | 説明 |
 | --- | --- | --- |
 | `ml_device` | `auto` | ML 推論のデバイス：`auto`、`cuda`、`cpu`。`auto` は CUDA が使えれば CUDA、なければ CPU を選びます。`--backend dft` では、代わりに `--dft-engine`（`calc.dft.engine`）がデバイスを決めます。 |
-| `ml_cuda_idx` | `0` | CUDA で ML 推論を行うときの CUDA デバイス番号。 |
+| `ml_cuda_idx` | `0` | ML 推論または GPU4PySCF に使う CUDA デバイス番号。 |
 | `mm_backend` | `hessian_ff` | MM のエンジン：`hessian_ff`（CPU のみ）か `openmm`（CPU か CUDA）。 |
 | `mm_device` | `cpu` | MM のエンジンのデバイス。`hessian_ff` は `cpu` か `auto` を受け付け、CPU で動きます。`openmm` は `cuda` も受け付け、`auto` は OpenMM に CUDA プラットフォームがあれば CUDA を選びます。 |
 | `mm_cuda_idx` | `0` | OpenMM を CUDA で動かすときの CUDA デバイス番号。 |

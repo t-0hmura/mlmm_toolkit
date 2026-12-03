@@ -350,8 +350,8 @@ def load_system(
         raise ValueError(
             "hessian_ff does not support dependent Amber virtual sites "
             f"({len(virtual_sites)} sites; atom numbers: {atom_numbers}). "
-            "Use mm_backend='openmm' or a "
-            "3-point water topology."
+            "Use mm_backend='openmm' (without --embedcharge) or a "
+            "3-point water topology such as OPC3."
         )
     atom_type_index = raw["ATOM_TYPE_INDEX"]
 

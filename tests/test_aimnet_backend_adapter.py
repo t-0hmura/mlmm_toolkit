@@ -27,13 +27,14 @@ class _ASECalculator(Calculator):
         self.base_calc = base_calc
         self.charge = charge
         self.mult = mult
+        self.calls = []
 
     def calculate(self, atoms=None, properties=None, system_changes=all_changes):
         super().calculate(atoms, properties, system_changes)
-        self.results = {
-            "energy": -1.0,
-            "forces": np.zeros((len(self.atoms), 3), dtype=np.float64),
-        }
+        self.calls.append(tuple(properties))
+        self.results = {"energy": -1.0}
+        if "forces" in properties:
+            self.results["forces"] = np.zeros((len(self.atoms), 3), dtype=np.float64)
 
     def get_hessian(self, atoms=None):
         return np.eye(3 * len(atoms), dtype=np.float64)
@@ -63,6 +64,7 @@ def test_aimnet_backend_uses_public_ase_adapter(monkeypatch) -> None:
     assert isinstance(backend._ase_calc, _ASECalculator)
     assert backend._ase_calc.base_calc is backend._aimnet_base_calc
     assert backend._ase_calc.charge == -1
+    assert backend._ase_calc.calls == [("forces",)]
     assert energy == -1.0
     assert forces.shape == (2, 3)
     assert torch.equal(hessian.reshape(6, 6), torch.eye(6, dtype=torch.float64))

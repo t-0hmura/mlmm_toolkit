@@ -669,3 +669,67 @@ def test_calculator_dft_cli_flags_reach_the_dft_settings(tmp_path) -> None:
     assert "    engine: cpu\n" in result.output
     assert "    lowmem: false\n" in result.output
     assert "    scf_stepwise_grid: true\n" in result.output
+
+
+def test_dft_retry_after_failed_geometry_invalidates_previous_result(monkeypatch):
+    from mlmm.backends.pyscf_dft import create_dft_backend
+
+    session = create_dft_backend(_settings(save_scf_checkpoint=True)).session
+    a = Atoms("H2", positions=[[0., 0., 0.], [0., 0., 0.74]])
+    b = Atoms("H2", positions=[[0., 0., 0.], [0., 0., 0.85]])
+    energy = session.evaluate(a, need_forces=False)["energy_au"]
+    previous_density = session._last_good
+
+    class Unconverged:
+        converged = False
+
+        def __call__(self, *args):
+            return energy
+
+    def install_unconverged(*args):
+        session._scanner = Unconverged()
+
+    with monkeypatch.context() as patch:
+        install_unconverged()
+        patch.setattr(session, "_build_scanner", install_unconverged)
+        with pytest.raises(RuntimeError, match="did not converge"):
+            session.evaluate(b)
+    assert session._last_good is previous_density
+    recovered = session.evaluate(a)
+    assert not recovered["cache_hit"]
+    assert recovered["energy_au"] == pytest.approx(energy)
+    assert np.isfinite(recovered["forces_au"]).all()
+    assert np.isfinite(session.hessian(a)).all()
+
+
+def test_dft_factory_uses_selected_cuda_index(monkeypatch):
+    import sys
+    from contextlib import contextmanager
+    from types import SimpleNamespace
+
+    from mlmm.backends.mlmm_calc import _create_ml_backend
+
+    backend = _create_ml_backend("dft", ml_device=torch.device("cuda:1"),
+                                 dft_settings=_settings(engine="gpu"))
+    assert backend.device == torch.device("cuda:1")
+    active_devices = []
+
+    @contextmanager
+    def device(index):
+        active_devices.append(index)
+        try:
+            yield
+        finally:
+            active_devices.pop()
+
+    def evaluate(atoms, *, need_forces):
+        assert active_devices == [1]
+        return {"energy_au": -1.0, "forces_au": np.zeros((len(atoms), 3)),
+                "mm_forces_au": None}
+
+    monkeypatch.setitem(sys.modules, "cupy", SimpleNamespace(cuda=SimpleNamespace(Device=device)))
+    monkeypatch.setattr(backend.session, "evaluate", evaluate)
+    atoms = Atoms("He")
+    assert backend.energy(atoms) < 0
+    assert backend.eval(atoms)[0] == backend.energy(atoms)
+    assert active_devices == []

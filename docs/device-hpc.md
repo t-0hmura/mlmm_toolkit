@@ -9,7 +9,7 @@ The devices are set in the `calc` section of the YAML file (`--config`).
 | Parameter | Default | Description |
 | --- | --- | --- |
 | `ml_device` | `auto` | Device for ML inference: `auto`, `cuda`, or `cpu`. `auto` selects CUDA when it is available, otherwise CPU. With `--backend dft`, `--dft-engine` (`calc.dft.engine`) sets the device instead. |
-| `ml_cuda_idx` | `0` | CUDA device index for ML inference on CUDA. |
+| `ml_cuda_idx` | `0` | CUDA device index for ML inference or GPU4PySCF. |
 | `mm_backend` | `hessian_ff` | MM engine: `hessian_ff` (CPU only) or `openmm` (CPU or CUDA). |
 | `mm_device` | `cpu` | Device for the MM engine. `hessian_ff` takes `cpu` or `auto` and runs on the CPU. `openmm` also takes `cuda`, and its `auto` selects CUDA when OpenMM has a CUDA platform. |
 | `mm_cuda_idx` | `0` | CUDA device index when OpenMM runs on CUDA. |
