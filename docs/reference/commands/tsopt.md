@@ -145,13 +145,15 @@ Options:
                                   layers when present in parm7.  [default:
                                   (cmap)]
   --skip-final-freq / --no-skip-final-freq
-                                  Skip the final PHVA/frequency analysis after
-                                  convergence (a plateau stop still runs it);
-                                  RS-P-RFO/RS-I-RFO/TRIM also skip --flatten,
-                                  which needs it. Standalone tsopt retains the
-                                  final structure with unverified saddle order;
-                                  'all' skips IRC and the later stages of that
-                                  segment.  [default: no-skip-final-freq]
+                                  Skip post-convergence frequency analysis and
+                                  mode output. For RS-P-RFO/RS-I-RFO/TRIM, this
+                                  also skips --flatten. The optimizer's saddle
+                                  check still runs when enabled. A plateau stop
+                                  still runs frequency analysis and writes the
+                                  mode files. It also runs --flatten if
+                                  requested. 'all' stops the segment before IRC
+                                  when frequency analysis is skipped.  [default:
+                                  no-skip-final-freq]
   --read-hess FILE                Start from the Hessian in this .npy file (e.g.
                                   from freq or tsopt --dump-hess) instead of
                                   computing it: the Cartesian Hessian of the
@@ -179,9 +181,10 @@ Options:
                                   orb only); avoid it for Hessians. aimnet2:
                                   fp32 only.  [default: (per backend: uma fp32;
                                   orb, mace fp64)]
-  --compile / --no-compile        torch.compile the UMA or ORB model: slower
-                                  first call, slightly faster afterwards; worth
-                                  it only for long runs.  [default: (off)]
+  --compile / --no-compile        Compile the UMA or ORB model with
+                                  torch.compile. The first call is slower.
+                                  Analytical Hessians use an uncompiled model.
+                                  [default: (on for UMA and ORB)]
   --uma-workers, --workers INTEGER
                                   MLIP predictor workers (UMA). >1 uses a
                                   parallel predictor (needs fairchem-core[ray]);

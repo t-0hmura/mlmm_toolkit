@@ -243,12 +243,12 @@ Options:
                                   Default follows irc.never_stop (off).
                                   [default: (no-irc-never-stop)]
   --skip-final-freq / --no-skip-final-freq
-                                  Skip the final PHVA/frequency analysis in
-                                  tsopt. The TS structure is retained with
-                                  unverified saddle order, and IRC and the later
-                                  stages of that segment are skipped; other
-                                  segments continue.  [default: no-skip-final-
-                                  freq]
+                                  Skip post-convergence frequency analysis in
+                                  tsopt. The optimizer's saddle check still runs
+                                  when enabled. When frequency analysis is
+                                  skipped, that segment stops before IRC and
+                                  other segments continue.  [default: no-skip-
+                                  final-freq]
   --tsopt-out-dir DIRECTORY       Override tsopt output subdirectory (relative
                                   paths are resolved against the default).
                                   [default: (<segment>/ts)]
@@ -365,9 +365,10 @@ Options:
                                   endpoint optimizations and freq. Unset uses
                                   --precision.  [default: (inherits
                                   --precision)]
-  --compile / --no-compile        torch.compile the UMA or ORB model: slower
-                                  first call, slightly faster afterwards; worth
-                                  it only for long runs.  [default: (off)]
+  --compile / --no-compile        Compile the UMA or ORB model with
+                                  torch.compile. The first call is slower.
+                                  Analytical Hessians use an uncompiled model.
+                                  [default: (on for UMA and ORB)]
   --uma-workers, --workers INTEGER
                                   MLIP predictor workers (UMA). >1 uses a
                                   parallel predictor (needs fairchem-core[ray]);

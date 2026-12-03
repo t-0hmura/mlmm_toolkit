@@ -18,9 +18,9 @@ Options:
                                   atom order must match parm7 and B-factors
                                   define the movable/frozen atoms.  [required]
   --element-check / --no-element-check
-                                  Validate that the element sequence in --input
-                                  matches the parm7 topology.  [default:
-                                  element-check]
+                                  Validate element, atom name, and residue order
+                                  in --input against the parm7 topology.
+                                  [default: element-check]
   --model-pdb FILE                PDB file defining QM region atoms.
   -o, --output FILE               Output file path (.gjf/.com for g16, .inp for
                                   ORCA when --mode is omitted).  [required]
