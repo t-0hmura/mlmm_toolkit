@@ -158,7 +158,7 @@ calc:
 
  # --- MLIP バックエンドの選択 ---
  backend: uma # 高レベルバックエンド: uma, orb, mace, aimnet2, dft
- compile_model: null # UMA と ORB。true で torch.compile する（--compile と同じ。解析 Hessian ではしない）。null か false ではしない
+ compile_model: null # UMA と ORB。null はコマンドの既定（sp 以外は有効）。true で有効、false で無効。解析 Hessian では無効
 
  # --- UMA バックエンドの設定 ---
  uma_model: uma-s-1p2p1 # UMA モデル名: uma-s-1p2p1, uma-s-1p2p1-ft-d4rev, uma-s-1p2, uma-m-1p1

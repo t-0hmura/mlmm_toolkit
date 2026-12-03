@@ -1,4 +1,4 @@
-"""``--compile/--no-compile``: the UMA and ORB ML region runs uncompiled unless it is asked for.
+"""``--compile/--no-compile``: the UMA and ORB ML region compiles by default for multi-evaluation commands.
 
 The flag and ``calc.compile_model`` resolve as one key (both given and
 different is an error), other backends reject ``--compile``, the analytical
@@ -31,8 +31,8 @@ from mlmm.core.compile_policy import (
 from mlmm.core.utils import calculator_provenance, calculator_run_label
 
 HELP = (
-    "torch.compile the UMA or ORB model: slower first call, slightly faster "
-    "afterwards; worth it only for long runs."
+    "Compile the UMA or ORB model with torch.compile. "
+    "The first call is slower. Analytical Hessians use an uncompiled model."
 )
 
 _TOY = Path(__file__).resolve().parents[1] / "examples" / "toy_system"
@@ -183,7 +183,7 @@ def test_compile_without_a_compiler_stops_with_the_guidance(monkeypatch, capsys,
 @pytest.mark.parametrize(
     ("cli", "config", "expected"),
     [
-        (None, None, False),
+        (None, None, "auto"),
         (True, None, True),
         (False, None, False),
         (None, True, True),
@@ -192,12 +192,12 @@ def test_compile_without_a_compiler_stops_with_the_guidance(monkeypatch, capsys,
         (False, False, False),
     ],
 )
-def test_one_explicit_value_wins_and_unset_is_off(cli, config, expected):
+def test_one_explicit_value_wins_and_unset_is_auto(cli, config, expected):
     calc_cfg = {"backend": "uma"}
     if config is not None:
         calc_cfg["compile_model"] = config
     apply_compile_option(calc_cfg, cli)
-    assert calc_cfg["compile_model"] is expected
+    assert calc_cfg["compile_model"] == expected
 
 
 @pytest.mark.parametrize(("cli", "config"), [(True, False), (False, True)])
@@ -250,7 +250,8 @@ def test_every_command_with_precision_has_compile():
         option = next((p for p in command.params if p.name == "compile_model"), None)
         assert option is not None, name
         assert option.opts == ["--compile"] and option.secondary_opts == ["--no-compile"], name
-        assert option.default is None and option.show_default == "off", name
+        assert option.default is None, name
+        assert option.show_default == ("off" if name == "sp" else "on for UMA and ORB"), name
         assert option.help == HELP, name
 
 
@@ -298,14 +299,18 @@ def test_opt_dry_run_prints_the_compiled_backend_line(tmp_path, monkeypatch):
     base = ["opt", "-i", _R, *_SYSTEM, "--out-dir", str(tmp_path / "out"),
             "--precision", "fp64", "--dry-run"]
 
+    monkeypatch.setattr(compile_policy, "find_compiler", lambda device: "/usr/bin/g++")
     compiled = CliRunner().invoke(root_cli, [*base, "--compile"])
     assert compiled.exit_code == 0, compiled.output
     assert "[backend] UMA (UMA-S-1.2.1 (OMol), fp64, compiled)" in compiled.output
 
     default = CliRunner().invoke(root_cli, base)
     assert default.exit_code == 0, default.output
-    assert "[backend] UMA (UMA-S-1.2.1 (OMol), fp64)" in default.output
-    assert "compiled" not in default.output
+    assert "[backend] UMA (UMA-S-1.2.1 (OMol), fp64, compiled)" in default.output
+
+    disabled = CliRunner().invoke(root_cli, [*base, "--no-compile"])
+    assert disabled.exit_code == 0, disabled.output
+    assert "[backend] UMA (UMA-S-1.2.1 (OMol), fp64)" in disabled.output
 
 
 @needs_toy_system
@@ -600,12 +605,71 @@ def test_all_summary_records_mlip_compiled(tmp_path):
 # ---------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize(("compile_model", "expected"), [(None, False), (True, True)])
-def test_trj2fig_records_mlip_compiled(compile_model, expected):
+@pytest.mark.parametrize(("compile_model", "expected"), [(None, "auto"), (True, True)])
+def test_trj2fig_records_mlip_compiled(monkeypatch, compile_model, expected):
+    monkeypatch.setattr(compile_policy, "find_compiler", lambda device: "/usr/bin/g++")
     from mlmm.io.trj2fig import _resolved_backend_config
 
     calc_cfg, provenance = _resolved_backend_config(
         "uma", precision="fp64", compile_model=compile_model
     )
+    assert calc_cfg["compile_model"] == expected
+    assert provenance["mlip_compiled"] is True
+
+
+@pytest.mark.parametrize("backend", ["uma", "orb"])
+@pytest.mark.parametrize("compiler", [None, "/usr/bin/g++"])
+def test_auto_cpu_compile_falls_back_only_without_compiler(monkeypatch, capsys, backend, compiler):
+    monkeypatch.setattr(compile_policy, "find_compiler", lambda device: compiler)
+    calc_cfg = {"backend": backend, "ml_device": "cpu"}
+    apply_compile_option(calc_cfg, None)
+    assert runs_compiled(calc_cfg) is (compiler is not None)
+    assert resolve_compile(
+        calc_cfg["compile_model"], backend=backend, device="cpu", analytical_hessian=False,
+    ) is (compiler is not None)
+    assert ("C++ compiler" in capsys.readouterr().err) is (compiler is None)
+
+
+@pytest.mark.parametrize("backend", ["uma", "orb"])
+def test_auto_analytical_and_nitro_skip_compiler_check(monkeypatch, capsys, backend):
+    def unexpected(device):
+        pytest.fail(f"Probed compiler for {device}")
+
+    monkeypatch.setattr(compile_policy, "find_compiler", unexpected)
+    calc_cfg = {"backend": backend}
+    apply_compile_option(calc_cfg, None)
+    request = calc_cfg["compile_model"]
+    assert not resolve_compile(request, backend=backend, device="cpu", analytical_hessian=True)
+    if backend == "uma":
+        assert not resolve_compile(
+            request, backend=backend, device="cuda", analytical_hessian=False,
+            uma_tf32_single_worker=True,
+        )
+    assert capsys.readouterr().err == ""
+
+
+@pytest.mark.parametrize(("given", "expected"), [(None, False), (True, True), (False, False)])
+def test_sp_auto_and_yaml_explicit_choice(given, expected):
+    calc_cfg = {"backend": "uma", "compile_model": given}
+    apply_compile_option(calc_cfg, None, auto=False)
     assert calc_cfg["compile_model"] is expected
-    assert provenance["mlip_compiled"] is expected
+
+
+@needs_toy_system
+@pytest.mark.parametrize(("flag", "expected"), [(None, False), ("--compile", True), ("--no-compile", False)])
+def test_sp_passes_only_explicit_compile_to_calculator(tmp_path, monkeypatch, flag, expected):
+    from mlmm.workflows import sp
+
+    class ReachedCalculator(BaseException):
+        pass
+
+    def capture(**calc_cfg):
+        assert calc_cfg["compile_model"] is expected
+        raise ReachedCalculator
+
+    monkeypatch.setattr(sp, "mlmm", capture)
+    args = ["sp", "-i", _R, *_SYSTEM, "--out-dir", str(tmp_path / "out")]
+    if flag:
+        args.append(flag)
+    with pytest.raises(ReachedCalculator):
+        CliRunner().invoke(root_cli, args, catch_exceptions=False)

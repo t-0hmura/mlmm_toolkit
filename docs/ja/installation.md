@@ -47,7 +47,7 @@ ORB・AIMNet2・MACE・DFT の導入は {ref}`詳細なインストール手順 
 
 `pip install mlmm-toolkit` では、コンパイラも、Chrome が使うライブラリも入りません。ワークステーションには通常ありますが、最小構成のコンテナや素のクラスターノードにはないことが多いです。
 
-- **コンパイラ:** `hessian_ff` には C++20 対応のコンパイラ（`g++`）が要ります。GPU で UMA を使うときと、GPU で `--compile` を付けるときは、`gcc` も要ります。
+- **コンパイラ:** `hessian_ff` には C++20 対応のコンパイラ（`g++`）が要ります。GPU で UMA を使うときと、GPU でモデルをコンパイルするときは、`gcc` も必要です。
 - **Chrome 用のライブラリ:** PNG・JPEG・SVG・PDF の図（`energy-diagram`、`trj2fig`、`all` の図）はヘッドレス Chrome で描きます。Chrome は `plotly_get_chrome -y` でダウンロードし、下の OS のライブラリを読み込みます。
 
 Ubuntu/Debian（Ubuntu 22.04 と Debian 12 では `libasound2t64` の代わりに `libasound2` と書きます。root なら `sudo` は不要）:

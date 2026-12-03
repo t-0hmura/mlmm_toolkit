@@ -1,18 +1,14 @@
 """Whether UMA and ORB run their model through torch.compile (``--compile``).
 
-The models run uncompiled unless ``--compile`` or ``calc.compile_model: true``
-asks for it: compiling makes the first call slower and later calls only
-slightly faster. The analytical Hessian is never compiled, because it needs a
-double backward that the compiled model does not support. A compiled run checks
-for the compiler before the model loads and stops with the install guidance of
-``core.prerequisites`` when there is none.
+Automatic compilation is on for UMA and ORB except in single-point runs.
+The analytical Hessian and single-worker UMA tf32 use their uncompiled paths.
 """
 
 from __future__ import annotations
 
 import os
 import shutil
-from typing import Any, Mapping, MutableMapping, Optional
+from typing import Any, Literal, Mapping, MutableMapping, Optional
 
 import click
 
@@ -23,6 +19,7 @@ from mlmm.core.prerequisites import (
 )
 
 COMPILE_BACKENDS = ("uma", "orb")
+CompileRequest = bool | Literal["auto"] | None
 
 _BACKEND_ERROR = "--compile applies to the uma and orb backends"
 _ANALYTICAL_NOTE = "[compile] --compile is ignored for the analytical Hessian."
@@ -63,7 +60,7 @@ def find_compiler(device: Any) -> Optional[str]:
 
 
 def resolve_compile(
-    requested: Any,
+    requested: CompileRequest,
     *,
     backend: str,
     device: Any,
@@ -77,28 +74,33 @@ def resolve_compile(
     if str(backend).strip().lower() not in COMPILE_BACKENDS:
         raise click.UsageError(_BACKEND_ERROR)
     if analytical_hessian:
-        if not _analytical_noted:
+        if requested is True and not _analytical_noted:
             _analytical_noted = True
             click.echo(_ANALYTICAL_NOTE, err=True)
         return False
     if uma_tf32_single_worker:
-        if not _nitro_noted:
+        if requested is True and not _nitro_noted:
             _nitro_noted = True
             click.echo(_NITRO_NOTE, err=True)
         return False
     cuda = _on_cuda(device)
     if find_compiler("cuda" if cuda else "cpu") is None:
+        if requested == "auto" and not cuda:
+            click.echo("[compile] No C++ compiler found. Continuing without torch.compile.", err=True)
+            return False
         raise MissingPrerequisiteError(KIND_C_COMPILER if cuda else KIND_CXX_COMPILER)
     return True
 
 
-def apply_compile_option(calc_cfg: MutableMapping[str, Any], cli_value: Optional[bool]) -> None:
+def apply_compile_option(
+    calc_cfg: MutableMapping[str, Any], cli_value: Optional[bool], *, auto: bool = True
+) -> None:
     """Resolve ``calc.compile_model`` from ``--compile/--no-compile`` and the config.
 
     Call once the backend is known. A CLI value and a config value that are
-    both given and differ are a usage error; a single given value wins; neither
-    leaves compilation off. ``--compile`` with a backend other than uma or orb
-    is a usage error, while ``--no-compile`` is accepted there.
+    both given and differ are a usage error; a single given value wins.
+    With neither given, keep an internal "auto" request for supported backends.
+    Single-point runs resolve an unset request to False.
     """
     config_value = calc_cfg.get("compile_model")
     if config_value is not None and not isinstance(config_value, bool):
@@ -110,29 +112,37 @@ def apply_compile_option(calc_cfg: MutableMapping[str, Any], cli_value: Optional
         raise click.UsageError(
             f"{flag} and calc.compile_model: {str(config_value).lower()} conflict."
         )
-    value = bool(cli_value) if cli_value is not None else bool(config_value)
-    if value and str(calc_cfg.get("backend") or "uma").strip().lower() not in COMPILE_BACKENDS:
+    value = cli_value if cli_value is not None else config_value
+    supported = str(calc_cfg.get("backend") or "uma").strip().lower() in COMPILE_BACKENDS
+    if value is True and not supported:
         raise click.UsageError(_BACKEND_ERROR)
+    if value is None:
+        value = "auto" if auto and supported else False
     calc_cfg["compile_model"] = value
 
 
 def runs_compiled(calc_cfg: Mapping[str, Any]) -> bool:
-    """Whether the calculator built from a resolved ``calc_cfg`` compiles its model."""
+    """Report compilation after applying the calculator's mode and exceptions."""
     backend = str(calc_cfg.get("backend") or "uma").strip().lower()
-    return (
-        calc_cfg.get("compile_model") is True
-        and backend in COMPILE_BACKENDS
-        and str(calc_cfg.get("hessian_calc_mode") or "").strip().lower() != "analytical"
-        and not (
-            backend == "uma"
-            and str(calc_cfg.get("uma_precision") or "").strip().lower() == "tf32"
-            and int(calc_cfg.get("workers") or 1) <= 1
-        )
-    )
+    if backend not in COMPILE_BACKENDS:
+        return False
+    if str(calc_cfg.get("hessian_calc_mode") or "").strip().lower() == "analytical":
+        return False
+    if (
+        backend == "uma"
+        and str(calc_cfg.get("uma_precision") or "").strip().lower() == "tf32"
+        and int(calc_cfg.get("workers") or 1) == 1
+    ):
+        return False
+    requested = calc_cfg.get("compile_model")
+    if requested == "auto":
+        return find_compiler(calc_cfg.get("ml_device")) is not None
+    return requested is True
 
 
 __all__ = [
     "COMPILE_BACKENDS",
+    "CompileRequest",
     "apply_compile_option",
     "find_compiler",
     "resolve_compile",

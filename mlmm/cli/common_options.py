@@ -231,25 +231,21 @@ def add_precision_post_option() -> Callable[[Callable], Callable]:
     return decorator
 
 
-def add_compile_option() -> Callable[[Callable], Callable]:
+def add_compile_option(*, auto: bool = True) -> Callable[[Callable], Callable]:
     """Attach ``--compile/--no-compile`` to a Click command.
 
-    Unset (``None``) leaves the choice to ``calc.compile_model`` of the config,
-    and off when that is unset too. The CLI body resolves both into
-    ``calc.compile_model`` via
-    ``mlmm.core.compile_policy.apply_compile_option``; the UMA and ORB
-    backends never compile the analytical Hessian. Same wire targets as
-    ``add_precision_option``.
+    Unset leaves the choice to the YAML setting and then to the command's
+    default. The analytical Hessian always uses an uncompiled model.
     """
     def decorator(func: Callable) -> Callable:
         return click.option(
             "--compile/--no-compile",
             "compile_model",
             default=None,
-            show_default="off",
+            show_default="on for UMA and ORB" if auto else "off",
             help=(
-                "torch.compile the UMA or ORB model: slower first call, slightly "
-                "faster afterwards; worth it only for long runs."
+                "Compile the UMA or ORB model with torch.compile. "
+                "The first call is slower. Analytical Hessians use an uncompiled model."
             ),
         )(func)
     return decorator

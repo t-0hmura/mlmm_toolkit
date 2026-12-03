@@ -144,6 +144,10 @@ version provides them, and the DFT backend does so without `--embedcharge`. A cu
 selected backend, the run stops with an error. The [MM part of the Hessian](mlmm-calc.md) is
 set separately.
 
+On a GPU, UMA and supported ORB versions evaluate finite-difference displacements in batches. The batch size depends on free GPU memory. With `--deterministic`, the budget is 80% of total GPU memory minus the memory already reserved by the process before the Hessian. If a batch runs out of memory, its size is reduced and `--deterministic` warns that the Hessian columns may be grouped differently between runs. CPU runs, multi-worker UMA, UMA `tf32`, and single-atom UMA runs evaluate displacements one at a time.
+
+Calculation commands other than `sp` compile UMA and ORB models by default. The first evaluation takes longer and subsequent ones run faster. Use `--no-compile` to disable it. Analytical Hessians and single-worker UMA `tf32` use uncompiled models. On a CPU without a C++ compiler, the command warns and continues in automatic mode. An explicit `--compile` stops with setup instructions.
+
 ## Electrostatic embedding
 
 `--embedcharge` includes MM charges in the high-level calculation using ONIOM-EE. The treatment depends on the backend. With OpenMM, electrostatic embedding requires a topology without virtual sites.
@@ -259,12 +263,8 @@ To add a built-in backend with its own `--backend` name, follow recipe 3.2
 
 During an ML/MM stage, GPU memory is used by the selected ML backend and its
 Hessian intermediates; topology handling and the analytical MM force field run
-on the CPU. Standalone DFT is a separate stage. The finite-difference Hessian
-loop in `mlmm/backends/mlmm_calc.py` evaluates one displacement direction at a
-time to bound the number of simultaneous evaluations; re-run the GPU smoke
-suite and check peak VRAM before changing it to a batched implementation. Stage
-runners release calculators between stages, so later stages do not keep
-earlier models in memory.
+on the CPU. Standalone DFT is a separate stage. Stage runners release
+calculators between stages to limit GPU memory use.
 
 ### ONIOM coupling vs raw MLIP
 

@@ -30,6 +30,7 @@ from concurrent.futures import ThreadPoolExecutor
 logger = logging.getLogger(__name__)
 
 import click
+from mlmm.core.compile_policy import CompileRequest, resolve_compile
 from mlmm.core.output import emit
 import numpy as np
 import torch
@@ -41,6 +42,10 @@ from ase.calculators.calculator import Calculator, all_changes
 from ase.constraints import FixAtoms
 
 from pysisyphus._array import active_square
+from mlmm.backends._fd_batch import (
+    ForceBatch, batched_fd_columns, batching_allowed, deterministic_batch_budget,
+)
+from mlmm.backends._orb_force_batch import orb_force_batch
 from mlmm.backends.methods import (
     normalize_hessian_calc_mode,
     normalize_link_atom_method,
@@ -509,6 +514,10 @@ class _MLBackend(abc.ABC):
         Returns Hessian as a (N, 3, N, 3) torch Tensor in eV/Å².
         """
 
+    def _fd_force_batch(self, atoms: Atoms) -> Optional[ForceBatch]:
+        """Optional device predictor for batched displacement forces."""
+        return None
+
     def hessian_fd(
         self,
         atoms: Atoms,
@@ -537,9 +546,20 @@ class _MLBackend(abc.ABC):
             self, "parallel_predict", False
         )
 
+        predict_batch = self._fd_force_batch(atoms) if batching_allowed(device) else None
+        budget = deterministic_batch_budget(device) if active_dof_idx and predict_batch is not None else None
         H = torch.zeros((dof, dof), device=device, dtype=dtype)
         coord0 = atoms.get_positions().copy()
-        for k in active_dof_idx:
+        completed = 0
+        if predict_batch is not None:
+            for start, completed, columns in batched_fd_columns(
+                coord0, active_dof_idx, eps_ang, device, dtype, predict_batch,
+                deterministic_budget=budget,
+            ):
+                H[:, active_dof_idx[start:completed]] = columns.T
+                del columns
+
+        for k in active_dof_idx[completed:]:
             a = k // 3
             c = k % 3
 
@@ -749,12 +769,7 @@ class _UMABackend(_MLBackend):
     def device(self) -> torch.device:
         return self._device
 
-    def _predict(self, atoms: Atoms, need_grad: bool) -> Tuple[Any, Any]:
-        """Run the in-process/parallel predictor and return ``(res, batch)``.
-
-        Shared by :meth:`eval` (reads energy and forces to NumPy) and
-        :meth:`forces_tensor` (keeps the force tensor on its device).
-        """
+    def _atomic_data(self, atoms: Atoms):
         # fairchem/OMol interprets atoms.info["spin"] as multiplicity (2S+1);
         # zero is its unspecified token. `model_mult` is already a multiplicity.
         atoms.info.update({"charge": self.model_charge, "spin": self.model_mult})
@@ -774,6 +789,15 @@ class _UMABackend(_MLBackend):
             r_data_keys=["spin", "charge"],
         )
         data.dataset = self.uma_task_name
+        return data
+
+    def _predict(self, atoms: Atoms, need_grad: bool) -> Tuple[Any, Any]:
+        """Run the in-process/parallel predictor and return ``(res, batch)``.
+
+        Shared by :meth:`eval` (reads energy and forces to NumPy) and
+        :meth:`forces_tensor` (keeps the force tensor on its device).
+        """
+        data = self._atomic_data(atoms)
         if self.parallel_predict:
             # ParallelMLIPPredictUnit moves tensors to its worker devices itself and
             # exposes no autograd graph; forces come straight from the predictor
@@ -824,6 +848,22 @@ class _UMABackend(_MLBackend):
         """
         res, _ = self._predict(atoms, need_grad=False)
         return res["forces"].detach()
+
+    def _fd_force_batch(self, atoms: Atoms) -> Optional[ForceBatch]:
+        if self.parallel_predict or not self._has_torch_model or self.precision == "tf32" or len(atoms) <= 1:
+            return None
+
+        def forces(geometries):
+            data = []
+            for coords in geometries:
+                displaced = atoms.copy()
+                displaced.positions = coords
+                data.append(self._atomic_data(displaced))
+            batch = self._data_list_collater(data, otf_graph=True)
+            with torch.no_grad():
+                return self.predictor.predict(batch)["forces"].detach()
+
+        return forces
 
     def hessian_analytical(self, opaque: Any, n_atoms: int, *, dtype: torch.dtype) -> torch.Tensor:
         batch = opaque
@@ -1072,6 +1112,24 @@ class _OrbBackend(_ASEMLBackend):
     @property
     def supports_analytical_hessian(self) -> bool:
         return hasattr(self._model_obj, "predict")
+
+    def _fd_force_batch(self, atoms: Atoms) -> Optional[ForceBatch]:
+        predict = orb_force_batch(self._ase_calc, self._model_obj)
+        if predict is None:
+            return None
+
+        def forces(geometries):
+            atoms_list = []
+            for coords in geometries:
+                displaced = atoms.copy()
+                displaced.positions = coords
+                displaced.info.update(
+                    charge=self._model_charge, mult=self._model_mult, spin=int(self._model_mult)
+                )
+                atoms_list.append(displaced)
+            return predict(atoms_list)
+
+        return forces
 
     def hessian_analytical(
         self, opaque: Any, n_atoms: int, *, dtype: torch.dtype
@@ -1500,14 +1558,13 @@ def _create_ml_backend(
     model_mult: int = 1,
     ml_device: torch.device,
     analytical_hessian: bool = False,
-    compile_model: Optional[bool] = None,
+    compile_model: CompileRequest = None,
 ) -> _MLBackend:
     """Factory function to create the appropriate ML backend."""
     model_mult = int(model_mult)
     if model_mult < 1:
         raise ValueError(f"Spin multiplicity must be >= 1, got {model_mult}.")
     backend = backend.strip().lower()
-    from mlmm.core.compile_policy import resolve_compile
 
     # Before the model loads, so that a missing compiler stops the run first.
     compiled = resolve_compile(
@@ -2338,7 +2395,7 @@ class MLMMCore:
         mace_model: str = "MACE-OMOL-0",
         mace_dtype: str = "float64",
         aimnet2_model: str = "aimnet2",
-        compile_model: Optional[bool] = None,
+        compile_model: CompileRequest = None,
         # Custom ML backend from a user Python file (--calc-file)
         calc_file: Optional[str] = None,
         calc_factory: str = "get_calculator",
@@ -4347,7 +4404,7 @@ class mlmm(PySiCalc):
         mace_model: str = "MACE-OMOL-0",
         mace_dtype: str = "float64",
         aimnet2_model: str = "aimnet2",
-        compile_model: Optional[bool] = None,
+        compile_model: CompileRequest = None,
         # Custom ML backend from a user Python file (--calc-file)
         calc_file: Optional[str] = None,
         calc_factory: str = "get_calculator",

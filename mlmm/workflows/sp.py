@@ -304,7 +304,7 @@ def _resolve_sp_ml_region(
 )
 @add_ml_layer_detection_options()
 @add_precision_option()
-@add_compile_option()
+@add_compile_option(auto=False)
 @add_workers_options()
 @add_backend_model_option()
 @add_calc_file_option()
@@ -421,7 +421,7 @@ def cli(
             else None,
         )
         from mlmm.core.compile_policy import apply_compile_option
-        apply_compile_option(calc_cfg, compile_model)
+        apply_compile_option(calc_cfg, compile_model, auto=False)
         # SP-specific CLI overrides
         if _is_param_explicit("out_dir"):
             sp_cfg["out_dir"] = out_dir

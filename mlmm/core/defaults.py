@@ -104,7 +104,7 @@ MLMM_CALC_KW: Dict[str, Any] = {
     "mace_model": "MACE-OMOL-0",
     "mace_dtype": "float64",
     "aimnet2_model": "aimnet2",
-    # torch.compile the UMA or ORB model (--compile). None = not set: not compiled.
+    # None lets the command select the compilation default. True and False are explicit.
     "compile_model": None,
     # ML Hessian mode: "FiniteDifference" or "Analytical"
     "hessian_calc_mode": "FiniteDifference",

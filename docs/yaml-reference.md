@@ -159,7 +159,7 @@ calc:
 
  # --- MLIP backend selection ---
  backend: uma # High-level backend: uma, orb, mace, aimnet2, or dft
- compile_model: null # UMA and ORB: true compiles the model with torch.compile, as --compile does (never for the analytical Hessian); null or false does not
+ compile_model: null # UMA and ORB: null uses the command default (on except in sp). true enables compilation, false disables it. Analytical Hessians use uncompiled models.
 
  # --- UMA backend settings ---
  uma_model: uma-s-1p2p1 # uma-s-1p2p1 | uma-s-1p2p1-ft-d4rev | uma-s-1p2 | uma-m-1p1

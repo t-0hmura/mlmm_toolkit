@@ -98,6 +98,10 @@ mlmm all -i r_complex.pdb p_complex.pdb -c PRE -q -1 --deterministic
 
 `--hessian-calc-mode` で、ML 領域の Hessian の計算方式を選びます。このフラグは `freq`、`irc`、`tsopt`、`sp`、`all` にあり、YAML では `calc.hessian_calc_mode` です。`FiniteDifference`（デフォルト）は力の中心差分を取り、`Analytical` はバックエンドの自動微分またはネイティブの Hessian を使います。UMA（ワーカー 1 つのとき）、ORB、MACE、AIMNet2 はインストールした版が対応していれば解析 Hessian を計算でき、DFT のバックエンドも `--embedcharge` なしなら計算できます。自作の calculator は `FiniteDifference` だけに対応します。選んだバックエンドで解析 Hessian が使えないときは、エラーで止まります。[Hessian の MM の部分](mlmm-calc.md)は別に設定します。
 
+GPU では、UMA とバッチ推論に対応した ORB が差分 Hessian の変位をまとめて評価します。一度に評価する構造数は、通常は GPU の空きメモリから決めます。`--deterministic` では、GPU の総メモリの 80% から Hessian 計算前にプロセスが予約したメモリを引いた容量を使います。メモリ不足で構造数を減らす場合、`--deterministic` では Hessian の列の分け方が実行間で変わり得ることを警告します。CPU、複数ワーカーの UMA、UMA の `tf32`、UMA の単原子計算では逐次評価します。
+
+UMA と ORB は、`sp` 以外の計算コマンドで既定でモデルをコンパイルします。初回の評価に時間がかかり、以降の評価が速くなります。`--no-compile` で無効にできます。解析 Hessian と UMA の 1 ワーカーの `tf32` では、コンパイル済みのモデルを使いません。CPU で C++ コンパイラが見つからない場合、既定の動作では警告を出して計算を続け、`--compile` を明示した場合は案内を表示して停止します。
+
 ## 静電埋め込み
 
 `--embedcharge`を付けると、ONIOM-EEの形でMM電荷を高レベル計算に取り込みます。電荷の扱い方は、バックエンドごとに決まります。OpenMM で静電埋め込みを使うには、仮想サイトを含まないトポロジーが必要です。

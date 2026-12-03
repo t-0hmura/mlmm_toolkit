@@ -47,7 +47,7 @@ ORB, AIMNet2, MACE, and DFT are installed in step 7 of {ref}`Step-by-step instal
 
 `pip install mlmm-toolkit` does not install a compiler or the libraries Chrome needs. A workstation usually has them; a minimal container or a bare cluster node often does not.
 
-- **A compiler.** `hessian_ff` needs a C++20 compiler (`g++`), and UMA on a GPU and `--compile` on a GPU also need `gcc`.
+- **A compiler.** `hessian_ff` needs a C++20 compiler (`g++`), and UMA on a GPU and model compilation on a GPU also need `gcc`.
 - **Libraries for Chrome.** PNG, JPEG, SVG and PDF figures (`energy-diagram`, `trj2fig`, and the diagrams of `all`) are drawn by headless Chrome, which `plotly_get_chrome -y` downloads. Chrome loads the operating-system libraries below.
 
 Ubuntu/Debian (on Ubuntu 22.04 and Debian 12, write `libasound2` instead of `libasound2t64`; drop `sudo` if you are root):

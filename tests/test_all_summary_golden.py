@@ -106,6 +106,8 @@ def snapshot(run, tmp_path):
 
 @pytest.mark.parametrize("case", list(CASES))
 def test_all_root_summary_matches_golden(tmp_path, monkeypatch, case):
+    # The stub calculators run no model. Make provenance independent of the host compiler.
+    monkeypatch.setattr("mlmm.core.compile_policy.find_compiler", lambda device: None)
     frames, extra, behaviour = CASES[case]
     run = run_all(tmp_path, monkeypatch, frames=frames, extra=extra, behaviour=behaviour)
     assert (run.out / "summary.json").is_file(), run.result.output[-3000:]
