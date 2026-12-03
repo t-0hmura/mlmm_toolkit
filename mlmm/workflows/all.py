@@ -3210,6 +3210,7 @@ def _tsopt_continuation_decision(
     )
     hessian_status = str(payload.get("hessian_status") or "unknown")
     saddle_validation = str(payload.get("saddle_validation") or "unavailable")
+    stopped_on_energy_plateau = payload.get("stopped_on_energy_plateau") is True
 
     raw_n_imag = payload.get("n_imaginary_modes")
     try:
@@ -3251,7 +3252,7 @@ def _tsopt_continuation_decision(
     mode_fallback_reason = None
     if optimization_status != "converged":
         reason = f"ts_optimization_{optimization_status}"
-    elif skip_final_freq:
+    elif skip_final_freq and not stopped_on_energy_plateau:
         reason = "terminal_hessian_explicitly_skipped"
     elif hessian_status != "completed":
         reason = f"terminal_hessian_{hessian_status}"
@@ -3259,6 +3260,8 @@ def _tsopt_continuation_decision(
         reason = "imaginary_mode_count_unavailable"
     elif n_imaginary <= 0:
         reason = "no_imaginary_reaction_mode"
+    elif stopped_on_energy_plateau and n_imaginary != 1:
+        reason = "plateau_not_first_order_saddle"
     else:
         continue_irc = True
         # Preserve the frequency producer's classification and all counts.
@@ -3302,6 +3305,7 @@ def _tsopt_continuation_decision(
         "continue_irc": continue_irc,
         "reason": reason,
         "optimization_status": optimization_status,
+        **({"stopped_on_energy_plateau": True} if stopped_on_energy_plateau else {}),
         "saddle_validation": saddle_validation,
         "hessian_status": hessian_status,
         "hessian_error": payload.get("hessian_error"),
@@ -4783,12 +4787,11 @@ def _configure_all_help_visibility(command: click.Command) -> None:
     "--stop-plateau/--no-stop-plateau",
     "stop_plateau",
     default=False,
-    show_default=True,
+    show_default="enabled for TS, disabled for endpoints",
     help=(
-        "Stop when the energy stops changing while the convergence criteria are "
-        "still unmet, and report the run as stalled. It never signals "
-        "convergence; --max-cycles remains the real bound. The MM micro "
-        "iterations are never stopped this way."
+        "Control the plateau stop in TS and endpoint optimization. "
+        "TS optimization requires both force criteria and verifies saddle order "
+        "with an exact terminal Hessian."
     ),
 )
 @click.option(
@@ -5174,10 +5177,7 @@ def cli(
     _reject_uphill_eff = (
         bool(reject_uphill) if _is_param_explicit("reject_uphill") else None
     )
-    # Energy-plateau stop, forwarded to the opt and tsopt children. ``None``
-    # unless the flag was explicitly passed, so the default path inherits the
-    # children's default-off OPT_BASE_KW setting. The stop reports `stalled`,
-    # never `converged`, and never applies to the MM micro iterations.
+    # Keep each child's default unless the workflow option is explicit.
     _stop_plateau_eff = (
         bool(stop_plateau) if _is_param_explicit("stop_plateau") else None
     )

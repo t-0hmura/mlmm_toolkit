@@ -162,6 +162,7 @@ class Optimizer(metaclass=abc.ABCMeta):
         energy_plateau: bool = False,
         energy_plateau_thresh: float = 1e-5,
         energy_plateau_window: int = 50,
+        baker_energy_convergence: bool = True,
         fragments: Optional[Tuple] = None,
         monitor_frag_dists: int = 0,
         out_dir: str = ".",
@@ -199,6 +200,9 @@ class Optimizer(metaclass=abc.ABCMeta):
             When set, convergence is signalled only based on max(|forces|).
         force_only
             When set, convergence is signalled only based on max(|forces|) and rms(forces).
+        baker_energy_convergence
+            Include the energy-change test for the Baker preset. MM force-only
+            micro relaxations disable this test.
         converge_to_geom_rms_thresh
             Threshold for the RMSD with another geometry. When the RMSD drops
             below this threshold convergence is signalled. Only used with
@@ -292,6 +296,10 @@ class Optimizer(metaclass=abc.ABCMeta):
         self.energy_plateau = energy_plateau
         self.energy_plateau_thresh = float(energy_plateau_thresh)
         self.energy_plateau_window = int(energy_plateau_window)
+        self.baker_energy_convergence = baker_energy_convergence
+        self.energy_plateau_requires_forces = False
+        self.energy_plateau_history = []
+        self.stopped_on_energy_plateau = False
 
         self.logger = logging.getLogger("optimizer")
         self.is_cos = issubclass(type(self.geometry), ChainOfStates)
@@ -470,7 +478,7 @@ class Optimizer(metaclass=abc.ABCMeta):
                 f"\t max(|step|) <= {self.max_step_thresh:.6f} {su}",
                 f"\t   rms(step) <= {self.rms_step_thresh:.6f} {su}",
             )
-        if self.thresh == "baker":
+        if self.thresh == "baker" and self.baker_energy_convergence:
             # The preset requires the energy change in addition to the four
             # force/step thresholds printed above.
             use_threshs = use_threshs + ("\t   Δ(energy) <= 0.000001 E_h",)
@@ -542,10 +550,32 @@ class Optimizer(metaclass=abc.ABCMeta):
         the caller decides whether that plateau should stall.
         """
         W = self.energy_plateau_window
-        if not self.energy_plateau or self.is_cos or len(self.energies) < W:
+        if not self.energy_plateau or self.is_cos or W < 1:
             return None
         e_window = self.energies[-W:]
+        if len(e_window) < W:
+            missing = W - len(e_window)
+            e_window = self.energy_plateau_history[-missing:] + e_window
+        if len(e_window) < W:
+            return None
         return float(np.max(e_window) - np.min(e_window))
+
+    def energy_plateau_candidate(self, conv_info, *, curvature_ok=True):
+        """Return the plateau range if this geometry can stop on a plateau."""
+        if self.is_stalled or self.stop_requested or self.thresh == "never":
+            return None
+        if self.energy_plateau_requires_forces and not (
+            all(key in self.convergence for key in ("max_force_thresh", "rms_force_thresh"))
+            and conv_info.max_force_converged
+            and conv_info.rms_force_converged
+        ):
+            return None
+        if not curvature_ok:
+            return None
+        e_range = self._energy_plateau_range()
+        if e_range is not None and e_range < self.energy_plateau_thresh:
+            return e_range
+        return None
 
     def _maybe_request_energy_plateau_stall(self, conv_info, *, curvature_ok):
         """Transition to the additive 'stalled' outcome for an energy plateau.
@@ -556,12 +586,8 @@ class Optimizer(metaclass=abc.ABCMeta):
         when a stall was requested.  A plateau never makes a failed configured
         force or step boolean true.
         """
-        if self.is_stalled or self.stop_requested or self.thresh == "never":
-            return False
-        if not curvature_ok:
-            return False
-        e_range = self._energy_plateau_range()
-        if e_range is None or e_range >= self.energy_plateau_thresh:
+        e_range = self.energy_plateau_candidate(conv_info, curvature_ok=curvature_ok)
+        if e_range is None:
             return False
         failed = [
             label
@@ -586,6 +612,7 @@ class Optimizer(metaclass=abc.ABCMeta):
             "converged)."
         )
         self.request_stall(reason)
+        self.stopped_on_energy_plateau = self.energy_plateau_requires_forces
         return True
 
     def _rollback_trial_state(self):
@@ -752,7 +779,7 @@ class Optimizer(metaclass=abc.ABCMeta):
         converged = all([val for val in convergence.values()])
         not_never = self.thresh != "never"
 
-        if self.thresh == "baker":
+        if self.thresh == "baker" and self.baker_energy_convergence:
             energy_converged = False
             if len(self.energies) >= 2:
                 cur_energy = np.asarray(self.energies[-1])
@@ -861,7 +888,7 @@ class Optimizer(metaclass=abc.ABCMeta):
         # desired_eigval_structure is also returned, but currently not reported.
         # Unchecked criteria report True, so mark only the ones this preset checks.
         checked = (
-            self.thresh == "baker",
+            self.thresh == "baker" and self.baker_energy_convergence,
             *(
                 key in self.convergence
                 for key in (

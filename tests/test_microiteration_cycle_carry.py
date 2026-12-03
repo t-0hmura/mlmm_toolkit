@@ -183,6 +183,10 @@ class _FakeMacroOptimizer:
     def optimize(self):
         return np.zeros_like(self.geom.coords)
 
+    def repropose_after_relaxation(self):
+        self.steps.pop()
+        return self.optimize()
+
     def check_convergence(self):
         return False, _FakeConvInfo()
 
@@ -791,7 +795,8 @@ def test_tsopt_microiteration_flushes_verify_hessian_once(
             return True, eigvecs[:, 0], True
 
         def check_convergence(self):
-            if self.cur_cycle == 1:
+            if self.cur_cycle == 1 and not getattr(self, "_printed_verify", False):
+                self._printed_verify = True
                 self._refresh_and_verify_exact_saddle_model(np.zeros(3))
                 if verify_outcome == "macro_stop":
                     self.stop_requested = True
@@ -1441,3 +1446,111 @@ def test_microiteration_rows_mark_only_the_criteria_the_preset_checks(
     # cycle, Δ(energy), max(|force|), rms(force), max(|step|), rms(step), micro, s/cycle
     assert rows
     assert all(marks == [False, False, True, False, False, False, False, False] for marks in rows)
+
+
+@pytest.mark.parametrize(
+    "driver, plateau_candidate",
+    [("opt", False), ("tsopt", False), ("tsopt", True)],
+    ids=["endpoint", "ts-baker", "ts-plateau"],
+)
+@pytest.mark.parametrize("recheck_passes", [True, False])
+def test_micro_relaxes_to_forces_then_rechecks_full_final_relaxation(
+    tmp_path, monkeypatch, driver, plateau_candidate, recheck_passes,
+):
+    import torch
+    from pysisyphus.Geometry import Geometry
+    from pysisyphus.optimizers.LBFGS import LBFGS
+    from mlmm.workflows import freq, opt, tsopt
+
+    driver_mod = opt if driver == "opt" else tsopt
+    attempts = []
+    rechecked = []
+
+    class Calc(_FakeCalc):
+        def get_forces(self, atoms, coords):
+            return {"energy": 0.0, "forces": np.zeros_like(coords)}
+
+        get_energy = get_forces
+
+    class Micro(LBFGS):
+        # Use the real L-BFGS run loop with a deterministic proposal sequence
+        # exposing distinct force, step, and Baker energy stopping cycles.
+        def optimize(self):
+            samples = (
+                (1.0e-5, 4.0e-4, 1.0e-2),
+                (2.0e-5, 1.0e-4, 1.0e-2),
+                (2.0e-5, 1.0e-4, 1.0e-4),
+            )
+            energy, force, step = samples[self.cur_cycle]
+            self.energies.append(energy)
+            self.forces.append(np.array([0., 0., 0., force, 0., 0.]))
+            return np.array([0., 0., 0., step, 0., 0.])
+
+        def run(self):
+            super().run()
+            attempts.append((self.force_only, self.cur_cycle + 1))
+
+    class Macro(_FakeMacroOptimizer):
+        has_rechecked = False
+        energy_plateau = plateau_candidate
+
+        def energy_plateau_candidate(self, conv_info):
+            return 0.0 if self.cur_cycle == 0 else None
+
+        def check_convergence(self):
+            if self.has_rechecked:
+                if plateau_candidate:
+                    assert not self.defer_terminal_saddle_validation
+                    self.is_stalled = self.stop_requested = recheck_passes
+                    self.stopped_on_energy_plateau = recheck_passes
+                    return False, _FakeConvInfo()
+                return recheck_passes, _FakeConvInfo()
+            return self.cur_cycle == 0 and not plateau_candidate, _FakeConvInfo()
+
+        def optimize(self):
+            self.has_rechecked = False
+            return np.array([0.02, 0., 0., 0., 0., 0.])
+
+        def repropose_after_relaxation(self):
+            step = super().repropose_after_relaxation()
+            self.has_rechecked = True
+            rechecked.append(self.geom.cart_coords.copy())
+            return step
+
+    geom = Geometry(["H", "H"], np.array([0., 0., 0., 2., 0., 0.]), coord_type="cart")
+    partition = _micro_active_partition()
+    _install_common_fakes(monkeypatch, driver_mod, Micro)
+    monkeypatch.setattr(driver_mod, "mlmm", Calc)
+    monkeypatch.setattr(driver_mod, "mlmm_mm_only", Calc)
+    monkeypatch.setattr(
+        freq, "_calc_full_hessian_torch", lambda *a, **k: (torch.eye(6), None),
+    )
+    opt_cfg = {"max_cycles": 2, "thresh": "baker"}
+    micro_cfg = {"micro_max_cycles": 3}
+    if driver == "opt":
+        monkeypatch.setattr(opt, "RFOptimizer", Macro)
+        result = opt._run_microiter_opt(
+            geom, Calc(), {}, {}, {}, opt_cfg, micro_cfg, tmp_path,
+            partition=partition, dump=False,
+        )
+    else:
+        monkeypatch.setattr(tsopt, "_calc_full_hessian_torch", lambda *a: torch.eye(6))
+        monkeypatch.setattr(tsopt, "resolve_partition_from_core", lambda *a: partition)
+        monkeypatch.setitem(tsopt.TSOPT_CLASS_MAP, "rsprfo", Macro)
+        result = tsopt._run_microiter_tsopt(
+            geom, {}, {}, {}, opt_cfg, micro_cfg, tmp_path,
+        )
+
+    assert len(rechecked) == 1
+    assert rechecked[0][3] == pytest.approx(2.03)
+    assert result["converged"] is (recheck_passes and not plateau_candidate)
+    assert result["is_stalled"] is (recheck_passes and plateau_candidate)
+    assert result["cycles"] == (1 if recheck_passes else 2)
+    expected = [(True, 2), (False, 3)]
+    if not recheck_passes:
+        expected += [(True, 2), (True, 2)]
+    assert attempts == expected
+    assert result["micro_cycles"] == sum(count for _, count in expected)
+    assert [leaf.cycles for leaf in result["outcome"].micro_attempts] == [
+        count for _, count in expected
+    ]

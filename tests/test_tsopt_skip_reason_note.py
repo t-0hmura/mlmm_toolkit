@@ -46,6 +46,7 @@ def _patch_inputs(monkeypatch, tmp_path):
 
 def _run_microiter(
     monkeypatch, tmp_path, *, runs, max_cycles, extra_args, optimizer_attrs=None, budgets=None,
+    frequencies=TWO_IMAGINARY, plateau_settings=None,
 ):
     """``runs[i] = (cycles, converged[, stalled])`` for the i-th microiteration TS run;
     ``cycles=None`` spends the whole budget given to that run. ``budgets`` collects the
@@ -56,6 +57,8 @@ def _run_microiter(
     phva_calls = []
 
     def fake_microiter(geometry, calc_cfg, rsirfo_cfg, lbfgs_cfg, opt_cfg, *args, **kwargs):
+        if plateau_settings is not None:
+            plateau_settings.append(rsirfo_cfg["energy_plateau"])
         cycles, converged, *stalled = runs[len(calls)]
         calls.append(opt_cfg.get("max_cycles"))
         used = int(opt_cfg["max_cycles"]) if cycles is None else cycles
@@ -70,7 +73,7 @@ def _run_microiter(
 
     def exact_frequencies(optimizer, geometry, **_kwargs):
         phva_calls.append(1)
-        return np.array(TWO_IMAGINARY), torch.eye(9, dtype=torch.float64), {}, None
+        return np.array(frequencies), torch.eye(9, dtype=torch.float64), {}, None
 
     monkeypatch.setattr(tsopt, "_run_microiter_tsopt", fake_microiter)
     monkeypatch.setattr(tsopt, "_optimizer_exact_frequency_data", exact_frequencies)
@@ -158,11 +161,55 @@ def test_heavy_flatten_retries_receive_only_the_remaining_cycle_budget(monkeypat
     payload, result, phva_calls = _run_microiter(
         monkeypatch, tmp_path, runs=[(1, False, True), (None, False)], max_cycles=3,
         extra_args=["--flatten"], budgets=budgets,
+        optimizer_attrs=[{"stopped_on_energy_plateau": True}, {}],
     )
 
     assert budgets == [3, 2], result.output
     assert payload["n_opt_cycles"] == 3
     assert len(phva_calls) == 1
+    assert "stopped_on_energy_plateau" not in payload
+
+
+@pytest.mark.parametrize("imaginary_count", [0, 1, 2])
+def test_plateau_result_and_irc_require_exactly_one_imaginary_mode(
+    monkeypatch, tmp_path, imaginary_count,
+):
+    from mlmm.workflows.all import _tsopt_continuation_decision, _validated_ts_kind
+    from mlmm.workflows._segment_resume import retained_post_segments
+
+    payload, result, phva_calls = _run_microiter(
+        monkeypatch, tmp_path, runs=[(50, False, True)], max_cycles=50,
+        extra_args=["--no-flatten", "--skip-final-freq"],
+        frequencies=[-400.0] * imaginary_count + [100.0] * (9 - imaginary_count),
+        optimizer_attrs={"stopped_on_energy_plateau": True},
+    )
+    assert result.exit_code == (0 if imaginary_count == 1 else 1), result.output
+    assert payload["execution_status"] == "completed"
+    assert phva_calls == [1]
+    assert payload["hessian_status"] == "completed"
+    assert payload["n_imaginary_modes"] == imaginary_count
+    assert payload["stopped_on_energy_plateau"] is True
+    assert payload["optimization_status"] == ("converged" if imaginary_count == 1 else "stalled")
+    decision = _tsopt_continuation_decision(payload, skip_final_freq=True)
+    assert decision["continue_irc"] is (imaginary_count == 1)
+    assert decision["stopped_on_energy_plateau"] is True
+    ts_record = {**decision, "energy_valid": True, "structure_valid": True}
+    assert _validated_ts_kind(ts_record)[0] == ("first_order" if imaginary_count == 1 else None)
+    record = {"index": 1, "tsopt": ts_record}
+    summary = json.loads(json.dumps({"post_segments": [record]}))
+    assert retained_post_segments(summary, 2) == [record]
+
+
+@pytest.mark.parametrize("extra_args, expected", [([], True), (["--no-stop-plateau"], False)])
+def test_tsopt_cli_passes_resolved_plateau_flag_to_macro_optimizer(
+    monkeypatch, tmp_path, extra_args, expected,
+):
+    plateau_settings = []
+    _run_microiter(
+        monkeypatch, tmp_path, runs=[(None, False)], max_cycles=3,
+        extra_args=["--no-flatten", *extra_args], plateau_settings=plateau_settings,
+    )
+    assert plateau_settings == [expected]
 
 
 @pytest.mark.parametrize(

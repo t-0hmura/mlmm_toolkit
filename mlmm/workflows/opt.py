@@ -107,7 +107,7 @@ from mlmm.workflows._microiteration import (
     PartitionError,
     build_aggregate,
     resolve_partition_from_core,
-    micro_reached_force_equilibrium,
+    micro_convergence_kwargs,
     describe_micro_stop,
     macro_progress_due,
 )
@@ -703,7 +703,8 @@ def _run_microiter_opt(
     """Run macro/micro alternating optimization (Gaussian 16-style microiteration).
 
     Macro step: 1 RFO step moving ML atoms + link-atom MM parents (full ONIOM force).
-    Micro step: LBFGS relaxing remaining MM atoms with MM-only forces until convergence.
+    Micro step: L-BFGS relaxes the remaining MM atoms to the two MM force thresholds.
+    Before accepting macro convergence, apply the full MM criteria and recheck.
     Link-atom MM parents are included in the macro step to maintain consistency
     of the link atom position across macro/micro boundaries.
 
@@ -758,15 +759,10 @@ def _run_microiter_opt(
     micro_attempts: List[OptimizerOutcome] = []
     micro_cycles_total = 0
 
-    def _relax_micro() -> Tuple[Any, int]:
-        """Run one MM-only micro relaxation on a cart twin; copy coords back.
+    def _relax_micro(*, full_criteria: bool = False) -> Tuple[OptimizerOutcome, int, Optional[str]]:
+        """Run MM-only L-BFGS, copy the coordinates back, and record the attempt."""
 
-        Returns the LBFGS optimizer (for its explicit convergence bit) and the
-        number of executed micro cycles.  A normal Python return is not, by
-        itself, evidence of convergence: the caller reads
-        ``micro_opt.is_converged`` via :class:`OptimizerOutcome`.
-        """
-
+        nonlocal micro_cycles_total
         macro_coord_type = getattr(geometry, "coord_type", "cart")
         if macro_coord_type != "cart":
             from pysisyphus.Geometry import Geometry as _Geometry
@@ -786,9 +782,7 @@ def _run_microiter_opt(
         micro_lbfgs_args["thresh"] = micro_thresh
         micro_lbfgs_args["out_dir"] = str(out_dir_path)
         micro_lbfgs_args["dump"] = False
-        # The MM equilibration never uses the plateau stop; see the twin in
-        # `tsopt.py`. `micro_max_cycles` is the real bound.
-        micro_lbfgs_args["energy_plateau"] = False
+        micro_lbfgs_args.update(micro_convergence_kwargs(full_criteria=full_criteria))
 
         _micro_opt = LBFGS(micro_geom, **micro_lbfgs_args)
         with contextlib.redirect_stdout(io.StringIO()):
@@ -803,7 +797,18 @@ def _run_microiter_opt(
             geometry.coords3d = micro_geom.coords3d.flatten()
             micro_geom.set_calculator(None)
             del micro_geom
-        return _micro_opt, _micro_steps
+        outcome = OptimizerOutcome.from_optimizer(_micro_opt, max_cycles=micro_max_cycles)
+        detail = (
+            describe_micro_stop(outcome, _micro_opt) if outcome.converged is not True else None
+        )
+        del _micro_opt
+        if torch.cuda.is_available():
+            torch.cuda.empty_cache()
+        micro_attempts.append(outcome)
+        micro_cycles_total += _micro_steps
+        if outcome.converged is True and not full_criteria:
+            emit("[microiter] MM forces met their criteria.", detail=True)
+        return outcome, _micro_steps, detail
 
     try:
         optim_all_path = out_dir_path / "optimization_all_trj.xyz"
@@ -813,40 +818,20 @@ def _run_microiter_opt(
         latest_micro_stalled = False
         latest_micro_stop_reason = ""
 
-        # Equilibrate MM before the first macro gradient or fresh Hessian.
-        # The IRC seed is matched on the macro coordinates, which MM-only
-        # relaxation freezes.
+        # Relax MM to the force thresholds before the first macro gradient or
+        # fresh Hessian. The IRC seed is matched on the macro coordinates,
+        # which MM-only relaxation freezes.
         if partition.has_micro_active:
-            _init_micro_opt, _init_micro_steps = _relax_micro()
-            micro_cycles_total += _init_micro_steps
-            _init_micro_out = OptimizerOutcome.from_optimizer(
-                _init_micro_opt, max_cycles=micro_max_cycles
-            )
-            _init_micro_equilibrium = (
-                _init_micro_out.converged is not True
-                and _init_micro_out.stalled
-                and micro_reached_force_equilibrium(_init_micro_opt)
-            )
-            if _init_micro_equilibrium:
-                _init_micro_out = _init_micro_out.accept_force_equilibrium()
-                emit(
-                    "[microiter] Initial MM equilibration plateaued with its "
-                    "force criteria met; accepting it as MM equilibrium.",
-                    narrative=True,
-                )
-            micro_attempts.append(_init_micro_out)
+            _init_micro_out, _, _ = _relax_micro()
             latest_micro_stalled = _init_micro_out.stalled
             latest_micro_stop_reason = _init_micro_out.stop_reason or ""
-            if _init_micro_out.converged is not True and not _init_micro_equilibrium:
+            if _init_micro_out.converged is not True:
                 run_macro = False
                 emit(
                     "[microiter] Initial MM equilibration did not converge "
                     f"(status={_init_micro_out.status}); no macro step is taken.",
                     narrative=True,
                 )
-            del _init_micro_opt
-            if torch.cuda.is_available():
-                torch.cuda.empty_cache()
 
         if not run_macro:
             macro_outcome = OptimizerOutcome.not_executed(
@@ -1019,13 +1004,36 @@ def _run_microiter_opt(
                 break
             macro_optimizer.steps.append(step)
 
-            # Convergence check
+            # Recheck any terminal candidate after full MM relaxation.
             macro_converged, conv_info = macro_optimizer.check_convergence()
             total_macro_steps += 1
+            final_micro_steps = 0
+            if macro_converged and partition.has_micro_active and not macro_optimizer.stop_requested:
+                final_micro, final_micro_steps, micro_stop_detail = _relax_micro(full_criteria=True)
+                latest_micro_stalled = final_micro.stalled
+                latest_micro_stop_reason = final_micro.stop_reason or ""
+                if final_micro.converged is not True:
+                    macro_converged = False
+                    emit(
+                        f"[microiter] Final MM relaxation did not converge ({micro_stop_detail}).",
+                        narrative=True,
+                    )
+                    print()
+                    break
 
-            # A real macro energy-plateau stall  stops the loop BEFORE the
-            # step is applied or a micro relaxation is launched; it is never
-            # convergence.
+                geometry.freeze_atoms = macro_freeze
+                geometry.set_calculator(macro_calc)
+                try:
+                    step = macro_optimizer.repropose_after_relaxation()
+                except (ZeroStepLength, OptimizationError) as exc:
+                    if not _keeps_last_geometry(exc):
+                        raise
+                    macro_converged = False
+                    print()
+                    break
+                macro_optimizer.steps.append(step)
+                macro_converged, conv_info = macro_optimizer.check_convergence()
+
             if macro_optimizer.stop_requested:
                 if macro_optimizer.is_stalled:
                     click.echo(
@@ -1049,7 +1057,7 @@ def _run_microiter_opt(
                         f.write(_frame)
 
             if macro_converged:
-                # Print final converged row (no micro steps)
+                # Print the converged macro row with its final MM relaxation.
                 energy_diff = macro_optimizer.energies[-1] - macro_optimizer.energies[-2] if len(macro_optimizer.energies) >= 2 else float("nan")
                 marks = [False, *macro_optimizer.convergence_marks(conv_info), False, False]
                 if not np.all(np.isfinite(np.asarray(energy_diff))):
@@ -1059,7 +1067,7 @@ def _run_microiter_opt(
                     micro_table.print_sep()
                 micro_table.print_row(
                     (macro_iter, energy_diff, macro_optimizer.max_forces[-1], macro_optimizer.rms_forces[-1],
-                     macro_optimizer.max_steps[-1], macro_optimizer.rms_steps[-1], 0, cycle_time),
+                     macro_optimizer.max_steps[-1], macro_optimizer.rms_steps[-1], final_micro_steps, cycle_time),
                     marks=marks,
                 )
                 printed_macro_rows += 1
@@ -1090,35 +1098,12 @@ def _run_microiter_opt(
             # converged positions back via the coords3d setter; the macro chemistry
             # stays in DLC (mirrors tsopt's _run_microiter_tsopt).
             if partition.has_micro_active:
-                micro_opt, micro_steps = _relax_micro()
-                micro_cycles_total += micro_steps
-                _micro_out = OptimizerOutcome.from_optimizer(micro_opt, max_cycles=micro_max_cycles)
-                _micro_equilibrium = (
-                    _micro_out.converged is not True
-                    and _micro_out.stalled
-                    and micro_reached_force_equilibrium(micro_opt)
-                )
-                if _micro_equilibrium:
-                    _micro_out = _micro_out.accept_force_equilibrium()
-                    emit(
-                        "[microiter] MM relaxation plateaued with its force "
-                        "criteria met; accepting it as MM equilibrium.",
-                        narrative=True,
-                    )
-                if _micro_out.converged is not True:
-                    micro_stop_detail = describe_micro_stop(_micro_out, micro_opt)
-                del micro_opt
-                if torch.cuda.is_available():
-                    torch.cuda.empty_cache()
+                _micro_out, micro_steps, micro_stop_detail = _relax_micro()
             else:
-                # A validated partition with macro-active atoms but
-                # ZERO micro-active MM atoms (e.g. the entire MM region is
-                # user-frozen) has no movable MM coordinate to relax. Append the
-                # zero-cycle vacuous micro success instead of building an LBFGS with
-                # every atom frozen (mirrors the initial-equilibration guard above).
                 _micro_out = OptimizerOutcome.vacuous_success()
                 micro_steps = 0
-            micro_attempts.append(_micro_out)
+                micro_stop_detail = None
+                micro_attempts.append(_micro_out)
             # remember whether THIS micro (MM) relaxation stalled on an
             # energy plateau. Coordinate copying alone is not evidence of
             # convergence, so a stalled/non-converged latest micro relaxation must
@@ -1154,7 +1139,7 @@ def _run_microiter_opt(
                     micro_table.print_sep()
                 micro_table.print_row(
                     (macro_iter, energy_diff, macro_optimizer.max_forces[-1], macro_optimizer.rms_forces[-1],
-                     macro_optimizer.max_steps[-1], macro_optimizer.rms_steps[-1], micro_steps, cycle_time),
+                     macro_optimizer.max_steps[-1], macro_optimizer.rms_steps[-1], final_micro_steps + micro_steps, cycle_time),
                     marks=marks,
                 )
                 printed_macro_rows += 1
@@ -1484,8 +1469,8 @@ def _run_microiter_opt(
     help=(
         "Stop when the energy stops changing while the convergence criteria are "
         "still unmet, and report the run as stalled. It never signals "
-        "convergence; an explicit --max-cycles remains the hard bound. The MM micro "
-        "iterations are never stopped this way."
+        "convergence. Intermediate MM relaxations use the maximum and RMS force "
+        "criteria. The final MM relaxation uses the full convergence criteria."
     ),
 )
 @click.option(

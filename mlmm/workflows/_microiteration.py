@@ -252,29 +252,18 @@ def resolve_partition_from_core(
     )
 
 
-def micro_reached_force_equilibrium(optimizer: Any) -> bool:
-    """True when a stalled MM relaxation nonetheless met its force criteria.
-
-    The micro stage exists to bring the MM subsystem to equilibrium before the
-    macro step reads curvature, and equilibrium is a condition on forces. An
-    energy plateau whose forces are already under their configured thresholds
-    is that equilibrium; the step criteria that remain unmet describe how far
-    the optimizer would still travel, which is not what the macro step needs
-    from it. Reads only thresholds the optimizer already carries -- this
-    introduces no new tolerance.
-    """
-    conv = getattr(optimizer, "convergence", None) or {}
-    max_thresh = conv.get("max_force_thresh")
-    if max_thresh is None:
-        return False
-    max_forces = getattr(optimizer, "max_forces", None) or []
-    if not max_forces or float(max_forces[-1]) > float(max_thresh):
-        return False
-    rms_thresh = conv.get("rms_force_thresh")
-    rms_forces = getattr(optimizer, "rms_forces", None) or []
-    if rms_thresh is not None and rms_forces:
-        return float(rms_forces[-1]) <= float(rms_thresh)
-    return True
+def micro_convergence_kwargs(*, full_criteria: bool) -> Dict[str, bool | float]:
+    """Set the MM stopping tests for an intermediate or final relaxation."""
+    kwargs: Dict[str, bool | float] = {
+        "energy_plateau": False,
+        "baker_energy_convergence": full_criteria,
+        "force_only": not full_criteria,
+        "max_force_only": False,
+        "rms_force_only": False,
+    }
+    if not full_criteria:
+        kwargs["overachieve_factor"] = 0.0
+    return kwargs
 
 
 # ---------------------------------------------------------------------------
@@ -357,21 +346,6 @@ class OptimizerOutcome:
             converged=True,
             cycles=0,
             max_cycles=None,
-            stalled=False,
-            stop_reason=None,
-        )
-
-    def accept_force_equilibrium(self) -> "OptimizerOutcome":
-        """Record a stalled relaxation accepted by its configured force criteria."""
-
-        if not self.executed:
-            raise ValueError("Force equilibrium requires an executed optimizer.")
-        return OptimizerOutcome(
-            status="converged",
-            executed=True,
-            converged=True,
-            cycles=self.cycles,
-            max_cycles=self.max_cycles,
             stalled=False,
             stop_reason=None,
         )

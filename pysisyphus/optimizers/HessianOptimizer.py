@@ -1202,9 +1202,36 @@ class HessianOptimizer(Optimizer):
         self.log(f"{pre_str}Hessian has {neg_inds.sum()} negative eigenvalue(s).")
         self.log(f"\t{neg_eigval_str}")
 
+    _rechecking_relaxed_geometry = False
+
+    def repropose_after_relaxation(self):
+        """Propose a step at the MM-relaxed coordinates in the same macro cycle."""
+        self.steps.pop()
+        self.predicted_energy_changes.pop()
+        self._rechecking_relaxed_geometry = True
+        try:
+            return self.optimize()
+        finally:
+            self._rechecking_relaxed_geometry = False
+
+    def _relaxed_geometry_system(self):
+        # Replace this cycle's sample. Keep the Hessian model and its update
+        # cadence, so a recheck neither adds a secant pair nor costs a cycle.
+        geom = self.geometry
+        gradient_full = geom.gradient
+        energy = geom.energy
+        self.coords[-1] = geom.coords.copy()
+        self.cart_coords[-1] = geom.cart_coords.copy()
+        self.forces[-1] = -gradient_full
+        self.energies[-1] = energy
+        gradient, H, eigvals, eigvecs = self._hessian_system(gradient_full)
+        return energy, gradient, H, eigvals, eigvecs, True
+
     def housekeeping(self):
         """Calculate gradient and energy. Update trust radius and hessian
         if needed. Return energy, gradient and hessian for the current cycle."""
+        if self._rechecking_relaxed_geometry:
+            return self._relaxed_geometry_system()
         gradient_full = self.geometry.gradient
         energy = self.geometry.energy
         self.energies.append(energy)

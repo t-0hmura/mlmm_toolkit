@@ -96,7 +96,23 @@ def test_tsopt_dimer_default_coord_type_is_cart(dimer_cli, monkeypatch):
     result, report, captured = dimer_cli()
     assert result.exit_code == 0, result.output
     assert captured["geom_kwargs"]["coord_type"] == "cart"
+    assert captured["lbfgs_kwargs"]["energy_plateau"] is True
     assert report["energy_hartree"] == -1.0
+
+
+@pytest.mark.parametrize("setting", ["cli", "yaml"])
+def test_tsopt_dimer_plateau_can_be_disabled(dimer_cli, monkeypatch, tmp_path, setting):
+    monkeypatch.setattr(tsopt, "_calc_energy", lambda *_a, **_k: -1.0)
+    if setting == "yaml":
+        config = tmp_path / "dimer.yaml"
+        config.write_text("hessian_dimer:\n  lbfgs:\n    energy_plateau: false\n")
+        extra = ("--config", str(config))
+    else:
+        extra = ("--no-stop-plateau",)
+    result, _, captured = dimer_cli(*extra)
+
+    assert result.exit_code == 0, result.output
+    assert captured["lbfgs_kwargs"]["energy_plateau"] is False
 
 
 def test_tsopt_dimer_final_energy_failure_is_a_command_error(dimer_cli, monkeypatch):

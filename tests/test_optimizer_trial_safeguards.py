@@ -624,6 +624,47 @@ def test_energy_plateau_stalls_before_terminal_workflow_phva(tmp_path) -> None:
     assert conv_info.desired_eigval_structure is False
 
 
+@pytest.mark.parametrize("enabled", [True, False])
+@pytest.mark.parametrize("samples", [49, 50])
+def test_ts_plateau_uses_the_full_default_window(tmp_path, enabled, samples) -> None:
+    from mlmm.core.defaults import RSIRFO_KW
+
+    _, opt = _ts_optimizer(
+        tmp_path, 0.0, energy_plateau=enabled,
+        energy_plateau_thresh=RSIRFO_KW["energy_plateau_thresh"],
+        energy_plateau_window=RSIRFO_KW["energy_plateau_window"],
+    )
+    opt.energies = [(-1) ** cycle * 5.0e-6 for cycle in range(samples)]
+    opt.forces = [np.array([1.0e-4, 0., 0.])]
+
+    converged, _ = opt.check_convergence(np.array([0.01, 0., 0.]))
+
+    assert not converged
+    assert opt.stopped_on_energy_plateau is (enabled and samples == 50)
+
+
+def test_reproposal_refreshes_macro_state_without_an_extra_cycle(tmp_path) -> None:
+    geom, opt = _ts_optimizer(tmp_path, 0.0, energy_plateau=False, verify_saddle=False)
+    opt.prepare_opt()
+    opt.coords.append(geom.coords.copy())
+    opt.cart_coords.append(geom.cart_coords.copy())
+    proposal = opt.optimize()
+    opt.steps.append(proposal)
+    assert opt.check_convergence()[0]
+    original_hessian = opt.H
+
+    geom.cart_coords = np.array([0.01, 0.0, 0.0])
+    opt.steps.append(opt.repropose_after_relaxation())
+
+    assert not opt.check_convergence()[0]
+    assert opt.H is original_hessian
+    assert len(opt.coords) == len(opt.forces) == len(opt.energies) == len(opt.steps) == 1
+    assert len(opt.predicted_energy_changes) == 1
+    np.testing.assert_allclose(opt.cart_coords[-1], geom.cart_coords)
+    np.testing.assert_allclose(opt.forces[-1], geom.forces)
+    assert opt.energies[-1] == geom.energy
+
+
 def test_exact_phva_runs_only_after_all_baker_criteria(
     tmp_path, monkeypatch
 ) -> None:
@@ -782,13 +823,10 @@ def test_exact_saddle_does_not_override_never_threshold(tmp_path) -> None:
     assert converged is False
 
 
-def test_energy_plateau_with_exact_saddle_but_failed_force_stalls(
+def test_energy_plateau_with_exact_saddle_but_failed_force_keeps_running(
     tmp_path,
 ) -> None:
-    # Required curvature is present (a verified first-order saddle at these
-    # exact coordinates) and the energy is flat over the window, but the
-    # configured current force/step criteria fail: this is a stall,
-    # never a converged saddle.
+    # Even a flat window with a verified saddle does not override either force threshold.
     geom, opt = _ts_optimizer(
         tmp_path, 0.0, energy_plateau=True, energy_plateau_window=3
     )
@@ -805,9 +843,9 @@ def test_energy_plateau_with_exact_saddle_but_failed_force_stalls(
     converged, conv_info = opt.check_convergence()
 
     assert converged is False
-    assert opt.is_stalled is True
-    assert opt.termination_status == "stalled"
-    assert "energy plateau" in opt.stop_reason
+    assert opt.is_stalled is False
+    assert opt.termination_status == "not_converged"
+    assert not opt.stop_requested
     assert not bool(conv_info.max_force_converged)
 
 
@@ -821,7 +859,7 @@ def test_energy_plateau_provisional_check_does_not_stall_ts_optimizer(
     )
     opt.cur_cycle = 3
     opt.last_cycle = 0
-    opt.forces = [np.full(3, 1.0)]
+    opt.forces = [np.zeros(3)]
     opt.energies = [0.0, 0.0, 0.0]
     opt.steps = [np.full(3, 1.0)]
     opt.ts_mode_eigvals = np.array([-4.0])

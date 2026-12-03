@@ -164,6 +164,7 @@ class TSHessianOptimizer(HessianOptimizer):
             hessian_recalc_reset=hessian_recalc_reset,
             **kwargs,
         )
+        self.energy_plateau_requires_forces = True
 
         if (root is not None) and (roots is None):
             roots = [
@@ -1191,7 +1192,11 @@ class TSHessianOptimizer(HessianOptimizer):
             print(output, end="" if output.endswith("\n") else "\n")
         self._deferred_cycle_output.clear()
 
+    defer_terminal_saddle_validation = False
+
     def housekeeping(self):
+        if self._rechecking_relaxed_geometry:
+            return super().housekeeping()
         recovery_active_at_entry = self._saddle_recovery_active
         can_reject_trial = (
             self.reject_mode_loss
@@ -1441,6 +1446,8 @@ class TSHessianOptimizer(HessianOptimizer):
 
     def validate_terminal_saddle_for_step(self, step):
         """Run exact PHVA after the actual step satisfies convergence criteria."""
+        if self.defer_terminal_saddle_validation:
+            return
         criteria_met = self._all_configured_values_met(step)
         if (
             self.verify_saddle
@@ -1492,6 +1499,11 @@ class TSHessianOptimizer(HessianOptimizer):
                 "a local minimum."
             )
 
+    def energy_plateau_candidate(self, conv_info, *, curvature_ok=True):
+        if self._saddle_recovery_active:
+            return None
+        return super().energy_plateau_candidate(conv_info, curvature_ok=curvature_ok)
+
     def check_convergence(self, *args, **kwargs):
         # The TS optimizer owns saddle-recovery vs. energy-plateau precedence,
         # so it always suppresses the base plateau stall (allow_stall=False),
@@ -1515,6 +1527,8 @@ class TSHessianOptimizer(HessianOptimizer):
                 self.thresh != "never"
                 and self._all_configured_criteria_met(conv_info)
             )
+            if self.defer_terminal_saddle_validation:
+                return terminal_criteria, conv_info
             exact_current_candidate = (
                 self._exact_terminal_candidate_matches_current_geometry()
             )
@@ -1528,10 +1542,8 @@ class TSHessianOptimizer(HessianOptimizer):
                 exact_current_candidate,
             )
             converged = bool(exact_current_candidate and terminal_criteria)
-            if not converged and outer_allow_stall:
-                self._maybe_request_energy_plateau_stall(
-                    conv_info, curvature_ok=True
-                )
+        if not converged and outer_allow_stall and not self.defer_terminal_saddle_validation:
+            self._maybe_request_energy_plateau_stall(conv_info, curvature_ok=True)
         return converged, conv_info
 
     def apply_saddle_recovery_step(self, step):

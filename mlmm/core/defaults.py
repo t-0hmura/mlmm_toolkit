@@ -178,8 +178,8 @@ OPT_BASE_KW: Dict[str, Any] = {
     "overachieve_factor": 0.0,
     "check_eigval_structure": False,
     # Opt-in: an energy plateau is a wasted-cycle heuristic, not physics.
-    # It never signals convergence; when enabled it reports `stalled`.
-    # `max_cycles` remains the real bound. CLI: --stop-plateau.
+    # Ordinary minimizations report `stalled` on an opt-in energy plateau.
+    # TS optimizers enable a force-gated plateau stop in their own defaults.
     "energy_plateau": False,
     "energy_plateau_thresh": 1e-4,
     "energy_plateau_window": 50,
@@ -528,6 +528,9 @@ _RFO_ONLY_KEYS = {
 
 RSIRFO_KW: Dict[str, Any] = {
     **{k: v for k, v in RFO_KW.items() if k not in _RFO_ONLY_KEYS},
+    # Stop on a plateau only after both force criteria pass. TSOPT then
+    # verifies saddle order with the exact terminal Hessian.
+    "energy_plateau": True,
     "thresh": "baker",
     "check_eigval_structure": False,
     "trust_radius": 0.10,

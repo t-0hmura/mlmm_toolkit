@@ -111,7 +111,7 @@ from mlmm.workflows._microiteration import (
     OptimizerOutcome,
     PartitionError,
     build_aggregate,
-    micro_reached_force_equilibrium,
+    micro_convergence_kwargs,
     resolve_partition_from_core,
     describe_micro_stop,
     macro_progress_due,
@@ -1775,9 +1775,10 @@ class HessianDimer:
         # RS-I-RFO branch instead of a neutral "completed" literal.
         self.is_converged = False
 
-        # Stall state of the last optimization loop (a child LBFGS whose energy
-        # plateaued before its force/step criteria were met); never converged.
+        # Dimer plateaus require a separate exact saddle-order verdict.
         self.is_stalled = False
+        self.stopped_on_energy_plateau = False
+        self._plateau_history: List[float] = []
         self.stop_reason = ""
         self.flatten_skip_reason: Optional[str] = None
         self.saddle_order_verified = False
@@ -1930,14 +1931,24 @@ class HessianDimer:
         # LBFGS kwargs: enforce thresh/max_cycles/out_dir/dump; allow others
         lbfgs_kwargs = _force_ts_reject_uphill_off(self.lbfgs_kwargs)
         lbfgs_kwargs["line_search"] = False
+        # The loose prepass cannot certify a stop at the final force thresholds.
+        plateau_enabled = bool(lbfgs_kwargs.get("energy_plateau")) and threshold == self.thresh
         lbfgs_kwargs.update({
             "max_cycles": n_steps,
             "thresh": threshold,
             "out_dir": str(self.out_dir),
             "dump": self.dump,
+            "energy_plateau": plateau_enabled,
         })
         opt = LBFGS(self.geom, **lbfgs_kwargs)
+        opt.energy_plateau_requires_forces = True
+        if plateau_enabled:
+            opt.energy_plateau_history = self._plateau_history
         opt.run()
+        if plateau_enabled and opt.energy_plateau_window > 1:
+            self._plateau_history = (self._plateau_history + opt.energies)[
+                -(opt.energy_plateau_window - 1):
+            ]
         # pysisyphus uses 0-indexed cur_cycle; keep budget accounting strict by clamping
         # to the requested segment step count.
         steps = min(max(int(opt.cur_cycle) + 1, 1), int(n_steps))
@@ -1957,6 +1968,9 @@ class HessianDimer:
         # stalled child is not converged; the caller stops all later segments.
         if getattr(opt, "is_stalled", False):
             self.is_stalled = True
+            self.stopped_on_energy_plateau = bool(
+                getattr(opt, "stopped_on_energy_plateau", False)
+            )
             self.stop_reason = getattr(opt, "stop_reason", "") or self.stop_reason
         self.geom.set_calculator(None)
 
@@ -2163,6 +2177,8 @@ class HessianDimer:
         zero_step_converged = False
         loop_converged = False
         self.is_stalled = False
+        self.stopped_on_energy_plateau = False
+        self._plateau_history = []
         self.stop_reason = ""
         while True:
             remaining_global = (
@@ -2381,7 +2397,7 @@ class HessianDimer:
         self.is_converged = bool(conv_loose and thresholds_match)
 
         zero_step_normal = False
-        # A stalled loose loop skips the normal loop; the flatten loop still runs.
+        # An early phase using the final threshold can end on a plateau.
         if self.is_stalled:
             click.echo("[tsopt] Optimization stalled (energy plateau); skipping the normal dimer loop.")
         elif thresholds_match and conv_loose:
@@ -2541,7 +2557,7 @@ class HessianDimer:
                     )
                     break
 
-                if self.flatten_loop_bofill:
+                if self.flatten_loop_bofill and not self.is_stalled:
                     # (g) Update across the optimization displacement.
                     x_after_opt = self.geom.cart_coords.copy().reshape(-1)
                     g_after_opt = _calc_gradient(
@@ -2577,6 +2593,8 @@ class HessianDimer:
                     H_act = H_next_active
                     del old_H_act
                     _clear_cuda_cache()
+                    if self.flatten_loop_bofill:
+                        g_prev = _calc_gradient(self.geom, self.calc_kwargs).reshape(-1)
         elif self.flatten_max_iter > 0:
             self.flatten_skip_reason = (
                 "max-cycles budget exhausted before flattening"
@@ -2753,19 +2771,15 @@ def _run_microiter_tsopt(
     """Run macro/micro alternating TS optimization (Gaussian 16-style microiteration).
 
     Macro step: 1 Hessian-based TS step (RS-I-RFO / RS-P-RFO / TRIM) moving ML atoms + link-atom MM parents (full ONIOM force).
-    Micro step: LBFGS relaxing remaining MM atoms with MM-only forces until convergence.
+    Micro step: L-BFGS relaxes the remaining MM atoms with MM-only forces.
     Link-atom MM parents are included in the macro step to maintain consistency
     of the link atom position across macro/micro boundaries.
 
     Convergence semantics (CHEMISTRY-RULE:3 macro/micro alternation):
-      - Macro: full ONIOM gradient (= ML force + MM correction at link), converged
-        when max ‖F_ML+linkparent‖ < `thresh` (default ``baker``).
-      - Micro: MM-only on remaining movable_mm + hess_mm atoms, converged when
-        max ‖F_MM‖ < ``micro_thresh`` (defaults to the macro preset).
-      - Outer convergence: the first macro step that satisfies the
-        macro thresholds terminates the loop (no consecutive-step
-        debounce — the macro/micro cadence already filters spurious
-        single-cycle convergence).
+      - Macro: full ONIOM gradient and the configured macro convergence tests.
+      - Micro: maximum and RMS MM force thresholds from ``micro_thresh``.
+      - Terminal candidate: relax MM with the full criteria, then recheck
+        the macro candidate at the relaxed geometry.
 
     Why ML+linkparent in macro (not ML-only):
       Link atom (capped H) position is a function of (ML host atom, MM parent atom).
@@ -2843,14 +2857,10 @@ def _run_microiter_tsopt(
     micro_attempts: List[OptimizerOutcome] = []
     micro_cycles_total = 0
 
-    def _relax_micro() -> Tuple[Any, int]:
-        """Run one MM-only micro relaxation on a cart twin; copy coords back.
+    def _relax_micro(*, full_criteria: bool = False) -> Tuple[OptimizerOutcome, int, Optional[str]]:
+        """Run MM-only L-BFGS, copy the coordinates back, and record the attempt."""
 
-        Returns the LBFGS optimizer (for its explicit convergence bit) and the
-        number of executed micro cycles.  A normal Python return is not evidence
-        of convergence.
-        """
-
+        nonlocal micro_cycles_total
         macro_coord_type = getattr(geometry, "coord_type", "cart")
         if macro_coord_type != "cart":
             from pysisyphus.Geometry import Geometry as _Geom
@@ -2870,11 +2880,7 @@ def _run_microiter_tsopt(
         micro_lbfgs_args["thresh"] = micro_thresh
         micro_lbfgs_args["out_dir"] = str(out_dir_path)
         micro_lbfgs_args["dump"] = False
-        # The MM equilibration never uses the plateau stop. A flat energy while
-        # its forces are still above threshold is a stalled optimizer, not MM
-        # equilibrium, and stopping there ends the whole macro/micro alternation
-        # with the environment unrelaxed. `micro_max_cycles` is the real bound.
-        micro_lbfgs_args["energy_plateau"] = False
+        micro_lbfgs_args.update(micro_convergence_kwargs(full_criteria=full_criteria))
 
         _micro_opt = LBFGS(micro_geom, **micro_lbfgs_args)
         with contextlib.redirect_stdout(io.StringIO()):
@@ -2884,7 +2890,17 @@ def _run_microiter_tsopt(
             geometry.coords3d = micro_geom.coords3d.flatten()
             micro_geom.set_calculator(None)
             del micro_geom
-        return _micro_opt, _micro_steps
+        outcome = OptimizerOutcome.from_optimizer(_micro_opt, max_cycles=micro_max_cycles)
+        detail = (
+            describe_micro_stop(outcome, _micro_opt) if outcome.converged is not True else None
+        )
+        del _micro_opt
+        _clear_cuda_cache()
+        micro_attempts.append(outcome)
+        micro_cycles_total += _micro_steps
+        if outcome.converged is True and not full_criteria:
+            emit("[microiter] MM forces met their criteria.", detail=True)
+        return outcome, _micro_steps, detail
 
     try:
         optim_all_path = out_dir_path / "optimization_all_trj.xyz"
@@ -2894,43 +2910,20 @@ def _run_microiter_tsopt(
         latest_micro_stalled = False
         latest_micro_stop_reason = ""
 
-        # Establish the MM equilibrium before resolving Hessian identity or
+        # Relax MM to the force thresholds before resolving Hessian identity or
         # constructing the persistent macro optimizer.  Otherwise its first
         # RFO/TRIM step would use curvature from pre-relaxation coordinates.
         if partition.has_micro_active:
-            _init_micro_opt, _init_micro_steps = _relax_micro()
-            micro_cycles_total += _init_micro_steps
-            _init_micro_out = OptimizerOutcome.from_optimizer(
-                _init_micro_opt, max_cycles=micro_max_cycles
-            )
-            # keeps the macro step off unless the micro relaxation settled.
-            # A plateau whose forces already meet the configured thresholds IS
-            # MM equilibrium, though: refusing it costs the whole TS search
-            # (zero macro steps) over step criteria the macro does not need.
-            _init_micro_equilibrium = (
-                _init_micro_out.converged is not True
-                and _init_micro_out.stalled
-                and micro_reached_force_equilibrium(_init_micro_opt)
-            )
-            if _init_micro_equilibrium:
-                _init_micro_out = _init_micro_out.accept_force_equilibrium()
-                emit(
-                    "[microiter] Initial MM equilibration plateaued with its "
-                    "force criteria met; accepting it as MM equilibrium.",
-                    narrative=True,
-                )
-            micro_attempts.append(_init_micro_out)
+            _init_micro_out, _, _ = _relax_micro()
             latest_micro_stalled = _init_micro_out.stalled
             latest_micro_stop_reason = _init_micro_out.stop_reason or ""
-            if _init_micro_out.converged is not True and not _init_micro_equilibrium:
+            if _init_micro_out.converged is not True:
                 run_macro = False
                 emit(
                     "[microiter] Initial MM equilibration did not converge "
                     f"(status={_init_micro_out.status}); no macro step is taken.",
                     narrative=True,
                 )
-            del _init_micro_opt
-            _clear_cuda_cache()
             geometry.freeze_atoms = macro_freeze
             geometry.set_calculator(macro_calc)
 
@@ -3094,17 +3087,41 @@ def _run_microiter_tsopt(
             macro_optimizer.cur_cycle = macro_iter
 
             t_start = time.time()
+            macro_optimizer.defer_terminal_saddle_validation = partition.has_micro_active
             step = macro_optimizer.optimize()  # housekeeping() triggers BFGS update
             macro_optimizer.steps.append(step)
 
-            # Convergence check
+            # Recheck any terminal candidate after full MM relaxation.
             macro_converged, conv_info = macro_optimizer.check_convergence()
             total_macro_steps += 1
+            final_micro_steps = 0
+            terminal_candidate = macro_converged or (
+                getattr(macro_optimizer, "energy_plateau", False)
+                and macro_optimizer.energy_plateau_candidate(conv_info) is not None
+            )
+            if terminal_candidate and partition.has_micro_active and not macro_optimizer.stop_requested:
+                final_micro, final_micro_steps, micro_stop_detail = _relax_micro(full_criteria=True)
+                latest_micro_stalled = final_micro.stalled
+                latest_micro_stop_reason = final_micro.stop_reason or ""
+                if final_micro.converged is not True:
+                    macro_converged = False
+                    _flush_macro_output()
+                    emit(
+                        f"[microiter] Final MM relaxation did not converge ({micro_stop_detail}).",
+                        narrative=True,
+                    )
+                    print()
+                    break
+
+                geometry.freeze_atoms = macro_freeze
+                geometry.set_calculator(macro_calc)
+                macro_optimizer.defer_terminal_saddle_validation = False
+                step = macro_optimizer.repropose_after_relaxation()
+                macro_optimizer.steps.append(step)
+                macro_converged, conv_info = macro_optimizer.check_convergence()
 
             if macro_optimizer.stop_requested:
                 _flush_macro_output()
-                # A real macro energy-plateau stall  is a distinct outcome
-                # from a generic stop; it is never convergence.
                 if macro_optimizer.is_stalled:
                     click.echo(
                         "[microiter] Stalled (energy plateau; not converged): "
@@ -3126,7 +3143,7 @@ def _run_microiter_tsopt(
                         f.write(_frame)
 
             if macro_converged:
-                # Print final converged row (no micro steps)
+                # Print the converged macro row with its final MM relaxation.
                 energy_diff = macro_optimizer.energies[-1] - macro_optimizer.energies[-2] if len(macro_optimizer.energies) >= 2 else float("nan")
                 marks = [False, *macro_optimizer.convergence_marks(conv_info), False, False]
                 if not np.all(np.isfinite(np.asarray(energy_diff))):
@@ -3136,7 +3153,7 @@ def _run_microiter_tsopt(
                     micro_table.print_sep()
                 micro_table.print_row(
                     (macro_iter, energy_diff, macro_optimizer.max_forces[-1], macro_optimizer.rms_forces[-1],
-                     macro_optimizer.max_steps[-1], macro_optimizer.rms_steps[-1], 0, cycle_time),
+                     macro_optimizer.max_steps[-1], macro_optimizer.rms_steps[-1], final_micro_steps, cycle_time),
                     marks=marks,
                 )
                 printed_macro_rows += 1
@@ -3157,40 +3174,12 @@ def _run_microiter_tsopt(
             # macro RFO's persistent Bofill-updated Hessian); the macro chemistry
             # stays in DLC.
             if partition.has_micro_active:
-                micro_opt, micro_steps = _relax_micro()
-                micro_cycles_total += micro_steps
-                _micro_out = OptimizerOutcome.from_optimizer(micro_opt, max_cycles=micro_max_cycles)
-                # Evaluate before `del`: the predicate needs the live optimizer.
-                _micro_equilibrium = (
-                    _micro_out.converged is not True
-                    and _micro_out.stalled
-                    and micro_reached_force_equilibrium(micro_opt)
-                )
-                if _micro_equilibrium:
-                    _micro_out = _micro_out.accept_force_equilibrium()
-                    emit(
-                        "[microiter] MM relaxation plateaued with its force "
-                        "criteria met; accepting it as MM equilibrium.",
-                        narrative=True,
-                    )
-                _micro_stop_description = (
-                    describe_micro_stop(_micro_out, micro_opt)
-                    if _micro_out.converged is not True and not _micro_equilibrium
-                    else None
-                )
-                del micro_opt
-                _clear_cuda_cache()
+                _micro_out, micro_steps, micro_stop_detail = _relax_micro()
             else:
-                # A validated partition with macro-active atoms but
-                # ZERO micro-active MM atoms (e.g. the entire MM region is
-                # user-frozen) has no movable MM coordinate to relax. Append the
-                # zero-cycle vacuous micro success instead of building an LBFGS with
-                # every atom frozen (mirrors the initial-equilibration guard above).
                 _micro_out = OptimizerOutcome.vacuous_success()
                 micro_steps = 0
-                _micro_equilibrium = False
-                _micro_stop_description = None
-            micro_attempts.append(_micro_out)
+                micro_stop_detail = None
+                micro_attempts.append(_micro_out)
             # remember whether THIS micro (MM) relaxation stalled on an
             # energy plateau. Coordinate copying alone is not evidence of
             # convergence, so a stalled/non-converged latest micro relaxation must
@@ -3202,11 +3191,11 @@ def _run_microiter_tsopt(
             # the macro/micro alternation; the aggregate cannot be converged and no
             # further macro step is taken (a normal LBFGS return on max-cycle
             # exhaustion is not convergence).
-            if _micro_out.converged is not True and not _micro_equilibrium:
+            if _micro_out.converged is not True:
                 _flush_macro_output()
                 emit(
                     "[microiter] Latest MM relaxation did not converge "
-                    f"({_micro_stop_description}); "
+                    f"({micro_stop_detail}); "
                     "stopping the macro/micro loop.",
                     narrative=True,
                 )
@@ -3227,7 +3216,7 @@ def _run_microiter_tsopt(
                     micro_table.print_sep()
                 micro_table.print_row(
                     (macro_iter, energy_diff, macro_optimizer.max_forces[-1], macro_optimizer.rms_forces[-1],
-                     macro_optimizer.max_steps[-1], macro_optimizer.rms_steps[-1], micro_steps, cycle_time),
+                     macro_optimizer.max_steps[-1], macro_optimizer.rms_steps[-1], final_micro_steps + micro_steps, cycle_time),
                     marks=marks,
                 )
                 printed_macro_rows += 1
@@ -3302,6 +3291,7 @@ hessian_dimer_KW = {
     # physical-energy uphill rejection is not meaningful for its inner LBFGS.
     "lbfgs": {
         **{k: v for k, v in LBFGS_KW.items() if k != "max_cycles"},
+        "energy_plateau": RSIRFO_KW["energy_plateau"],
         "reject_uphill": False,
         "line_search": False,
     },
@@ -3757,13 +3747,11 @@ def _prepare_tsopt_output_dir(
 @click.option(
     "--stop-plateau/--no-stop-plateau",
     "stop_plateau",
-    default=False,
+    default=RSIRFO_KW["energy_plateau"],
     show_default=True,
     help=(
-        "Stop when the energy stops changing while the convergence criteria are "
-        "still unmet, and report the run as stalled. It never signals "
-        "convergence; --max-cycles remains the real bound. The MM micro "
-        "iterations are never stopped this way."
+        "Stop a flat-energy TS optimization when both force criteria pass. "
+        "An exact terminal Hessian verifies whether there is one imaginary mode."
     ),
 )
 @click.option(
@@ -3966,10 +3954,8 @@ def cli(
         opt_cfg["out_dir"] = out_dir
     if _is_param_explicit("thresh") and thresh is not None:
         opt_cfg["thresh"] = str(thresh)
-    # --stop-plateau* rides the shared `opt` block, which the RS-I-RFO/RS-P-RFO
-    # macro now reads. The dimer's inner L-BFGS takes `hessian_dimer.lbfgs`
-    # alone and inherits nothing from `opt`, so it is written here too. The MM
-    # micro relaxation is deliberately left out: it never takes the plateau stop.
+    # Resolve explicit plateau options from the shared opt block against the
+    # selected TS optimizer's section below.
     _cli_plateau: Dict[str, Any] = {}
     if _is_param_explicit("stop_plateau"):
         _cli_plateau["energy_plateau"] = bool(stop_plateau)
@@ -5011,7 +4997,13 @@ def cli(
                             force = force.detach().cpu().numpy()
                         force = np.asarray(force, dtype=float).reshape(-1)
                         return (
-                            0 if result.get("converged", False) else 1,
+                            0 if (
+                                result.get("converged", False)
+                                or (
+                                    getattr(branch_optimizer, "stopped_on_energy_plateau", False)
+                                    and result["n_imag"] == 1
+                                )
+                            ) else 1,
                             0 if target_negative else 1,
                             abs(int(result["n_imag"]) - 1),
                             surplus_strength,
@@ -5245,10 +5237,8 @@ def cli(
                         ),
                         err=True,
                     )
-            # a stall (energy-plateau outcome of the selected optimizer)
-            # wins over every convergence/saddle-order verdict — it is never a
-            # converged saddle. n_imag / stop_reason are recorded separately so
-            # a stall does not hide saddle-order evidence.
+            # Keep the optimizer outcome until the terminal Hessian verdict
+            # has been assembled for the selected branch.
             _heavy_stalled = bool(
                 'last_optimizer' in dir()
                 and getattr(last_optimizer, "is_stalled", False)
@@ -5504,9 +5494,6 @@ def cli(
                 and hasattr(runner, 'is_converged')
                 and runner.is_converged
             )
-            # a dimer runner stall (energy-plateau child) wins over
-            # every convergence/saddle-order verdict — even under
-            # --skip-final-freq — and is never a converged saddle.
             _light_stalled = bool(
                 'runner' in dir() and getattr(runner, "is_stalled", False)
             )
@@ -5544,6 +5531,21 @@ def cli(
                 ) if _tsopt_imag_freqs else None
             if 'runner' in dir() and hasattr(runner, 'geom'):
                 _tsopt_energy = _calc_energy(runner.geom, calc_cfg)
+
+        terminal_optimizer = last_optimizer if use_heavy else runner
+        stopped_on_energy_plateau = bool(
+            getattr(terminal_optimizer, "stopped_on_energy_plateau", False)
+        )
+        if (
+            stopped_on_energy_plateau
+            and _tsopt_hessian_status == "completed"
+            and _tsopt_n_imag == 1
+        ):
+            _tsopt_status = "converged"
+            emit(
+                "[tsopt] Accepted the force-converged plateau after exact saddle validation.",
+                narrative=True,
+            )
 
         result_data = {
             "status": _tsopt_status,
@@ -5601,6 +5603,8 @@ def cli(
                 else getattr(runner, "rigid_projection_info", {})
             ),
         }
+        if stopped_on_energy_plateau:
+            result_data["stopped_on_energy_plateau"] = True
         if use_heavy:
             result_data["safeguards"] = _heavy_safeguards
             # additive microiteration serialization (present only when the
@@ -5615,9 +5619,7 @@ def cli(
                     "used": False,
                     "fallback_reason": microiter_fallback_reason,
                 }
-        # Additive stop_reason, present only for a non-converged stop
-        # (stalled/stopped) so a converged TS run's JSON stays
-        # byte-compatible.
+        # Preserve the numerical stop reason, including an accepted plateau.
         if use_heavy:
             _tsopt_stop_reason = (
                 getattr(last_optimizer, "stop_reason", "") or ""

@@ -1,22 +1,4 @@
-"""Contracts for the opt-in energy-plateau stop (``--stop-plateau``).
-
-A plateau stop reports ``stalled``; it never reports convergence and it never
-replaces ``--max-cycles`` as the real bound.  Because a run that stops there
-leaves the geometry unconverged, it is opt-in.  These tests pin:
-
-1. the shipped default is off in every optimizer config block AND in the
-   bundled ``Optimizer`` signature, so a construction site that passes explicit
-   kwargs instead of a config block cannot silently enable it;
-2. ``opt`` / ``tsopt`` / ``all`` all expose the toggle and its two value
-   options, with the toggle defaulting to off;
-3. every flag ``all`` forwards to a child exists on that child;
-4. the ``all`` gate resolves to ``None`` unless the toggle is explicit, and an
-   explicit toggle reaches the endpoint ``opt`` child and the ``tsopt``
-   overrides.
-
-The MM micro relaxation's exemption is pinned end-to-end on both microiteration
-drivers in ``test_microiteration_cycle_carry.py``.
-"""
+"""Default and explicit energy-plateau settings across the workflow commands."""
 
 from __future__ import annotations
 
@@ -38,10 +20,9 @@ PLATEAU_KEYS = (
 )
 
 
-def test_shipped_default_is_plateau_off() -> None:
-    """Sweep every config block, not just ``OPT_BASE_KW``: a derived block that
-    re-declared the key would reintroduce the default-on behavior for exactly
-    one optimizer."""
+def test_shipped_default_enables_plateau_only_for_ts() -> None:
+    from mlmm.workflows.tsopt import hessian_dimer_KW
+
     seen = 0
     for name, value in vars(defaults_mod).items():
         if not isinstance(value, dict):
@@ -52,7 +33,8 @@ def test_shipped_default_is_plateau_off() -> None:
             if "energy_plateau" not in cfg:
                 continue
             seen += 1
-            assert cfg["energy_plateau"] is False, cfg_name
+            assert cfg["energy_plateau"] is (cfg_name == "RSIRFO_KW"), cfg_name
+    assert hessian_dimer_KW["lbfgs"]["energy_plateau"] is True
     assert seen >= 2, "no optimizer config block declares energy_plateau"
     assert defaults_mod.OPT_BASE_KW["energy_plateau"] is False
     assert defaults_mod.OPT_BASE_KW["energy_plateau_thresh"] == 1e-4
@@ -69,7 +51,7 @@ def test_bundled_optimizer_default_is_plateau_off() -> None:
 
 
 @pytest.mark.parametrize("command", ["opt", "tsopt", "all"])
-def test_toggle_is_exposed_with_default_off(command: str) -> None:
+def test_toggle_is_exposed_with_command_default(command: str) -> None:
     ctx = click.Context(root_cli)
     cmd = root_cli.get_command(ctx, command)
     params = {p.name: p for p in cmd.params if isinstance(p, click.Option)}
@@ -79,7 +61,7 @@ def test_toggle_is_exposed_with_default_off(command: str) -> None:
     assert toggle.opts == ["--stop-plateau"]
     assert toggle.secondary_opts == ["--no-stop-plateau"]
     assert toggle.is_bool_flag is True
-    assert toggle.default is False
+    assert toggle.default is (command == "tsopt")
 
     for name, type_name in (
         ("stop_plateau_thresh", "float"),
