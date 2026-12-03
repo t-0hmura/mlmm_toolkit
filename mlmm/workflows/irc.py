@@ -1066,21 +1066,14 @@ def cli(
                 ),
             )
 
-        # cache an endpoint Hessian ONLY for a requested direction that
-        # explicitly CONVERGED. A nonconverged (max-cycle) direction may still
-        # carry a Bofill-updated Hessian, but promoting it would let a
-        # nonconverged endpoint seed a downstream RFO as if it were a real
-        # minimum. The keys were discarded before eulerpc.run; keep them
-        # discarded when the direction did not converge so no stale/never-
-        # converged Hessian is reused.
+        # Keep the quasi-Newton seed for requested directions that converged
+        # or exhausted their predictor. IRC convergence is reported separately.
         from mlmm.workflows._outcomes import (
             irc_hessian_cache_eligible as _irc_hess_eligible,
         )
-        _fwd_conv = _irc_hess_eligible(eulerpc, "forward_is_converged")
-        _bwd_conv = _irc_hess_eligible(eulerpc, "backward_is_converged")
         if (
             eulerpc.forward
-            and _fwd_conv
+            and _irc_hess_eligible(eulerpc, "forward")
             and getattr(eulerpc, "forward_mw_hessian", None) is not None
         ):
             forward_mw_hessian = eulerpc.forward_mw_hessian
@@ -1106,7 +1099,7 @@ def cli(
             _hess_discard("irc_left")
         if (
             eulerpc.backward
-            and _bwd_conv
+            and _irc_hess_eligible(eulerpc, "backward")
             and getattr(eulerpc, "mw_hessian", None) is not None
         ):
             backward_mw_hessian = eulerpc.mw_hessian

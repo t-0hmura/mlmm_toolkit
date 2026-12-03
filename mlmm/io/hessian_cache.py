@@ -29,7 +29,7 @@ This is an implementation detail of mlmm_toolkit v0.4.0.
 
 import os
 from collections.abc import Mapping
-from typing import Any, Dict, Optional, Sequence
+from typing import Any, Callable, Dict, Optional, Sequence
 
 import numpy as np
 import torch
@@ -444,6 +444,57 @@ def _identity_without_coords(identity: Mapping) -> Dict[str, Any]:
     return canon
 
 
+def _identity_mismatch(
+    stored: Any,
+    expected: Any,
+    *,
+    atol: float,
+    coordinate_dofs: Optional[Sequence[int]] = None,
+) -> Optional[str]:
+    if not isinstance(stored, Mapping) or not isinstance(expected, Mapping):
+        return "missing cache identity"
+    if stored.get("schema") != IDENTITY_SCHEMA:
+        return "unrecognized cache identity schema"
+    if expected.get("schema") != IDENTITY_SCHEMA:
+        return "unrecognized requested identity schema"
+    stored_run = stored.get("run_id")
+    expected_run = expected.get("run_id")
+    if not stored_run or not expected_run or stored_run != expected_run:
+        return "run ID differs or is missing"
+
+    stored_coords = _identity_coords(stored)
+    expected_coords = _identity_coords(expected)
+    if stored_coords is None or expected_coords is None:
+        return "missing Cartesian coordinates"
+    if stored_coords.shape != expected_coords.shape:
+        return "system size differs"
+
+    stored_fields = _identity_without_coords(stored)
+    expected_fields = _identity_without_coords(expected)
+    if stored_fields != expected_fields:
+        for field, reason in (
+            ("system", "atom composition or order differs"),
+            ("evaluator", "evaluator or potential settings differ"),
+            ("active_space", "active space or constraints differ"),
+            ("artifact", "Hessian source or representation differs"),
+        ):
+            if stored_fields.get(field) != expected_fields.get(field):
+                return reason
+        return "cache identity differs"
+
+    if coordinate_dofs is not None:
+        indices = np.asarray(coordinate_dofs, dtype=np.intp)
+        stored_coords = stored_coords[indices]
+        expected_coords = expected_coords[indices]
+    if not np.allclose(stored_coords, expected_coords, rtol=0.0, atol=float(atol)):
+        return (
+            "macro coordinates differ"
+            if coordinate_dofs is not None
+            else "Cartesian coordinates differ"
+        )
+    return None
+
+
 def identities_match(
     stored: Any,
     expected: Any,
@@ -452,29 +503,7 @@ def identities_match(
 ) -> bool:
     """Whether two identity tokens describe an interchangeable artifact."""
 
-    if not isinstance(stored, Mapping) or not isinstance(expected, Mapping):
-        return False
-    if stored.get("schema") != IDENTITY_SCHEMA:
-        return False
-    if expected.get("schema") != IDENTITY_SCHEMA:
-        return False
-    stored_run = stored.get("run_id")
-    expected_run = expected.get("run_id")
-    if not stored_run or not expected_run or stored_run != expected_run:
-        return False
-
-    stored_coords = _identity_coords(stored)
-    expected_coords = _identity_coords(expected)
-    if stored_coords is None or expected_coords is None:
-        return False
-    if stored_coords.shape != expected_coords.shape:
-        return False
-    if not bool(
-        np.allclose(stored_coords, expected_coords, rtol=0.0, atol=float(atol))
-    ):
-        return False
-
-    return _identity_without_coords(stored) == _identity_without_coords(expected)
+    return _identity_mismatch(stored, expected, atol=atol) is None
 
 
 def reconcile_active_hessian(
@@ -619,6 +648,8 @@ def load_matching(
     *,
     atol: float = 1.0e-5,
     any_run: bool = False,
+    coordinate_dofs: Optional[Sequence[int]] = None,
+    on_reject: Optional[Callable[[str], None]] = None,
 ) -> Optional[Dict[str, Any]]:
     """Single reuse chokepoint: return a snapshot only on a full identity match.
 
@@ -626,19 +657,24 @@ def load_matching(
     reused here.  Missing/mismatched run ID, evaluator, system, active space,
     constraints, potential, or representation all reject.  ``any_run`` skips
     only the run-ID check, for a command reading back its own entry (a
-    standalone command has no run ID).
+    standalone command has no run ID). ``coordinate_dofs`` restricts only
+    the coordinate comparison to the seed's ordered macro DOFs. ``on_reject``
+    reports why a present entry failed to match.
     """
 
     entry = _cache.get(role)
     if entry is None:
         return None
     stored_identity = entry.get("identity")
-    if stored_identity is None:
-        return None
-    if any_run:
+    if any_run and stored_identity is not None:
         run = {"run_id": stored_identity.get("run_id") or "standalone"}
         stored_identity, expected = {**stored_identity, **run}, {**expected, **run}
-    if not identities_match(stored_identity, expected, atol=atol):
+    reason = _identity_mismatch(
+        stored_identity, expected, atol=atol, coordinate_dofs=coordinate_dofs
+    )
+    if reason is not None:
+        if on_reject is not None:
+            on_reject(reason)
         return None
     return _snapshot(entry)
 

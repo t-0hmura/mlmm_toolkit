@@ -136,6 +136,55 @@ def test_irc_result_json_carries_every_direction_field_that_all_reads(
         assert outcome[f"n_frames_{direction}"] == 5
 
 
+@pytest.mark.parametrize("direction", ["forward", "backward"])
+def test_irc_caches_the_predictor_exhausted_endpoint_without_convergence(
+    tmp_path, monkeypatch, direction
+) -> None:
+    from mlmm.io import hessian_cache
+    from mlmm.workflows.all import _read_irc_outcome
+
+    out_dir = tmp_path / "out"
+    finished = _FinishedEulerPC(out_dir)
+    finished._act_dofs = np.arange(9)
+    finished.m_sqrt = np.sqrt(Geometry(("O", "H", "H"), np.zeros(9)).masses_rep)
+    # Different endpoints and matrices make direction mixups observable.
+    left, right = np.arange(9.0), np.arange(9.0) + 0.5
+    finished.forward_mw_coords = [left * finished.m_sqrt, np.zeros(9)]
+    finished.backward_mw_coords = [np.zeros(9), right * finished.m_sqrt]
+    finished.forward_mw_hessian = torch.eye(9, dtype=torch.float64)
+    finished.mw_hessian = 2.0 * finished.forward_mw_hessian
+    setattr(finished, f"{direction}_integration_converged", False)
+    reason = "Predictor integration exhausted before reaching its requested step length."
+    setattr(finished, f"{direction}_integration_stop_reason", reason)
+    monkeypatch.setenv(hessian_cache.RUN_ID_ENV, "irc-endpoint-test")
+    try:
+        _, captured = _run_irc_until_eulerpc(
+            tmp_path, monkeypatch, finished=finished, extra_args=("--out-json",)
+        )
+        result = captured["result"]
+        assert result.exit_code == 0, result.output
+        outcome = _read_irc_outcome(out_dir)
+        assert outcome[f"{direction}_integration_converged"] is False
+        assert outcome[f"{direction}_integration_stop_reason"] == reason
+        assert getattr(finished, f"{direction}_is_converged") is False
+
+        is_forward = direction == "forward"
+        key, other_key = ("irc_left", "irc_right") if is_forward else ("irc_right", "irc_left")
+        entry = hessian_cache.load(key)
+        assert entry is not None
+        assert hessian_cache.load(other_key) is None
+        assert entry["active_dofs"] == list(range(9))
+        assert entry["meta"]["irc_direction"] == direction
+        np.testing.assert_allclose(
+            entry["identity"]["system"]["cart_coords_bohr"], left if is_forward else right
+        )
+        np.testing.assert_allclose(
+            entry["hessian"], np.diag(finished.m_sqrt**2) * (1.0 if is_forward else 2.0)
+        )
+    finally:
+        hessian_cache.clear()
+
+
 @pytest.mark.parametrize(("child", "prefix"), [(False, "--"), (True, "--irc-")])
 def test_few_frames_warning_names_the_options_of_the_running_command(
     tmp_path, monkeypatch, child, prefix

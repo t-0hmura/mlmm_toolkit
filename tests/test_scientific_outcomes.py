@@ -628,24 +628,24 @@ def test_nonconverged_bridge_prevents_mixed_path_success() -> None:
 
 
 def test_irc_hessian_cache_gate_condition() -> None:
-    # Binds to the PRODUCTION gate irc.py uses to decide endpoint-Hessian caching
-    # (irc_hessian_cache_eligible == `getattr(obj, attr, None) is True`).
     from mlmm.workflows._outcomes import irc_hessian_cache_eligible
 
     class _FakeEuler:
         forward_is_converged = False
         backward_is_converged = True
+        forward_integration_stop_reason = "Non-finite energy or active gradient."
 
     e = _FakeEuler()
-    # forward: nonconverged -> the Hessian key must NOT be cached.
-    assert irc_hessian_cache_eligible(e, "forward_is_converged") is False
-    # backward: converged -> eligible for caching.
-    assert irc_hessian_cache_eligible(e, "backward_is_converged") is True
-    # An absent attribute also fails closed.
-    assert irc_hessian_cache_eligible(e, "never_ran_is_converged") is False
-    # A non-boolean truthy value (e.g. the integer 1) is not convergence.
+    assert irc_hessian_cache_eligible(e, "forward") is False
+    e.forward_integration_stop_reason = ""
+    assert irc_hessian_cache_eligible(e, "forward") is False
+    assert irc_hessian_cache_eligible(e, "backward") is True
+    assert irc_hessian_cache_eligible(e, "never_ran") is False
+    e.forward_integration_stop_reason = "Predictor integration exhausted."
+    assert irc_hessian_cache_eligible(e, "forward") is True
+    assert e.forward_is_converged is False
     e.forward_is_converged = 1  # type: ignore[assignment]
-    assert irc_hessian_cache_eligible(e, "forward_is_converged") is False
+    assert irc_hessian_cache_eligible(e, "forward") is False
 
 
 # ---------------------------------------------------------------------------

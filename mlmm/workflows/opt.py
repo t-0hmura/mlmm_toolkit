@@ -540,6 +540,10 @@ def _flatten_all_imag_modes_for_geom(
     return True
 
 
+def _reject_irc_rfo_seed(reason: str) -> None:
+    click.echo(f"[opt] Rejected IRC endpoint Hessian for RFO seeding: {reason}.")
+
+
 def _seed_rfo_initial_hessian(
     geometry,
     calc_cfg: Dict[str, Any],
@@ -584,6 +588,7 @@ def _seed_rfo_initial_hessian(
     cached = _hess_load_matching(
         "irc_endpoint",
         _hess_identity(geometry, calc_cfg, role="irc_endpoint"),
+        on_reject=_reject_irc_rfo_seed,
     )
     if cached is not None:
         emit("[opt] Reusing IRC endpoint Hessian for RFO seeding.", detail=True)
@@ -808,9 +813,9 @@ def _run_microiter_opt(
         latest_micro_stalled = False
         latest_micro_stop_reason = ""
 
-        # Resolve the initial MM equilibrium before matching or computing the
-        # macro Hessian.  The persistent RFO model must start from the same
-        # coordinates and gradients that its first macro step sees.
+        # Equilibrate MM before the first macro gradient or fresh Hessian.
+        # The IRC seed is matched on the macro coordinates, which MM-only
+        # relaxation freezes.
         if partition.has_micro_active:
             _init_micro_opt, _init_micro_steps = _relax_micro()
             micro_cycles_total += _init_micro_steps
@@ -892,21 +897,25 @@ def _run_microiter_opt(
             _high_level_backend=base_calc.core._ml_backend,
         )
 
-        # reuse an IRC endpoint Hessian only on a full evaluation-identity
-        # match (run/system/evaluator/active space/potential).
-        cached = _hess_load_matching(
-            "irc_endpoint",
-            _hess_identity(geometry, calc_cfg, role="irc_endpoint"),
-        )
-        _cache_used = False
-        macro_free_atoms = sorted(
-            set(range(geometry.cart_coords.size // 3)) - set(macro_freeze)
-        )
+        macro_free_atoms = list(partition.macro_active_atoms)
         macro_free_dofs = [
             3 * atom + axis
             for atom in macro_free_atoms
             for axis in range(3)
         ]
+        # Compare the IRC and opt system under the original freeze mask,
+        # then extract the block that the macro optimizer actually consumes.
+        cached = _hess_load_matching(
+            "irc_endpoint",
+            _hess_identity(
+                geometry,
+                {**calc_cfg, "freeze_atoms": original_freeze},
+                role="irc_endpoint",
+            ),
+            coordinate_dofs=macro_free_dofs,
+            on_reject=_reject_irc_rfo_seed,
+        )
+        _cache_used = False
         if cached is not None:
             h_init = _hess_reconcile_active(
                 cached,
@@ -930,10 +939,7 @@ def _run_microiter_opt(
                 )
                 _cache_used = True
             else:
-                click.echo(
-                    "[microiter] IRC endpoint Hessian basis does not cover the "
-                    "ordered macro DOFs. Falling back to a fresh Hessian."
-                )
+                _reject_irc_rfo_seed("Hessian layout does not cover the ordered macro DOFs")
             if h_init is not None:
                 del h_init
         if not _cache_used:

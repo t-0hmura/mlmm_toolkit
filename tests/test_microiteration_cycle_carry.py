@@ -253,7 +253,7 @@ def _micro_active_partition():
     return part
 
 
-def _install_common_fakes(monkeypatch, driver_mod, tripwire):
+def _install_common_fakes(monkeypatch, driver_mod, tripwire, *, stub_cache=True):
     import torch
 
     monkeypatch.setattr(driver_mod, "mlmm", lambda *a, **k: _FakeCalc())
@@ -262,8 +262,9 @@ def _install_common_fakes(monkeypatch, driver_mod, tripwire):
 
     import mlmm.io.hessian_cache as _hc
 
-    monkeypatch.setattr(_hc, "load_matching", lambda *a, **k: None)
-    monkeypatch.setattr(_hc, "identity_from_context", lambda *a, **k: {})
+    if stub_cache:
+        monkeypatch.setattr(_hc, "load_matching", lambda *a, **k: None)
+        monkeypatch.setattr(_hc, "identity_from_context", lambda *a, **k: {})
 
     import mlmm.workflows.freq as _freq
 
@@ -370,6 +371,106 @@ def test_opt_initial_hessian_is_resolved_after_initial_mm_relaxation(
     assert hessian_freeze_masks == [
         (partition.macro_freeze_atoms, partition.macro_freeze_atoms)
     ]
+
+
+@pytest.mark.parametrize(
+    ("mismatch", "reason"),
+    [
+        (None, None),
+        ("macro_coords", "macro coordinates differ"),
+        ("system", "evaluator or potential settings differ"),
+        ("atom_order", "atom composition or order differs"),
+        ("potential", "evaluator or potential settings differ"),
+        ("layout", "Hessian layout does not cover the ordered macro DOFs"),
+    ],
+)
+def test_opt_irc_hessian_seed_after_mm_relaxation(
+    tmp_path, monkeypatch, capsys, mismatch, reason
+) -> None:
+    import torch
+
+    from mlmm.io import hessian_cache
+    from mlmm.workflows import freq, opt
+
+    geom = _FakeGeom(n_atoms=3)
+    geom.atoms = ("C", "O", "H")
+    geom.atomic_numbers = [6, 8, 1]
+    calc_cfg = {
+        "backend": "uma", "uma_precision": "fp64",
+        "real_parm7": "same.parm7", "use_cmap": True,
+    }
+    partition = build_partition(
+        3, ml=[0], link_parents=[2], hess_mm=[1],
+        movable_mm=[1, 2], frozen_mm=[], original_freeze=[],
+    )
+    macro_dofs = [0, 1, 2, 6, 7, 8]
+    events = []
+
+    class MovingMM:
+        cur_cycle = 0
+        is_converged = True
+
+        def __init__(self, geometry, **kwargs):
+            self.geom = geometry
+
+        def run(self):
+            assert self.geom.freeze_atoms == list(partition.micro_freeze_atoms)
+            self.geom.coords[3:6] = 0.25
+            if mismatch == "macro_coords":
+                self.geom.coords[0] = 0.1
+            events.append("relax")
+
+    class ObservedRFO(_FakeMacroOptimizer):
+        def prepare_opt(self):
+            events.append("rfo")
+            torch.testing.assert_close(
+                self.geom.cart_hessian,
+                fresh if mismatch else irc_hessian[macro_dofs][:, macro_dofs],
+            )
+
+        def check_convergence(self):
+            return True, _FakeConvInfo()
+
+    def compute_fresh(geometry, *_args, **_kwargs):
+        events.append("fresh")
+        np.testing.assert_array_equal(geometry.cart_coords[3:6], 0.25)
+        return fresh, None
+
+    monkeypatch.setenv(hessian_cache.RUN_ID_ENV, "opt-irc-endpoint-test")
+    _install_common_fakes(monkeypatch, opt, MovingMM, stub_cache=False)
+    monkeypatch.setattr(opt, "RFOptimizer", ObservedRFO)
+    monkeypatch.setattr(freq, "_calc_full_hessian_torch", compute_fresh)
+    irc_hessian = torch.diag(torch.arange(1.0, 10.0, dtype=torch.float64))
+    fresh = 10.0 * torch.eye(len(macro_dofs), dtype=torch.float64)
+    identity = hessian_cache.identity_from_context(geom, calc_cfg, role="irc_left")
+    if mismatch == "system":
+        identity["evaluator"]["potential"]["real_parm7"] = str(tmp_path / "other.parm7")
+    elif mismatch == "atom_order":
+        identity["system"]["atoms"] = [1, 8, 6]
+    elif mismatch == "potential":
+        identity["evaluator"]["potential"]["use_cmap"] = False
+
+    active_dofs = list(range(9))
+    if mismatch == "layout":
+        active_dofs[-1] = active_dofs[0]
+    try:
+        hessian_cache.store("irc_endpoint", irc_hessian, active_dofs, identity=identity)
+        opt._run_microiter_opt(
+            geom, _FakeCalc(), calc_cfg, {}, {}, {"max_cycles": 1}, {}, tmp_path,
+            partition=partition,
+        )
+    finally:
+        hessian_cache.discard("irc_endpoint")
+
+    output = capsys.readouterr().out
+    if reason is None:
+        assert events == ["relax", "rfo"]
+        assert output.count("Reusing IRC endpoint Hessian") == 1
+        assert "Rejected IRC endpoint Hessian" not in output
+    else:
+        assert events == ["relax", "fresh", "rfo"]
+        assert output.count(f"Rejected IRC endpoint Hessian for RFO seeding: {reason}.") == 1
+        assert "Reusing IRC endpoint Hessian" not in output
 
 
 def test_opt_initial_micro_failure_skips_hessian_and_macro(

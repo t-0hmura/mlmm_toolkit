@@ -342,6 +342,54 @@ def test_unconverged_endpoint_skips_freq_and_dft_of_its_segment(monkeypatch, tmp
         assert {"gibbs_mlip", "dft", "gibbs_dft_mlip"} <= set(second)
 
 
+def test_all_hands_off_exhausted_irc_hessian_to_its_endpoint(monkeypatch, tmp_path):
+    seed = np.diag(np.arange(1.0, 7.0))
+    handed_off = {}
+    stop_reason = "Predictor integration exhausted before reaching its requested step length."
+
+    def wrap():
+        stub = workflow._run_cli_main
+
+        def dispatch(name, cli, args, **kwargs):
+            out = Path(args[args.index("--out-dir") + 1])
+            result = stub(name, cli, args, **kwargs)
+            if name == "irc":
+                report_path = out / "result.json"
+                report = json.loads(report_path.read_text())
+                report.update(
+                    forward_integration_converged=False,
+                    forward_integration_stop_reason=stop_reason,
+                )
+                report_path.write_text(json.dumps(report))
+                identity = hessian_cache.build_identity(
+                    atoms=[6, 8], cart_coords=np.asarray(coords(0.0)) * ANG2BOHR,
+                    source="irc_endpoint_quasi_newton",
+                )
+                hessian_cache.store(
+                    "irc_left", seed, active_dofs=list(range(6)),
+                    meta={"irc_direction": "forward"}, identity=identity,
+                )
+            elif name == "opt":
+                handed_off[out.name] = hessian_cache.load("irc_endpoint")
+            return result
+
+        monkeypatch.setattr(workflow, "_run_cli_main", dispatch)
+
+    run = run_all(tmp_path, monkeypatch, frames=(1.0,), extra=["--tsopt"], wrap=wrap)
+    assert run.result.exit_code == 0, run.result.output[-3000:]
+    (post,) = run.summary["post_segments"]
+    assert post["irc"]["forward_integration_converged"] is False
+    assert post["irc"]["forward_integration_stop_reason"] == stop_reason
+    assert run.summary["scientific_status"] == "success"
+    # The lower-energy left endpoint is assigned to P on the TS-only route.
+    assert handed_off["R"] is None
+    entry = handed_off["P"]
+    assert entry["meta"]["irc_direction"] == "forward"
+    assert entry["active_dofs"] == list(range(6))
+    assert entry["identity"]["run_id"]
+    np.testing.assert_array_equal(entry["hessian"], seed)
+
+
 def test_ts_only_higher_energy_irc_endpoint_is_reactant(monkeypatch, tmp_path):
     loads, checkpoints = [], []
     real_load = hessian_cache.load
