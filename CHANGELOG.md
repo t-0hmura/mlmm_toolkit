@@ -14,6 +14,22 @@ The format follows [Keep a Changelog](https://keepachangelog.com/).
 - TS optimization stops on an energy plateau by default once both force criteria are met (energy range below 1e-4 hartree over 50 cycles). The exact Hessian then counts the imaginary modes: with exactly one, the TS is reported as converged with `stopped_on_energy_plateau: true` and `all` continues to IRC. While a force criterion is unmet, a flat energy does not stop the run. `--no-stop-plateau` restores the previous behavior.
 - Microiteration MM relaxations stop once the maximum and RMS force criteria are met. When the macro step meets its convergence criteria, the MM is relaxed with the full criteria and convergence is checked again, so the final geometry meets the same criteria as before.
 - The IRC endpoint Hessian seeds endpoint optimization again, including directions that stopped when the predictor was exhausted. It is matched on the macro coordinates, which the MM relaxation does not move; the IRC status of those directions is still reported as not converged.
+- UMA and ORB models are compiled by default in every command except `sp`. `--no-compile` turns this off; analytical Hessians stay uncompiled, and without a C++ compiler the default warns and continues uncompiled.
+- The finite-difference ML Hessian evaluates the displacements in batches sized from GPU memory (from total memory under `--deterministic`). Results change only by rounding.
+- A Hessian read with `--read-hess` only seeds the TS search. The final saddle check uses a Hessian computed at the final geometry, so a minimum is no longer reported as a first-order saddle.
+- Configuration YAML with duplicate keys, or whose root is not a mapping, is rejected.
+- `--deterministic` with multi-worker UMA prediction is rejected.
+- Four-point water with `--mm-backend openmm` and `--embedcharge` is rejected, because the embedding charges would use stale virtual-site positions.
+- `define-layer` rejects an atom specification that matches more than one atom, and `oniom-export` rejects coordinates whose atom order differs from the model.
+
+### Changed
+
+- Vibrational analysis keeps the PHVA eigenvectors in active coordinates and expands only the modes that are written (about 6.4 GiB less for a 22,000-atom system).
+- RS-I-RFO, RS-P-RFO and TRIM avoid a second diagonalisation and GPU-to-CPU copies in every step; restraint Hessians are added on the active block only; the IRC initial displacement back-transforms only the chosen mode; the EulerPC corrector computes the Hessian–displacement product once.
+- GSM keeps only the latest perpendicular forces, skips the highest-image search when climbing is off, interpolates only the Cartesian components that change, and reuses the gradient at the Lanczos base point.
+- AIMNet2 evaluates forces once per point; the layer and embedding cutoffs use a nearest-neighbour search; ONIOM model coordinates are copied with index arrays.
+- `scan3d` evaluates the interpolation in chunks and frees used start candidates; `--no-plot` skips figure-only work, and the combined IRC plot is drawn without a temporary XYZ file.
+- Help, warnings and docs separate the optimizer's saddle check from the post-convergence frequency analysis of `--skip-final-freq`.
 
 ### Fixed
 
@@ -23,6 +39,18 @@ The format follows [Keep a Changelog](https://keepachangelog.com/).
 - Microiteration TS optimization prints the `[hessian] Completed` lines of the verification Hessian again; they had been buffered and never printed since v0.3.3.
 - Microiteration TS optimization reuses the ML high-level Hessian of the verification step in the final frequency analysis at the same geometry instead of computing it again (a duplicate since v0.3.5). Results are unchanged.
 - With fairchem-core 2.26, the opt-in analytical UMA Hessian returned an all-zero ML block without an error. It now keeps the autograd graph; if the predictor still returns an energy without one, the run stops and suggests `--hessian-calc-mode FiniteDifference`. The default finite-difference Hessian was not affected.
+- The ORB analytical Hessian stops with the same message when the energy has no autograd graph, instead of returning zeros.
+- Four-point water (OPC) with `--mm-backend openmm` no longer stops at the first Hessian; virtual sites are left out of the ML/MM Hessian bookkeeping.
+- MACE shifts all atoms together when it centres the structure, so fixed atoms no longer distort the input; MACE model paths and URLs keep their case.
+- DFT/MM uses the resolved CUDA device; a failed SCF resets the DFT cache; a failed deterministic setup restores the PyTorch state; the xTB embedding correction splits the cores between its two runs.
+- The Dimer starting direction from a file is accepted when the rotation is biased; Dimer direction files are written only with `write_orientations: true`; `--no-convert-files` also skips the imaginary-mode PDB.
+- QRRHO free energies stay finite for tiny positive frequencies, and `energy-diagram` rejects non-finite energies.
+- `opt` no longer deletes an input that has the name of an output, and the IRC dump name is checked for collisions with the inputs.
+- GSM refinement no longer updates the original endpoints, so bond changes at the ends are detected; `scan2d` uses the periodic dihedral distance to choose start structures; IRC options are type- and range-checked; optimizer trajectories end with the final geometry at the cycle limit, without duplicate frames between Dimer segments.
+- Resume checks the PDBs used to assign the IRC ends, combines DFT diagrams only across segments with the same DFT settings, and writes its checkpoint before deleting outputs; the legacy `mep.pdb` is removed only after the output directory is locked; `all --dry-run` reports conflicting threshold settings; the log follows `all.out_dir` from YAML.
+- `extract` keeps duplicate atom names within a residue, reads Gaussian input with `Units=Bohr`, keeps modified-residue charges per call, and validates charges before writing; `mm-parm` writes its three outputs together; `hessian_ff` reads headerless XYZ files whose coordinates are integers.
+- Colab uses a source checkout only for debug installs, caches examples per release, and no longer reuses a partly downloaded example.
+- The wheel no longer ships the `hessian_ff` tests.
 
 ## [0.7.0] — 2026-11-09
 
