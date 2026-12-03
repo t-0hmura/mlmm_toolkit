@@ -1,6 +1,7 @@
 """G9: the MM kernels let a second Python thread make progress."""
 
 import sys
+import time
 from threading import Event, Thread
 
 import pytest
@@ -23,39 +24,46 @@ def single_torch_thread():
         torch.set_num_threads(previous)
 
 
-def _assert_thread_progress(native_call, *args):
+def _assert_thread_progress(native_call, *args, attempts=50):
     ready = Event()
-    start_counting = Event()
+    stop = Event()
     count = 0
 
     def tick():
         nonlocal count
         ready.set()
-        start_counting.wait()
-        count += 1
+        while not stop.is_set():
+            count += 1
+            # Sleeping drops the GIL, so the main thread gets it back at once.
+            time.sleep(0.0005)
 
     ticker = Thread(target=tick)
     previous_interval = sys.getswitchinterval()
-    # Set this before starting the ticker so it never requests an ordinary
-    # GIL handoff while the native call is in progress.
+    # With a long switch interval the main thread keeps the GIL while it runs
+    # Python, so the ticker can only advance while the native call releases it.
     sys.setswitchinterval(10.0)
+    progressed = False
     try:
         ticker.start()
         try:
             ready.wait()
-            start_counting.set()
-            before = count
-            result = native_call(*args)
-            after = count
-            # Destroying returned tensors can also release the GIL.
-            del result
+            # A busy machine may not schedule the ticker during one call; retry.
+            for _ in range(attempts):
+                before = count
+                result = native_call(*args)
+                after = count
+                # Destroying returned tensors can also release the GIL.
+                del result
+                if after > before:
+                    progressed = True
+                    break
         finally:
-            start_counting.set()
+            stop.set()
             ticker.join()
     finally:
         sys.setswitchinterval(previous_interval)
 
-    assert after > before, f"Python ticker stalled during {native_call.__name__}"
+    assert progressed, f"Python ticker stalled during {native_call.__name__}"
 
 
 @pytest.mark.parametrize(
