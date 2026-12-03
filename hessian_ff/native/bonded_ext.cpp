@@ -709,5 +709,6 @@ PYBIND11_MODULE(TORCH_EXTENSION_NAME, m) {
   m.def(
       "bonded_energy_force",
       &bonded_energy_force,
-      "Compute bonded energy/force (bond/angle/dihedral/cmap)");
+      "Compute bonded energy/force (bond/angle/dihedral/cmap)",
+      pybind11::call_guard<pybind11::gil_scoped_release>());
 }

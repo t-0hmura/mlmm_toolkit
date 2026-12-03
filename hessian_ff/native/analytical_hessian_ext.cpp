@@ -273,7 +273,19 @@ void scatter_local_hessian(
 
 PYBIND11_MODULE(TORCH_EXTENSION_NAME, m) {
   m.doc() = "hessian_ff analytical Hessian helper extension";
-  m.def("bond_hessian", &bond_hessian, "Add the bond analytical Hessian to h2");
-  m.def("nonbonded_hessian", &nonbonded_hessian, "Add the nonbonded analytical Hessian to h2");
-  m.def("scatter_local_hessian", &scatter_local_hessian, "Add local term Hessian blocks to h2");
+  m.def(
+      "bond_hessian",
+      &bond_hessian,
+      "Add the bond analytical Hessian to h2",
+      pybind11::call_guard<pybind11::gil_scoped_release>());
+  m.def(
+      "nonbonded_hessian",
+      &nonbonded_hessian,
+      "Add the nonbonded analytical Hessian to h2",
+      pybind11::call_guard<pybind11::gil_scoped_release>());
+  m.def(
+      "scatter_local_hessian",
+      &scatter_local_hessian,
+      "Add local term Hessian blocks to h2",
+      pybind11::call_guard<pybind11::gil_scoped_release>());
 }
