@@ -227,10 +227,10 @@ Options:
                                   Stop when the energy stops changing while the
                                   convergence criteria are still unmet, and
                                   report the run as stalled. It never signals
-                                  convergence; an explicit --max-cycles remains
-                                  the hard bound. The MM micro iterations are
-                                  never stopped this way.  [default: no-stop-
-                                  plateau]
+                                  convergence. Intermediate MM relaxations use
+                                  the maximum and RMS force criteria. The final
+                                  MM relaxation uses the full convergence
+                                  criteria.  [default: no-stop-plateau]
   --stop-plateau-thresh FLOAT     Energy range (hartree) below which --stop-
                                   plateau treats the window as flat.  [default:
                                   (1e-4)]

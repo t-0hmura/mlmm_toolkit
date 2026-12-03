@@ -220,12 +220,11 @@ Options:
                                   Hartree). Does not affect TS optimization or
                                   path search.  [default: no-reject-uphill]
   --stop-plateau / --no-stop-plateau
-                                  Stop when the energy stops changing while the
-                                  convergence criteria are still unmet, and
-                                  report the run as stalled. It never signals
-                                  convergence; --max-cycles remains the real
-                                  bound. The MM micro iterations are never
-                                  stopped this way.  [default: no-stop-plateau]
+                                  Control the plateau stop in TS and endpoint
+                                  optimization. TS optimization requires both
+                                  force criteria and verifies saddle order with
+                                  an exact terminal Hessian.  [default: (enabled
+                                  for TS, disabled for endpoints)]
   --stop-plateau-thresh FLOAT     Energy range (hartree) below which --stop-
                                   plateau treats the window as flat.  [default:
                                   (1e-4)]

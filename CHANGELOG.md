@@ -11,6 +11,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/).
 ### Breaking changes
 
 - The `hessian_ff` MM Hessian is analytical by default again (`calc.mm_fd: null`). Since v0.3.3 it had been a finite difference that evaluated the MM forces of the whole system six times per Hessian atom; for a 21,666-atom enzyme this took about 4,000 s per Hessian instead of about 5 s. `calc.mm_fd: true` keeps finite differences, and `openmm` still uses them.
+- TS optimization stops on an energy plateau by default once both force criteria are met (energy range below 1e-4 hartree over 50 cycles). The exact Hessian then counts the imaginary modes: with exactly one, the TS is reported as converged with `stopped_on_energy_plateau: true` and `all` continues to IRC. While a force criterion is unmet, a flat energy does not stop the run. `--no-stop-plateau` restores the previous behavior.
+- Microiteration MM relaxations stop once the maximum and RMS force criteria are met. When the macro step meets its convergence criteria, the MM is relaxed with the full criteria and convergence is checked again, so the final geometry meets the same criteria as before.
+- The IRC endpoint Hessian seeds endpoint optimization again, including directions that stopped when the predictor was exhausted. It is matched on the macro coordinates, which the MM relaxation does not move; the IRC status of those directions is still reported as not converged.
 
 ### Fixed
 
