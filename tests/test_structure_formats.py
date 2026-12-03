@@ -1059,7 +1059,7 @@ def test_multimodel_pdb_is_written_as_multimodel_cif(tmp_path: Path) -> None:
     assert data["_atom_site.B_iso_or_equiv"] == ["10.00", "20.00"]
 
 
-def test_define_layer_model_pdb_matches_one_unused_occurrence(tmp_path: Path) -> None:
+def test_define_layer_model_pdb_rejects_ambiguous_occurrence(tmp_path: Path) -> None:
     from mlmm.workflows.define_layer import (
         _get_ml_indices_from_model_pdb,
         _parse_pdb_atoms,
@@ -1074,9 +1074,8 @@ def test_define_layer_model_pdb_matches_one_unused_occurrence(tmp_path: Path) ->
     full.write_text(atom + atom.replace(" 1.000", " 4.000", 1) + "END\n")
     model.write_text(atom + "END\n")
 
-    assert _get_ml_indices_from_model_pdb(
-        _parse_pdb_atoms(full), model, full
-    ) == [0]
+    with pytest.raises(ValueError, match="matches 2 input atoms"):
+        _get_ml_indices_from_model_pdb(_parse_pdb_atoms(full), model, full)
 
 
 def test_define_layer_blank_chain_rejects_cross_chain_ambiguity(tmp_path: Path) -> None:

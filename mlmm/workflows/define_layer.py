@@ -23,6 +23,8 @@ from mlmm.core.defaults import (
     BFACTOR_FROZEN,
 )
 from mlmm.core.utils import prepare_input_structure
+from mlmm.domain.spatial import within_distance_cutoff
+from mlmm.io.pdb_indexing import reject_ambiguous_model_atom
 from mlmm.io.structure_formats import (
     coordinate_template_for,
     register_output_template_and_write_cif,
@@ -169,6 +171,9 @@ def _get_ml_indices_from_model_pdb(
                         "Blank-chain model PDB atom identity is ambiguous in the "
                         f"full input: {key[1:]!r}."
                     )
+            reject_ambiguous_model_atom(
+                repr(key), len(candidates), hint="use --model-indices to select them explicitly."
+            )
             chosen = candidates[0]
             used.add(chosen)
             matched.append(chosen)
@@ -280,9 +285,11 @@ def compute_layer_indices_by_residue(
     n_atoms = len(atoms)
 
     # Get ML region coordinates
-    ml_coords = np.array([atoms[i]["coord"] for i in ml_indices if i < n_atoms])
+    positions = np.array([atom["coord"] for atom in atoms])
+    ml_coords = positions[[i for i in ml_indices if i < n_atoms]]
     if ml_coords.size == 0:
         raise ValueError("No valid ML atoms found in the input structure")
+    within_cutoff = within_distance_cutoff(positions, ml_coords, radius_freeze)
 
     # Group atoms by residue
     residue_atoms: Dict[Tuple, List[int]] = {}
@@ -308,26 +315,13 @@ def compute_layer_indices_by_residue(
                 if idx in ml_set:
                     # Already an ML atom, skip
                     continue
-                # Compute distance from this atom to nearest ML atom
-                coord = atoms[idx]["coord"]
-                dists = np.linalg.norm(ml_coords - coord, axis=1)
-                min_dist = np.min(dists)
-
-                if min_dist <= radius_freeze:
+                if within_cutoff[idx]:
                     movable_mm_indices.append(idx)
                 else:
                     frozen_indices.append(idx)
         else:
-            # No ML atoms in this residue
-            # Compute minimum distance from any atom in this residue to any ML atom
-            residue_coords = np.array([atoms[i]["coord"] for i in atom_indices])
-            min_dist = float("inf")
-            for coord in residue_coords:
-                dists = np.linalg.norm(ml_coords - coord, axis=1)
-                min_dist = min(min_dist, np.min(dists))
-
-            # Assign entire residue to a layer
-            if min_dist <= radius_freeze:
+            # Assign the entire residue if any of its atoms is within range.
+            if within_cutoff[atom_indices].any():
                 movable_mm_indices.extend(atom_indices)
             else:
                 frozen_indices.extend(atom_indices)

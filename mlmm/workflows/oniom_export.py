@@ -490,6 +490,13 @@ def _validate_element_order(
             click.echo(f"[oniom-export] WARNING: {msg}")
 
 
+def _validate_input_atom_order(parm, input_path: Path, input_elements: List[str]) -> None:
+    from mlmm.backends.mlmm_calc import validate_parmed_atom_order
+
+    _validate_element_order(parm, input_elements)
+    validate_parmed_atom_order(pmd.load_file(str(input_path)), parm)
+
+
 def _get_total_charge(parm) -> int:
     """
     Calculate total charge (integer) from atom partial charges.
@@ -1496,7 +1503,7 @@ def export_gaussian(
         mem: Memory allocation
         qm_residues: List of 0-based residue indices for QM region (alternative to model_pdb)
         input_path: MLMM layered PDB. B-factors define movable/frozen atoms.
-        element_check: If True, validate element sequence between parm7 and input coordinates.
+        element_check: If True, validate elements and atom identities against the topology.
     """
     _check_parmed()
 
@@ -1512,10 +1519,10 @@ def export_gaussian(
         raise ValueError("oniom-export requires an MLMM layered PDB via -i/--input.")
     layer_info = _load_required_layer_info(input_path, len(parm.atoms))
     coords, input_elems = _read_input_geometry(input_path)
+    if element_check:
+        _validate_input_atom_order(parm, input_path, input_elems)
     _apply_coordinates_to_parm(parm, coords)
     elements_for_output: Optional[List[str]] = input_elems
-    if element_check:
-        _validate_element_order(parm, input_elems, strict=True)
 
     # Determine QM region
     qm_indices: Set[int] = set()
@@ -1694,7 +1701,7 @@ def export_orca(
         nproc: Number of processors.
         qm_residues: Alternative QM definition by 0-based residue indices in the ParmEd structure.
         input_path: MLMM layered PDB. B-factors define movable/frozen atoms.
-        element_check: Validate element sequence between input and topology (best-effort).
+        element_check: Validate elements and atom identities against the topology.
         orcaff_path: Path to ORCAFF.prms file. If None, uses/creates <parm7_stem>.ORCAFF.prms in output dir.
         convert_orcaff: If True, try to run `orca_mm -convff -AMBER` when ORCAFF.prms is missing.
     """
@@ -1713,10 +1720,10 @@ def export_orca(
         raise ValueError("oniom-export requires an MLMM layered PDB via -i/--input.")
     layer_info = _load_required_layer_info(input_path, len(parm.atoms))
     coords, input_elems = _read_input_geometry(input_path)
+    if element_check:
+        _validate_input_atom_order(parm, input_path, input_elems)
     _apply_coordinates_to_parm(parm, coords)
     elements_for_output: Optional[List[str]] = input_elems
-    if element_check:
-        _validate_element_order(parm, input_elems, strict=True)
 
     # Determine QM region
     qm_indices: Set[int] = set()
@@ -1940,7 +1947,7 @@ end
     "--element-check/--no-element-check",
     default=True,
     show_default=True,
-    help="Validate that the element sequence in --input matches the parm7 topology.",
+    help="Validate element, atom name, and residue order in --input against the parm7 topology.",
 )
 @click.option(
     "--model-pdb",

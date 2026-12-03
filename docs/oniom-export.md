@@ -25,7 +25,7 @@ mlmm oniom-export --mode g16 --parm7 real.parm7 -i result_tsopt/final_geometry.p
 
 The console prints `[oniom-gaussian] Wrote 'ts_refine.com'` followed by the numbers of QM atoms, movable atoms, and link boundaries.
 
-When you already trust the atom order, `--no-element-check` skips the atom-by-atom element comparison with the topology.
+When you already trust the atom order, `--no-element-check` skips the element, atom name, and residue checks against the topology.
 
 ```bash
 mlmm oniom-export --mode g16 --parm7 real.parm7 -i result_tsopt/final_geometry.pdb \
@@ -73,7 +73,7 @@ mlmm oniom-export --mode g16 --parm7 real.parm7 -i result_tsopt/final_geometry.p
 ## How it works
 
 1. **Topology and layers**:
-`oniom-export` reads the atoms, bonds, charges, and Amber parameters from the parm7, and the coordinates and B-factors from the PDB at `-i`. The PDB must list the same atoms in the parm7 order; `--element-check` compares their elements one by one. B-factors of 0, 10, and 20 (within ±1.0) mark the ML, movable MM, and frozen MM atoms.
+`oniom-export` reads the atoms, bonds, charges, and Amber parameters from the parm7, and the coordinates and B-factors from the PDB at `-i`. The PDB must list the same atoms in the parm7 order; `--element-check` compares the elements, atom names, and residues in order. B-factors of 0, 10, and 20 (within ±1.0) mark the ML, movable MM, and frozen MM atoms.
 2. **QM region**:
 With `--model-pdb`, its atoms form the QM region; they are matched to `-i` by atom name, residue name, chain, residue number, and insertion code. Without it, the atoms with B-factor 0 form the QM region. Every atom except the frozen MM atoms is movable, and the QM atoms are always movable.
 3. **QM/MM boundary**:
@@ -108,7 +108,7 @@ The Gaussian input has the route `#p oniom(<method>:amber=softonly)`, the coordi
 | `--total-charge`, `--total-mult` | integer | topology total charge, `-m` | ORCA: charge and multiplicity of the whole QM+MM system (`Charge_Total`, `Mult_Total`) |
 | `--orcaff` | path | `<parm7 stem>.ORCAFF.prms` in the directory of `-o` | ORCA: an existing `ORCAFF.prms` to use |
 | `--convert-orcaff/--no-convert-orcaff` | flag | `True` | ORCA: when `--orcaff` is not given and the default file is missing, create it with `orca_mm -convff -AMBER` |
-| `--element-check/--no-element-check` | flag | `True` | Compare the elements of `-i` with the topology atom by atom |
+| `--element-check/--no-element-check` | flag | `True` | Compare the elements, atom names, and residues of `-i` with the topology in order |
 | `--link-atom-method` | `scaled` / `fixed` | `scaled` | ORCA: how the estimated link-H positions in the comments are placed, with the g-factor (`scaled`) or a fixed bond length (`fixed`); the Gaussian input does not change |
 
 See the [generated CLI reference](reference/commands/oniom_export.md) for every option.
@@ -119,7 +119,7 @@ See the [generated CLI reference](reference/commands/oniom_export.md) for every 
 
 * **CMAP**: Gaussian ONIOM cannot represent the CMAP terms of a parm7, and the MM engine of ORCA does not apply them, so a topology with CMAP stops the export before any file is written. Build a CMAP-free topology for the export; the ML/MM calculations in mlmm can keep CMAP, which they apply in both MM layers.
 * **Choosing the mode**: `--mode` takes precedence over the suffix; without it, a suffix other than `.gjf`, `.com`, or `.inp` is an error.
-* **Atom order**: `-i` must be a PDB (`.pdb` or `.ent`) with the same number of atoms as the parm7. A different atom count stops the export even with `--no-element-check`; with the check on, the first different element stops it with `Element sequence mismatch at atom index …` (counted from 0).
+* **Atom order**: `-i` must be a PDB (`.pdb` or `.ent`) with the same number of atoms as the parm7. A different atom count stops the export even with `--no-element-check`; with the check on, the export stops at the first mismatch and reports the atom index.
 * **Whole-system charge**: the charge of the Gaussian real system, and the default ORCA `Charge_Total`, is the sum of the parm7 partial charges rounded to an integer. If the sum is more than 0.05 from an integer, the export stops; in ORCA mode, give `--total-charge` instead.
 * **Gaussian boundaries**: each cut QM–MM bond needs its own MM atom. If two QM atoms are bonded to the same MM atom, the Gaussian export stops.
 * **Job type**: the exported input has no job keyword (such as `opt` or `freq`) on the Gaussian route line or the ORCA `!` line, so as written it is a single-point calculation. Add the keywords for the job you want before running it.

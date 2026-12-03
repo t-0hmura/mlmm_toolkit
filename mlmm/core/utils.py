@@ -2769,7 +2769,9 @@ class PreparedInputStructure:
             pass
 
 
-def prepare_input_structure(path: Path) -> PreparedInputStructure:
+def prepare_input_structure(
+    path: Path, *, preserve_duplicate_names: bool = False
+) -> PreparedInputStructure:
     """Normalize mmCIF and PDB-overflow inputs to an internal safe PDB."""
     path = Path(path)
     registered_template = coordinate_template_for(path)
@@ -2781,7 +2783,8 @@ def prepare_input_structure(path: Path) -> PreparedInputStructure:
             structure_template=registered_template,
         )
     if is_cif_path(path) or (
-        path.suffix.lower() == ".pdb" and pdb_requires_normalization(path)
+        path.suffix.lower() == ".pdb"
+        and pdb_requires_normalization(path, preserve_duplicate_names=preserve_duplicate_names)
     ):
         internal, structure_template, tmp_dir = normalize_structure_to_pdb(path)
         return PreparedInputStructure(

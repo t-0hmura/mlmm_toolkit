@@ -647,8 +647,8 @@ def _read_xyz(path: Path, natom: Optional[int] = None) -> List[List[float]]:
     xyz: List[List[float]] = []
     header_natom: Optional[int] = None
     try:
-        header_natom = int(lines[0].strip().split()[0])
-    except Exception:
+        header_natom = int(lines[0].strip())
+    except ValueError:
         header_natom = None
 
     if header_natom is not None:

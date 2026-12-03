@@ -49,7 +49,7 @@ mlmm bond-summary -i reactant.xyz im1.xyz im2.xyz product.xyz
 ## How it works
 
 1. **Reading the structures**:
-The files are read in the order given; XYZ, PDB, and GJF are recognized by their extension. At least two files are needed.
+The files are read in the order given; XYZ, PDB, and GJF are recognized by their extension. At least two files are needed. In a GJF file, the Cartesian coordinates are in Å by default. Use `Units=Bohr` or `Units=AU` for coordinates in bohr.
 2. **Bond criterion**:
 A pair is bonded when its distance is at most 0.95 *T*, where *T* is `--bond-factor` (default `1.20`) times the sum of the two covalent radii of [Cordero et al. (2008)](https://doi.org/10.1039/b801115j), with 0.40 Å for H.
 3. **Counting a change**:

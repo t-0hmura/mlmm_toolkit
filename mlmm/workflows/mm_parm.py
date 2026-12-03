@@ -25,7 +25,7 @@ from typing import Dict, List, Optional, Set, Tuple
 
 import click
 
-from mlmm.core.result_commit import commit_payloads
+from mlmm.core.result_commit import ResultCommitError, commit_payloads
 
 logger = logging.getLogger(__name__)
 DisulfideResidue = Tuple[str, int, str]
@@ -857,6 +857,8 @@ def ambertools_route(
     ff_set: str,
     add_ter: bool,
     auto_disulfide: bool = True,
+    *,
+    pdb_output: Optional[Path] = None,
 ) -> Tuple[Path, Path]:
     """
     AmberTools route:
@@ -868,8 +870,7 @@ def ambertools_route(
       - Residues listed in ``AMINO_ACIDS`` that remain unknown to LEaP are not treated
         automatically; the build aborts with an explanatory message.
       - Load parameters and re-run LEaP. LEaP writes complex.parm7/complex.inpcrd/
-        complex.pdb; this function copies complex.parm7 and complex.inpcrd to
-        <out_prefix>.parm7 and <out_prefix>.rst7. The caller handles the PDB export.
+        complex.pdb; publish the requested files as one generation.
     """
     leaprc_lines = LEAPRC_LINES if ff_set == "ff19SB" else LEAPRC_LINES_OLD
 
@@ -1012,15 +1013,43 @@ def ambertools_route(
 
     parm7 = Path(f"{out_prefix}.parm7").resolve()
     rst7 = Path(f"{out_prefix}.rst7").resolve()
-    commit_payloads(
-        parm7,
-        {
-            parm7: src_parm.read_bytes(),
-            rst7: src_inp.read_bytes(),
-        },
-    )
+    src_pdb = tmpdir / "complex.pdb"
+    if pdb_output is not None and not src_pdb.exists():
+        click.echo(
+            "[mm-parm] WARNING: LEaP PDB (complex.pdb) was not found; skipping PDB export copy.",
+            err=True,
+        )
+        pdb_output = None
+    destinations = [parm7, rst7]
+    if pdb_output is not None:
+        pdb_output = pdb_output.resolve()
+        destinations.append(pdb_output)
+    if len(set(destinations)) != len(destinations):
+        raise ResultCommitError(
+            "prepare Amber outputs", parm7, ValueError("Amber output paths must be distinct.")
+        )
+    payloads = {parm7: src_parm.read_bytes(), rst7: src_inp.read_bytes()}
+    assigned = unresolved = 0
+    if pdb_output is not None:
+        prepared_pdb = tmpdir / "complex_with_elements.pdb"
+        try:
+            assigned, unresolved = copy_pdb_with_element_fields(
+                src_pdb, prepared_pdb, topology=src_parm
+            )
+            payloads[pdb_output] = prepared_pdb.read_bytes()
+        except (OSError, ValueError) as exc:
+            raise ResultCommitError("prepare PDB", pdb_output, exc) from exc
 
-    # Return paths for prmtop/rst7; the caller will copy PDB using naming rule
+    commit_payloads(parm7, payloads)
+    if pdb_output is not None:
+        click.echo(f"[mm-parm] Wrote: {pdb_output}")
+        if assigned:
+            click.echo(f"[mm-parm] Populated element columns for {assigned} atoms.")
+        if unresolved:
+            click.echo(
+                f"[mm-parm] WARNING: Could not infer element columns for {unresolved} atoms.",
+                err=True,
+            )
     return parm7, rst7
 
 
@@ -1125,10 +1154,16 @@ def run_pipeline(args: Args) -> None:
                 ff_set=args.ff_set,
                 add_ter=args.add_ter,
                 auto_disulfide=args.auto_disulfide,
+                pdb_output=final_pdb_out,
             )
         except Exception as e:
             # Fallback export of H-added PDB on failure
-            if fixed_pdb_with_H is not None and fixed_pdb_with_H.exists() and final_pdb_out is not None:
+            if (
+                not isinstance(e, ResultCommitError)
+                and fixed_pdb_with_H is not None
+                and fixed_pdb_with_H.exists()
+                and final_pdb_out is not None
+            ):
                 if final_pdb_out.exists():
                     click.echo(
                         "[mm-parm] Build failed; preserved the existing canonical "
@@ -1146,24 +1181,6 @@ def run_pipeline(args: Args) -> None:
                 click.echo(f"[mm-parm] ERROR: Failed: {e}\nTemporary working directory kept at: {tmpdir_path}", err=True)
             # Re-raise to preserve error behavior
             raise
-
-        # Copy LEaP PDB (complex.pdb) to final name, if requested
-        if final_pdb_out is not None:
-            src_pdb = tmpdir_path / "complex.pdb"
-            if src_pdb.exists():
-                assigned, unresolved = copy_pdb_with_element_fields(
-                    src_pdb, final_pdb_out, topology=tmpdir_path / "complex.parm7"
-                )
-                click.echo(f"[mm-parm] Wrote: {final_pdb_out}")
-                if assigned:
-                    click.echo(f"[mm-parm] Populated element columns for {assigned} atoms.")
-                if unresolved:
-                    click.echo(
-                        f"[mm-parm] WARNING: Could not infer element columns for {unresolved} atoms.",
-                        err=True,
-                    )
-            else:
-                click.echo("[mm-parm] WARNING: LEaP PDB (complex.pdb) was not found; skipping PDB export copy.", err=True)
 
         click.echo(f"[mm-parm] Wrote: {parm7}")
         click.echo(f"[mm-parm] Wrote: {rst7}")

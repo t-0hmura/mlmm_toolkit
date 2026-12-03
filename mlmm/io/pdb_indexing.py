@@ -146,6 +146,12 @@ def _selector_metadata(
     return metadata
 
 
+def reject_ambiguous_model_atom(label: str, match_count: int, *, hint: str) -> None:
+    """Reject a model atom that identifies more than one input atom."""
+    if match_count > 1:
+        raise ValueError(f"model_pdb atom {label} matches {match_count} input atoms; {hint}")
+
+
 def _resolve_model_indices(
     full_atoms: Sequence[PDBOrdinalAtom],
     model_atoms: Sequence[PDBOrdinalAtom],
@@ -178,15 +184,11 @@ def _resolve_model_indices(
             raise ValueError(f"model_pdb contains duplicate atom identity {label}.")
         seen_model.add(key)
         matches = by_key.get(key, [])
-        if len(matches) != 1:
-            if not matches:
-                raise ValueError(
-                    f"model_pdb atom {label} is absent from the input PDB."
-                )
-            raise ValueError(
-                f"model_pdb atom {label} matches {len(matches)} input atoms; "
-                "retain unique chain and insertion-code identifiers."
-            )
+        if not matches:
+            raise ValueError(f"model_pdb atom {label} is absent from the input PDB.")
+        reject_ambiguous_model_atom(
+            label, len(matches), hint="retain unique chain and insertion-code identifiers."
+        )
         idx = matches[0]
         full_atom = full_atoms[idx - 1]
         if full_atom.elem != model_atom.elem:

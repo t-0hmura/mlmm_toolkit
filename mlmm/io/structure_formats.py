@@ -593,7 +593,9 @@ def read_pdb_atom_sites(
     return records, nonstandard
 
 
-def pdb_requires_normalization(path: Path | str) -> bool:
+def pdb_requires_normalization(
+    path: Path | str, *, preserve_duplicate_names: bool = False
+) -> bool:
     """Return whether a PDB needs safe internal reindexing."""
 
     try:
@@ -606,6 +608,10 @@ def pdb_requires_normalization(path: Path | str) -> bool:
             return False
         raise
     nres = len(dict.fromkeys(record.residue_key for record in records))
+    if preserve_duplicate_names:
+        atom_keys = {(record.residue_key, record.atom_name.strip()) for record in records}
+        if len(atom_keys) < len(records):
+            return True
     return nonstandard or nres >= 10_000 or len(records) >= 99_999
 
 

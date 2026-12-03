@@ -46,6 +46,7 @@ from mlmm.backends.methods import (
     normalize_link_atom_method,
     normalize_mm_hessian_mode,
 )
+from mlmm.domain.spatial import within_distance_cutoff
 
 
 def _gather_atom_hessian_square(H, atom_indices):
@@ -2921,13 +2922,8 @@ class MLMMCore:
                     reference = atoms_real.get_positions()
                 ml_coords = reference[sorted(ml_set)]
                 mm_coords = reference[mm_indices]
-                distances = np.linalg.norm(
-                    mm_coords[:, None, :] - ml_coords[None, :, :], axis=2
-                ).min(axis=1)
-                mm_indices = [
-                    index for index, distance in zip(mm_indices, distances)
-                    if distance <= float(cutoff)
-                ]
+                within = within_distance_cutoff(mm_coords, ml_coords, float(cutoff))
+                mm_indices = [index for index, keep in zip(mm_indices, within) if keep]
             self._embedding_indices = tuple(map(int, mm_indices))
         return self._embedding_indices
 
@@ -3158,10 +3154,9 @@ class MLMMCore:
         atoms_model = self._atoms_model_tpl.copy()
         atoms_model_LH = self._atoms_model_LH_tpl.copy()
 
-        for i, ridx in enumerate(self.ml_ID):
-            pos = atoms_real[int(ridx) - 1].position
-            atoms_model[i].position = pos
-            atoms_model_LH[i].position = pos
+        model_positions = atoms_real.positions[self.selection_indices]
+        atoms_model.positions[:] = model_positions
+        atoms_model_LH.positions[:len(atoms_model)] = model_positions
 
         added_link_atoms = []
         base_model_len = len(self._atoms_model_tpl)

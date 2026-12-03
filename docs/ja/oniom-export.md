@@ -25,7 +25,7 @@ mlmm oniom-export --mode g16 --parm7 real.parm7 -i result_tsopt/final_geometry.p
 
 端末に `[oniom-gaussian] Wrote 'ts_refine.com'` と、QM 原子・可動原子・リンク境界の数が出ます。
 
-原子の並びがすでに確かなときは、`--no-element-check` でトポロジーとの元素の 1 原子ずつの照合を省けます。
+原子の並びがすでに確かなときは、`--no-element-check` で元素・原子名・残基の照合を省けます。
 
 ```bash
 mlmm oniom-export --mode g16 --parm7 real.parm7 -i result_tsopt/final_geometry.pdb \
@@ -73,7 +73,7 @@ mlmm oniom-export --mode g16 --parm7 real.parm7 -i result_tsopt/final_geometry.p
 ## 処理の仕組みと計算仕様
 
 1. **トポロジーと層**:
-parm7 から原子・結合・電荷・Amber パラメータを、`-i` の PDB から座標と B-factor を読みます。PDB は parm7 と同じ原子を同じ順に並べたものが必要で、`--element-check` で元素を 1 原子ずつ照合します。B-factor の 0・10・20（±1.0 以内）が ML・可動 MM・固定 MM を表します。
+parm7 から原子・結合・電荷・Amber パラメータを、`-i` の PDB から座標と B-factor を読みます。PDB は parm7 と同じ原子を同じ順に並べたものが必要で、`--element-check` で元素・原子名・残基を順に照合します。B-factor の 0・10・20（±1.0 以内）が ML・可動 MM・固定 MM を表します。
 2. **QM 領域**:
 `--model-pdb` を指定すると、その原子が QM 領域です。原子名・残基名・chain・残基番号・挿入コードで `-i` の原子に対応づけます。指定しなければ、B-factor が 0 の原子が QM 領域です。固定 MM 以外のすべての原子が可動で、QM 原子は常に可動です。
 3. **QM/MM 境界**:
@@ -108,7 +108,7 @@ Gaussian の入力には、route の `#p oniom(<method>:amber=softonly)`、可�
 | `--total-charge`, `--total-mult` | 整数 | トポロジーの総電荷、`-m` | ORCA: QM+MM 系全体の電荷と多重度（`Charge_Total`、`Mult_Total`） |
 | `--orcaff` | パス | `-o` と同じディレクトリの `<parm7 stem>.ORCAFF.prms` | ORCA: 使う `ORCAFF.prms`（既存のファイル） |
 | `--convert-orcaff/--no-convert-orcaff` | フラグ | `True` | ORCA: `--orcaff` を指定せず、デフォルトのファイルが無いときに `orca_mm -convff -AMBER` で作る |
-| `--element-check/--no-element-check` | フラグ | `True` | `-i` の元素をトポロジーと 1 原子ずつ照合する |
+| `--element-check/--no-element-check` | フラグ | `True` | `-i` の元素・原子名・残基をトポロジーと順に照合する |
 | `--link-atom-method` | `scaled` / `fixed` | `scaled` | ORCA: コメントに書く推定位置の決め方（g-factor の `scaled` か、固定の結合長の `fixed`）。Gaussian の入力は変わらない |
 
 全オプションは [自動生成のオプションの一覧（英語のみ）](../reference/commands/oniom_export.md) を参照してください。
@@ -119,7 +119,7 @@ Gaussian の入力には、route の `#p oniom(<method>:amber=softonly)`、可�
 
 * **CMAP**: Gaussian ONIOM は parm7 の CMAP 項を表せず、ORCA の MM エンジンは CMAP 項を使わないため、CMAP を含むトポロジーではファイルを書く前に止まります。書き出しには CMAP を含まないトポロジーを作ってください。mlmm の ML/MM 計算は両方の MM 層に CMAP を適用するので、mlmm で使うトポロジーには CMAP を残せます。
 * **モードの決まり方**: `--mode` が拡張子より優先です。`--mode` が無いと、`.gjf`・`.com`・`.inp` 以外の拡張子はエラーです。
-* **原子の並び**: `-i` は parm7 と原子数が同じ PDB（`.pdb` か `.ent`）が必要です。原子数が違うと `--no-element-check` でも止まり、照合が有効なら最初に元素が食い違った原子で `Element sequence mismatch at atom index …`（0 から数えた番号）を出して止まります。
+* **原子の並び**: `-i` は parm7 と原子数が同じ PDB（`.pdb` か `.ent`）が必要です。原子数が違うと `--no-element-check` でも止まり、照合が有効なら、最初に食い違った原子の番号を表示して止まります。
 * **系全体の電荷**: Gaussian の real 系の電荷と、デフォルトの ORCA `Charge_Total` は、parm7 の部分電荷の和を整数に丸めた値です。和が整数から 0.05 を超えて離れていると止まります。ORCA モードでは `--total-charge` で指定してください。
 * **Gaussian の境界**: 切る QM–MM 結合ごとに別の MM 原子が必要です。2 つの QM 原子が同じ MM 原子に結合していると、Gaussian の書き出しは止まります。
 * **ジョブの種類**: 書き出した入力には、Gaussian の route の行にも ORCA の `!` の行にもジョブのキーワード（`opt`、`freq` など）がないため、そのままでは 1 点計算です。実行する前に、目的のジョブのキーワードを足してください。

@@ -53,7 +53,7 @@ mlmm define-layer -i system.pdb --model-pdb ml_region.pdb \
 
 ## How it works
 
-1. **ML region**: the atoms of `--model-pdb` are matched to the input by chain, residue number, insertion code, residue name, and atom name; a model atom with a blank chain matches by the other fields, and a match in more than one chain is an error. Without `--model-pdb`, the atoms listed in `--model-indices` form the ML region.
+1. **ML region**: the atoms of `--model-pdb` are matched to the input by chain, residue number, insertion code, residue name, and atom name; a model atom with a blank chain matches by the other fields, and a match in more than one chain is an error. If an atom matches more than one input atom, select the ML region with `--model-indices` alone.
 2. **Distances**: for every atom outside the ML region, the shortest distance to an ML atom is computed.
 3. **Assignment**: a residue without ML atoms goes into one layer as a whole, by the distance of its closest atom: Movable-MM within `--movable-cutoff`, Frozen-MM beyond. In a residue that contains ML atoms, each non-ML atom is assigned on its own by its distance.
 4. **Output**: the input is copied with only the B-factor column changed to 0, 10, or 20, and a Layer Summary is printed.

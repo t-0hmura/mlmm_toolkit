@@ -109,7 +109,7 @@ mlmm extract -i complex.pdb -c 'A:SUB:301' -o pocket.pdb \
 | 複数 | 1 つ | マルチ MODEL の PDB 1 つ |
 | 複数 | 入力と同じ数 | 入力ごとに PDB 1 つ |
 
-`-o` がこれ以外の数のときと、出力先が入力のファイルそのもののときは、エラーで止まります。出力先の親ディレクトリは自動で作られます。`result.json` には、原子数（`n_atoms_raw`、`n_atoms_extracted`、`n_link_hydrogens`）、電荷（`total_charge`、`protein_charge`、`ligand_total_charge`、`ion_total_charge`）と使った設定が入ります。各欄は [JSON 出力の一覧](json-output.md) にあります。{ref}`mmCIF の入力 <ja-mmcif-input>` と、PDB の桁に収まらない大きな PDB の入力では、元の ID のままの `.cif` も出ます。
+`-o` がこれ以外の数のときと、出力先が入力のファイルそのもののときは、エラーで止まります。モデルを書き出す前にリガンドの電荷指定を確認します。出力先の親ディレクトリは自動で作られます。`result.json` には、原子数（`n_atoms_raw`、`n_atoms_extracted`、`n_link_hydrogens`）、電荷（`total_charge`、`protein_charge`、`ligand_total_charge`、`ion_total_charge`）と使った設定が入ります。各欄は [JSON 出力の一覧](json-output.md) にあります。{ref}`mmCIF の入力 <ja-mmcif-input>` の場合は、元の ID を残した `.cif` も出力します。PDB の桁に収まらない入力や、同じ残基内に同名の原子がある PDB も同様です。
 
 ---
 
