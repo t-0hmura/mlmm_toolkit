@@ -24,6 +24,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/).
 
 ### Changed
 
+- TS optimization and flattening release Hessians and eigenvectors after their last use.
+- The TS-BFGS update in `opt --opt-mode hess` uses fewer dense temporary matrices.
+- Optional Bofill updates in Dimer flattening process triangular indices in bounded row blocks.
 - Vibrational analysis keeps the PHVA eigenvectors in active coordinates and expands only the modes that are written (about 6.4 GiB less for a 22,000-atom system).
 - RS-I-RFO, RS-P-RFO and TRIM avoid a second diagonalisation and GPU-to-CPU copies in every step; restraint Hessians are added on the active block only; the IRC initial displacement back-transforms only the chosen mode; the EulerPC corrector computes the Hessian–displacement product once.
 - GSM keeps only the latest perpendicular forces, skips the highest-image search when climbing is off, interpolates only the Cartesian components that change, and reuses the gradient at the Lanczos base point.

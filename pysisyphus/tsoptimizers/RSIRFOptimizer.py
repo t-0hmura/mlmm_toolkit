@@ -11,7 +11,8 @@ import torch
 
 class RSIRFOptimizer(TSHessianOptimizer):
     def optimize(self):
-        _, gradient, _, eigvals, eigvecs, _ = self.housekeeping()
+        _, gradient, H, eigvals, eigvecs, _ = self.housekeeping()
+        del H
         self.update_ts_mode(eigvals, eigvecs)
 
         self.log(f"Reflecting the image gradient and Hessian for root(s) {self.roots}.")
@@ -25,6 +26,7 @@ class RSIRFOptimizer(TSHessianOptimizer):
         eigvals_[self.roots] *= -1
         order = get_xp(eigvals_).argsort(eigvals_)
         eigvals_, eigvecs_ = eigvals_[order], eigvecs[:, order]
+        del eigvecs, eigvals, trans_vectors
 
         # Retain physical complementary curvature even after a previous PHVA
         # certificate; reflect only pure unconstrained translation artifacts.
@@ -49,6 +51,7 @@ class RSIRFOptimizer(TSHessianOptimizer):
                     f"{residual_count} negative translational image-Hessian root(s)."
                 )
         step = self.get_rs_step(eigvals_, eigvecs_, grad_star, name="RS-I-RFO")
+        del eigvecs_
 
         gradient, step = self.validate_terminal_step_basis(gradient, step)
         step = self.apply_saddle_recovery_step(step)

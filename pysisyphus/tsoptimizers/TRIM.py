@@ -28,6 +28,7 @@ class TRIM(TSHessianOptimizer):
         else:
             if gradient.size != eigvecs.shape[0]:
                 gradient = self.active_from_full(gradient)
+        del H
 
         # The shared trust-region solver works with NumPy arrays.
         eigvals = as_numpy(eigvals)
@@ -64,6 +65,7 @@ class TRIM(TSHessianOptimizer):
         step = self.get_newton_step_on_trust(
             eigvals_, eigvecs, eigvecs @ gradient_
         )
+        del eigvecs
 
         step_norm = np.linalg.norm(step)
         self.log(f"norm(step)={step_norm:.6f}")
