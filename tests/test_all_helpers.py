@@ -1359,7 +1359,7 @@ def test_optimized_endpoint_validation_requires_assigned_direct_pair(
     monkeypatch.setattr(
         workflow,
         "_orient_irc_endpoint_geometries",
-        lambda left, right, mep_left, mep_right, bond_cfg=None: (
+        lambda left, right, mep_left, mep_right, **kwargs: (
             left, right, "forward", "backward", False,
             {"match_matrix": {
                 "left_to_mep_left": True,

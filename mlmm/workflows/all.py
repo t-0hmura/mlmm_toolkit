@@ -119,6 +119,7 @@ from mlmm.io.plotly_image import write_plotly_image
 from mlmm.io.path_mode_cache import load_path_mode_cache, write_path_mode_cache
 from mlmm.io.summary import (
     emit_method_citations,
+    format_endpoint_connectivity_warning,
     format_result_warning,
     method_references,
     write_summary_log,
@@ -2689,19 +2690,21 @@ def _orient_irc_endpoint_geometries(
     g_mep_left: Any,
     g_mep_right: Any,
     bond_cfg: Optional[Mapping[str, Any]] = None,
+    *,
+    bond_differences: Optional[Dict[str, str]] = None,
 ) -> Tuple[Any, Any, str, str, bool, Dict[str, Any]]:
     """Orient IRC endpoints; topology decides only an unambiguous XOR."""
 
     bond_cfg = dict(_path_search.BOND_KW if bond_cfg is None else bond_cfg)
     check_errors: List[str] = []
 
-    def _matches(x: Any, y: Any) -> bool:
+    def _compare(x: Any, y: Any) -> Tuple[bool, str]:
         try:
-            changed, _ = _path_search._has_bond_change(x, y, bond_cfg)
-            return not changed
+            changed, summary = _path_search._has_bond_change(x, y, bond_cfg)
+            return not changed, summary if changed else ""
         except Exception as exc:
             check_errors.append(str(exc))
-            return False
+            return False, ""
 
     def _rmsd_cart(g1: Any, g2: Any) -> float:
         c1 = np.asarray(g1.coords).reshape(-1, 3)
@@ -2709,10 +2712,12 @@ def _orient_irc_endpoint_geometries(
         n = min(len(c1), len(c2))
         return float(np.sqrt(np.mean((c1[:n] - c2[:n]) ** 2)))
 
-    match_LL = _matches(g_left, g_mep_left)
-    match_LR = _matches(g_left, g_mep_right)
-    match_RL = _matches(g_right, g_mep_left)
-    match_RR = _matches(g_right, g_mep_right)
+    match_LL, left_diff = _compare(g_left, g_mep_left)
+    match_LR, _ = _compare(g_left, g_mep_right)
+    match_RL, _ = _compare(g_right, g_mep_left)
+    match_RR, right_diff = _compare(g_right, g_mep_right)
+    if bond_differences is not None:
+        bond_differences.update(reactant_vs_mep=left_diff, product_vs_mep=right_diff)
     direct_match = bool(match_LL and match_RR)
     swapped_match = bool(match_LR and match_RL)
     reverse_irc = False
@@ -2789,6 +2794,7 @@ def _validate_optimized_endpoint_pair(
 ) -> Dict[str, Any]:
     """Validate optimized R/P topology against the assigned MEP endpoints."""
 
+    bond_differences: Dict[str, str] = {}
     try:
         *_, probe = _orient_irc_endpoint_geometries(
             g_reactant,
@@ -2796,6 +2802,7 @@ def _validate_optimized_endpoint_pair(
             g_mep_reactant,
             g_mep_product,
             bond_cfg=bond_cfg,
+            bond_differences=bond_differences,
         )
     except Exception as exc:
         return {
@@ -2830,6 +2837,7 @@ def _validate_optimized_endpoint_pair(
         "match_matrix": matrix,
     }
     if not direct:
+        result.update(bond_differences)
         # A failed bond-change check is not a topology mismatch.
         probe_reason = str(probe.get("reason") or "") if isinstance(probe, dict) else ""
         result["reason"] = (
@@ -7227,6 +7235,10 @@ def cli(
                     mep_right_geom,
                     _bond_cfg_shared,
                 )
+            warning = format_endpoint_connectivity_warning(connectivity)
+            if warning:
+                message = f"[all] WARNING: Segment {seg_idx:02d}: {warning[0]}"
+                _echo("\n".join([message, *warning[1:]]), err=True)
         if not dump and react_conv is True and prod_conv is True:
             shutil.rmtree(endpoint_opt_dir, ignore_errors=True)
             _echo_detail("[endpoint-opt] Clean endpoint-opt working dir.")

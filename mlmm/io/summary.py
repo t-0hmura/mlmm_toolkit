@@ -713,6 +713,26 @@ def _format_bond_changes(text: str, indent: int = 6) -> List[str]:
     return ["".rjust(indent) + ln for ln in blocks]
 
 
+def format_endpoint_connectivity_warning(connectivity: Any) -> List[str]:
+    """Return the warning and bond differences for a failed endpoint comparison."""
+    if (
+        not isinstance(connectivity, dict)
+        or connectivity.get("connectivity_validated") is not False
+        or not isinstance(connectivity.get("match_matrix"), dict)
+    ):
+        return []
+
+    lines = [
+        "Could not validate optimized IRC endpoint connectivity against the assigned MEP endpoints."
+    ]
+    for role in ("reactant", "product"):
+        differences = connectivity.get(f"{role}_vs_mep")
+        if differences:
+            lines.append(f"  {role.capitalize()} to MEP:")
+            lines.extend(_format_bond_changes(differences, indent=4))
+    return lines
+
+
 def _format_ts_imag_info(ts_info: Any) -> List[str]:
     if ts_info is None:
         return []
@@ -1388,6 +1408,15 @@ def write_summary_log(dest: Path, payload: Dict[str, Any]) -> None:
                 )
             ts_imag = seg.get("ts_imag") or seg.get("ts_imag_freq_cm")
             lines.extend(_format_ts_imag_info(ts_imag))
+            endpoint_opt = seg.get("endpoint_opt")
+            if (
+                isinstance(endpoint_opt, dict)
+                and endpoint_opt.get("connectivity_validated") is False
+            ):
+                warning = format_endpoint_connectivity_warning(endpoint_opt.get("connectivity"))
+                if warning:
+                    lines.append(f"      WARNING      : {warning[0]}")
+                    lines.extend(f"      {line}" for line in warning[1:])
             lines.extend(_format_thermo_symmetry(seg.get("thermo_symmetry")))
             if seg.get("irc_plot"):
                 lines.append(

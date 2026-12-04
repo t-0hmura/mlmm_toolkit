@@ -172,6 +172,8 @@
        "right_to_mep_right": true
       },
       "method": "rmsd_topology_tie",
+      "product_vs_mep": "",
+      "reactant_vs_mep": "",
       "reason": "optimized reactant/product did not match their assigned MEP endpoint bond topologies",
       "source": "optimized_endpoints"
      },
