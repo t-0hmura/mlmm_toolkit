@@ -384,8 +384,11 @@ def _optimizer_exact_frequency_data(
     )
 
 def _matching_optimizer_mode_index(optimizer, freqs_cm, projection_info, cutoff_cm):
-    """Return an optimizer index only in its reused terminal mode basis."""
-    if projection_info.get("source") != "optimizer_terminal_exact_phva":
+    """Return an optimizer index only in the terminal basis used to select it."""
+    source = projection_info.get("source")
+    if source != "optimizer_terminal_exact_phva" and not (
+        source == "tsopt_exact" and getattr(optimizer, "stopped_on_energy_plateau", False)
+    ):
         return None
     index = getattr(optimizer, "_last_exact_target_mode_index", None)
     if index is None:
@@ -1637,6 +1640,7 @@ def _finalize_dimer_saddle_status(
                 len(certified),
                 runner.n_negative_modes,
                 suggest_fp64=_fp64_rerun_suggested(getattr(runner, "calc_kwargs", None) or {}),
+                flatten_skip_reason=getattr(runner, "flatten_skip_reason", None),
             ),
             err=True,
         )
@@ -1654,19 +1658,22 @@ def _fp64_rerun_suggested(calc_cfg: Dict[str, Any]) -> bool:
 
 def _unexpected_saddle_order_message(
     n_imag: int, n_negative: Optional[int] = None, *, suggest_fp64: bool = False,
+    flatten_skip_reason: Optional[str] = None,
 ) -> str:
     """Describe topology under the selected criterion, independent of raw signs."""
     del n_negative
     if n_imag == 0:
         return "[tsopt] No imaginary mode detected. Try all --refine-path."
     if n_imag > 1:
+        if flatten_skip_reason:
+            advice = f"Flattening stopped: {flatten_skip_reason}."
+        elif suggest_fp64:
+            advice = "Try --flatten or --precision fp64."
+        else:
+            advice = "Try --flatten."
         return (
             f"[tsopt] WARNING: Higher-order stationary point (n_imag={n_imag}). "
-            + (
-                "Try --flatten or --precision fp64."
-                if suggest_fp64
-                else "Try --flatten."
-            )
+            + advice
         )
     raise ValueError("n_imag must differ from 1")
 
@@ -4794,6 +4801,7 @@ def cli(
 
             def _terminal_freqs_and_modes(
                 current_optimizer: Any,
+                safeguards: Dict[str, Any],
             ) -> Tuple[np.ndarray, torch.Tensor]:
                 cached = _optimizer_exact_frequency_data(
                     current_optimizer, geometry,
@@ -4821,7 +4829,12 @@ def cli(
                         narrative=True,
                     )
                     return freqs_local, modes_local
-                return _calc_freqs_and_modes()
+                freqs_local, modes_local = _calc_freqs_and_modes()
+                match_mode = getattr(current_optimizer, "record_plateau_target_mode", None)
+                if getattr(current_optimizer, "stopped_on_energy_plateau", False) and match_mode:
+                    match_mode(freqs_local, modes_local, rigid_projection_info)
+                    safeguards.update(_optimizer_safeguard_payload(current_optimizer))
+                return freqs_local, modes_local
 
             def _optimizer_safeguards(opt) -> Dict[str, Any]:
                 return _optimizer_safeguard_payload(opt)
@@ -4919,7 +4932,7 @@ def cli(
                 freqs_cm, modes = None, None
             try:
                 if _do_final_freq:
-                    freqs_cm, modes = _terminal_freqs_and_modes(last_optimizer)
+                    freqs_cm, modes = _terminal_freqs_and_modes(last_optimizer, _heavy_safeguards)
             except Exception as exc:
                 hessian_error = f"{type(exc).__name__}: {exc}"
                 click.echo("[tsopt] ERROR: Terminal PHVA failed.", err=True)
@@ -4997,7 +5010,7 @@ def cli(
                         )
                         if branch_ready:
                             branch_freqs, branch_modes = _terminal_freqs_and_modes(
-                                branch_optimizer
+                                branch_optimizer, safeguards,
                             )
                         else:
                             branch_freqs = np.asarray([], dtype=float)
@@ -5303,6 +5316,7 @@ def cli(
                             _heavy_n_imag,
                             _heavy_n_negative,
                             suggest_fp64=_fp64_rerun_suggested(calc_cfg),
+                            flatten_skip_reason=_flatten_skip_reason,
                         ),
                         err=True,
                     )

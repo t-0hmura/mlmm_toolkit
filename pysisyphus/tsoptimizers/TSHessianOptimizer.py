@@ -1,4 +1,5 @@
 from contextlib import redirect_stdout
+from functools import partial
 from io import StringIO
 from typing import List, Optional
 
@@ -542,6 +543,7 @@ class TSHessianOptimizer(HessianOptimizer):
         mode = np.asarray(self.reference_mode, dtype=float).reshape(-1)
         full_size = int(self.geometry.cart_coords.size)
         candidates = (
+            self.active_dof_indices,
             getattr(self.geometry, "hess_active_dof_indices", None),
             getattr(self.geometry, "active_dof_indices", None),
         )
@@ -674,8 +676,10 @@ class TSHessianOptimizer(HessianOptimizer):
         return neg_num >= len(self.roots)
 
 
-    def _recovery_mode_from_mw(self, modes, mode_index):
-        """Convert one mass-weighted vibration to active Cartesian DOFs."""
+    def _recovery_mode_from_mw(
+        self, modes, mode_index, *, projection_info=None, internal_jacobian=None,
+    ):
+        """Convert one mass-weighted vibration to the optimizer's DOFs."""
         if modes is None or len(modes) == 0:
             return None
 
@@ -684,7 +688,8 @@ class TSHessianOptimizer(HessianOptimizer):
             _expand_mw_mode, _mw_mode_to_cart, _safe_masses_amu,
         )
 
-        projection_info = getattr(self, "_last_rigid_projection_info", None) or {}
+        if projection_info is None:
+            projection_info = getattr(self, "_last_rigid_projection_info", None) or {}
 
         mode_mw = _expand_mw_mode(
             modes[int(mode_index)],
@@ -697,12 +702,67 @@ class TSHessianOptimizer(HessianOptimizer):
             device=mode_mw.device,
         )
         mode_full = _mw_mode_to_cart(mode_mw, masses_au)
-        mode = np.asarray(self.active_from_full(mode_full), dtype=float)
+        if internal_jacobian is not None:
+            mode = internal_jacobian @ np.asarray(mode_full)
+        else:
+            mode = np.asarray(self.active_from_full(mode_full), dtype=float)
         expected = int(self.cur_H.shape[0])
         norm = float(np.linalg.norm(mode))
         if mode.size != expected or not np.isfinite(norm) or norm <= 0.0:
             return None
         return mode / norm
+
+    def record_plateau_target_mode(self, freqs_cm, modes, projection_info):
+        """Identify the reaction mode in the workflow's exact terminal PHVA."""
+        from pysisyphus.normal_modes import resolved_imaginary_mask
+
+        neg_mask = resolved_imaginary_mask(freqs_cm, self.saddle_imaginary_threshold_cm)
+        # Terminal PHVA supplies Cartesian modes, even for an internal-coordinate optimizer.
+        internal = self.geometry.internal
+        jacobian = None if internal is None else np.asarray(internal.B)
+        self._last_exact_physical_mode = None
+        physical_mode = self._match_exact_physical_mode(
+            freqs_cm, modes, neg_mask, self.cur_H,
+            partial(
+                self._recovery_mode_from_mw, projection_info=projection_info,
+                internal_jacobian=jacobian,
+            ),
+        )
+        if physical_mode is not None:
+            self._remember_exact_physical_mode(physical_mode)
+
+    def _match_exact_physical_mode(self, freqs_cm, modes, neg_mask, eigenspace, mode_from_mw):
+        self._last_exact_target_mode_index = None
+        self._last_exact_target_mode_overlap = None
+        self._last_exact_target_mode_is_negative = None
+        self._last_exact_target_mode_reanchored = False
+        if self.reference_mode is None or not np.any(neg_mask):
+            return None
+
+        # Match only resolved imaginary modes. Higher-order saddles re-anchor
+        # to the MEP tangent because roots can exchange in the negative subspace.
+        reanchor = np.count_nonzero(neg_mask) > len(self.roots)
+        reference = self._exact_identity_reference_for_eigenspace(
+            eigenspace, reanchor=reanchor,
+        )
+        candidates = []
+        for index in np.flatnonzero(neg_mask):
+            if abs(float(freqs_cm[index])) <= 1.0e-6:
+                continue
+            mode = mode_from_mw(modes, int(index))
+            if mode is not None:
+                candidate = np.asarray(mode, dtype=float)
+                overlap = abs(float(np.dot(reference, candidate)))
+                candidates.append((int(index), overlap, candidate))
+        if not candidates:
+            return None
+
+        index, overlap, physical_mode = max(candidates, key=lambda item: item[1])
+        self._last_exact_target_mode_index = index
+        self._last_exact_target_mode_overlap = overlap
+        self._last_exact_target_mode_is_negative = True
+        self._last_exact_target_mode_reanchored = bool(reanchor)
+        return physical_mode
 
     def _fallback_recovery_mode(self, eigvecs):
         root = int(self.roots[0]) if len(self.roots) else 0
@@ -853,55 +913,9 @@ class TSHessianOptimizer(HessianOptimizer):
         self._last_exact_n_imaginary = n_imaginary
         self._last_exact_n_negative = n_strict
         self._last_exact_cart_coords = self.geometry.cart_coords.copy()
-        self._last_exact_target_mode_index = None
-        self._last_exact_target_mode_overlap = None
-        self._last_exact_target_mode_is_negative = None
-        self._last_exact_target_mode_reanchored = False
-
-        physical_mode = None
-        target_is_negative = None
-        if self.reference_mode is not None:
-            # Match the reference against the complete physical spectrum. The
-            # match guides root following and recovery, but exact saddle order
-            # remains independent of this diagnostic identity assignment.
-            reanchor = n_imaginary > len(self.roots)
-            reference = self._exact_identity_reference_for_eigenspace(
-                eigvecs,
-                reanchor=reanchor,
-            )
-            candidate_modes = []
-            candidate_indices = []
-            candidate_overlaps = []
-            for mode_index, frequency in enumerate(freqs_cm):
-                if not bool(neg_mask[mode_index]):
-                    continue
-                # Projected translations/rotations occupy a numerically null
-                # subspace with arbitrary eigenvectors and cannot be a
-                # chemically meaningful transported path mode.
-                if abs(float(frequency)) <= 1.0e-6:
-                    continue
-                candidate = self._recovery_mode_from_mw(modes, mode_index)
-                if candidate is None:
-                    continue
-                candidate = np.asarray(candidate, dtype=float)
-                candidate_modes.append(candidate)
-                candidate_indices.append(int(mode_index))
-                candidate_overlaps.append(
-                    abs(float(np.dot(reference, candidate)))
-                )
-            if candidate_modes:
-                selected = int(np.argmax(candidate_overlaps))
-                target_overlap = float(candidate_overlaps[selected])
-                self._last_exact_target_mode_overlap = target_overlap
-                self._last_exact_target_mode_reanchored = reanchor
-                # IRC must always start from an actual imaginary mode.  A
-                # weak/zero reference overlap is diagnostic, not permission
-                # to hand a positive-curvature path vector to IRC.
-                target_index = candidate_indices[selected]
-                target_is_negative = True
-                physical_mode = candidate_modes[selected]
-                self._last_exact_target_mode_index = target_index
-                self._last_exact_target_mode_is_negative = True
+        physical_mode = self._match_exact_physical_mode(
+            freqs_cm, modes, neg_mask, eigvecs, self._recovery_mode_from_mw,
+        )
 
         # The reference tangent guides root following but does not redefine a
         # first-order saddle. Exact PHVA supplies the order; IRC supplies the
@@ -989,7 +1003,7 @@ class TSHessianOptimizer(HessianOptimizer):
                 physical_mode = self._recovery_mode_from_mw(modes, mode_index)
         if not has_saddle_modes and physical_mode is None:
             physical_mode = self._fallback_recovery_mode(eigvecs)
-        if target_is_negative is True and physical_mode is not None:
+        if self._last_exact_target_mode_is_negative is True and physical_mode is not None:
             self._remember_exact_physical_mode(physical_mode)
         return has_saddle_modes, physical_mode, True
 

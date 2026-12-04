@@ -13,6 +13,210 @@ from pysisyphus.normal_modes import DEFAULT_FREQUENCY_ZERO_CUTOFF_CM, resolved_i
 from mlmm.core import calc_eval
 from mlmm.io import hessian_cache
 from mlmm.workflows import freq, tsopt
+from mlmm.workflows.all import _tsopt_continuation_decision
+
+
+@pytest.mark.parametrize("mode", ["rsirfo", "rsprfo"])
+@pytest.mark.parametrize("microiter", [False, True], ids=["standard", "microiter"])
+@pytest.mark.parametrize("stop", ["plateau-extra-mode", "plateau-first-order", "baker"])
+def test_terminal_flatten_preserves_the_path_mode(tmp_path, monkeypatch, mode, microiter, stop):
+    # Fixed anchors suppress rigid modes. Atom 4 participates only in MM
+    # relaxation, so the terminal PHVA can be wider than the macro Hessian.
+    center = np.array([[0., 0., 0.], [2., 0., 0.], [0., 2., 0.],
+                       [0., 0., 2.], [2., 2., 2.], [3., 1., 2.]]).ravel()
+    reference = np.eye(center.size)[9]  # atom 3, the less negative mode
+    hessian_calls, flatten_calls = [], []
+
+    class QuadraticCalculator:
+        def __init__(self, **kwargs):
+            frozen = kwargs.get("freeze_atoms", [])
+            self.active = [atom for atom in (3, 4, 5) if atom not in frozen]
+            self.core = SimpleNamespace(
+                ml_indices=[3, 5], hess_mm_indices=self.active,
+                movable_mm_indices=[4], frozen_layer_indices=frozen,
+                hess_active_atoms=self.active,
+            )
+
+        def evaluate(self, coords):
+            coords = np.asarray(coords).reshape(-1)
+            shift = coords[15] - center[15] > 0.1
+            displacement = coords - center
+            if shift:
+                displacement[15] -= 0.2
+            diagonal = np.full(coords.size, 0.1)
+            diagonal[9] = -0.1
+            if stop == "plateau-extra-mode" and not shift:
+                diagonal[15] = -0.2
+            return {"energy": float(0.5 * np.dot(diagonal, displacement**2)),
+                    "forces": -diagonal * displacement}, diagonal
+
+        def get_forces(self, atoms, coords):
+            return self.evaluate(coords)[0]
+
+        get_energy = get_forces
+
+        def get_hessian(self, atoms, coords):
+            hessian_calls.append(tuple(self.active))
+            result, diagonal = self.evaluate(coords)
+            result["hessian"] = torch.diag(torch.as_tensor(diagonal))
+            return result
+
+    def flatten(geom, _masses, _cfg, freqs_cm, _modes, *_args, reference_mode, **_kwargs):
+        flatten_calls.append(reference_mode.copy())
+        assert np.count_nonzero(resolved_imaginary_mask(freqs_cm)) == 2
+        assert abs(np.dot(reference_mode, reference)) == pytest.approx(1.0)
+        coords = geom.cart_coords.copy()
+        coords[15] += 0.2
+        geom.cart_coords = coords
+        return True
+
+    def load_geometry(_path, **kwargs):
+        coords = center.copy()
+        coords[10] += 1.0e-5
+        return Geometry(["H"] * 6, coords, **kwargs)
+
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(hessian_cache, "_cache", {})
+    for module in (tsopt, freq, calc_eval):
+        monkeypatch.setattr(module, "mlmm", QuadraticCalculator)
+    monkeypatch.setattr(tsopt, "mlmm_mm_only", lambda _core, **kw: QuadraticCalculator(**kw))
+    monkeypatch.setattr(tsopt, "_flatten_once_with_modes_for_geom", flatten)
+    monkeypatch.setattr(tsopt, "_write_all_imag_modes", lambda *_a, **_k: 1)
+    monkeypatch.setattr(tsopt, "geom_loader", load_geometry)
+    monkeypatch.setattr(tsopt, "read_structure_atoms", lambda _path: ["H"] * 6)
+    source, parm, ref, config = (tmp_path / name for name in (
+        "input.pdb", "input.parm7", "reference.npy", "cpu.yaml",
+    ))
+    source.touch()
+    parm.touch()
+    np.save(ref, reference)
+    config.write_text("calc:\n  ml_device: cpu\nhessian_dimer:\n  device: cpu\n")
+    prepared = SimpleNamespace(original_path=source, source_path=source,
+                               geom_path=source, cleanup=lambda: None)
+    monkeypatch.setattr(tsopt, "prepare_input_structure", lambda *_a: prepared)
+    monkeypatch.setattr(tsopt, "resolve_charge_spin_or_raise", lambda *_a, **_k: (0, 1))
+    monkeypatch.setattr(tsopt, "resolve_ml_layer_assignment", lambda **_k: (source, None))
+
+    output = tmp_path / "terminal"
+    result = CliRunner().invoke(tsopt.cli, [
+        "-i", str(source), "--parm", str(parm), "-q", "0", "-m", "1",
+        "--config", str(config), "--out-dir", str(output), "--opt-mode", mode,
+        "--microiter" if microiter else "--no-microiter", "--active-dof-mode", "all",
+        "--freeze-atoms", "1,2,3", "--ref-mode", str(ref), "--flatten",
+        "--max-cycles", "5", "--no-convert-files", "--no-dump", "--out-json",
+        *(["--no-stop-plateau"] if stop == "baker" else ["--stop-plateau-window", "1"]),
+    ])
+    assert result.exit_code == 0, result.output
+    report = json.loads((output / "result.json").read_text())
+    assert report["n_imaginary_modes"] == 1
+    assert report["hessian_status"] == "completed"
+    assert report["optimization_status"] == "converged"
+    assert _tsopt_continuation_decision(report, skip_final_freq=False)["continue_irc"] is True
+    assert report.get("stopped_on_energy_plateau", False) is (stop != "baker")
+    assert len(flatten_calls) == int(stop == "plateau-extra-mode")
+    macro_atoms = (3, 5) if microiter else (3, 4, 5)
+    terminal_atoms = (3, 4, 5)
+    expected_calls = [macro_atoms, terminal_atoms]
+    if stop == "plateau-extra-mode":
+        expected_calls *= 2  # one seed plus one terminal Hessian per run
+    elif stop == "baker" and microiter:
+        expected_calls.insert(1, macro_atoms)  # wider terminal analysis after macro PHVA
+    assert hessian_calls == expected_calls
+
+
+@pytest.mark.parametrize("mode", ["rsirfo", "rsprfo"])
+@pytest.mark.parametrize("plateau", [False, True], ids=["baker", "plateau"])
+def test_dlc_terminal_mode_validation(tmp_path, monkeypatch, mode, plateau):
+    atoms = ["H"] * 3
+    center = np.array([0., 0., 0., 1.6, 0., 0., 0.8, 1.4, 0.])
+    dlc = Geometry(atoms, center.copy(), coord_type="dlc")
+    _, _, directions = np.linalg.svd(dlc.internal.B, full_matrices=False)
+    reaction, extra, stable = directions
+    offset = 0.01 * extra
+    hessian_calls, flatten_calls = [], []
+
+    class QuadraticCalculator:
+        core = SimpleNamespace(hess_active_atoms=[0, 1, 2])
+
+        def __init__(self, **kwargs):
+            pass
+
+        def evaluate(self, coords):
+            displacement = np.asarray(coords).reshape(-1) - center
+            shifted = np.dot(displacement, extra) > 0.005
+            if shifted:
+                displacement -= offset
+            eigvals = [-0.1, -0.2 if plateau and not shifted else 0.2, 0.3]
+            hessian = (directions.T * eigvals) @ directions
+            gradient = hessian @ displacement
+            return {"energy": float(0.5 * np.dot(gradient, displacement)),
+                    "forces": -gradient}, hessian
+
+        def get_forces(self, atoms, coords):
+            return self.evaluate(coords)[0]
+
+        get_energy = get_forces
+
+        def get_hessian(self, atoms, coords):
+            hessian_calls.append(1)
+            result, hessian = self.evaluate(coords)
+            return {**result, "hessian": torch.as_tensor(hessian)}
+
+    def flatten(geom, _masses, _cfg, freqs_cm, _modes, *_args, reference_mode, **_kwargs):
+        assert np.count_nonzero(resolved_imaginary_mask(freqs_cm)) == 2
+        assert abs(np.dot(reference_mode, reaction)) == pytest.approx(1.0)
+        flatten_calls.append(1)
+        geom.cart_coords = geom.cart_coords + offset
+        return True
+
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(hessian_cache, "_cache", {})
+    for module in (tsopt, freq, calc_eval):
+        monkeypatch.setattr(module, "mlmm", QuadraticCalculator)
+    monkeypatch.setattr(tsopt, "_flatten_once_with_modes_for_geom", flatten)
+    monkeypatch.setattr(tsopt, "_write_all_imag_modes", lambda *_a, **_k: 1)
+    monkeypatch.setattr(tsopt, "geom_loader", lambda _path, **kwargs:
+                        Geometry(atoms, center + 1e-5 * stable, **kwargs))
+    monkeypatch.setattr(tsopt, "read_structure_atoms", lambda _path: atoms)
+
+    source, parm, ref, config = (tmp_path / name for name in (
+        "input.pdb", "input.parm7", "reference.npy", "cpu.yaml",
+    ))
+    source.touch()
+    parm.touch()
+    np.save(ref, reaction)
+    config.write_text("calc:\n  ml_device: cpu\nhessian_dimer:\n  device: cpu\n")
+    prepared = SimpleNamespace(original_path=source, source_path=source,
+                               geom_path=source, cleanup=lambda: None)
+    monkeypatch.setattr(tsopt, "prepare_input_structure", lambda *_a: prepared)
+    monkeypatch.setattr(tsopt, "resolve_charge_spin_or_raise", lambda *_a, **_k: (0, 1))
+    monkeypatch.setattr(tsopt, "resolve_ml_layer_assignment", lambda **_k: (source, None))
+
+    output = tmp_path / "terminal"
+    result = CliRunner().invoke(tsopt.cli, [
+        "-i", str(source), "--parm", str(parm), "-q", "0", "-m", "1",
+        "--config", str(config), "--out-dir", str(output), "--opt-mode", mode,
+        "--coord-type", "dlc", "--no-microiter", "--active-dof-mode", "all",
+        "--ref-mode", str(ref), "--flatten", "--max-cycles", "5",
+        "--no-convert-files", "--no-dump", "--out-json",
+        *(["--stop-plateau-window", "1"] if plateau else ["--no-stop-plateau"]),
+    ])
+    assert result.exit_code == 0, result.output
+    report = json.loads((output / "result.json").read_text())
+    assert report["optimization_status"] == "converged"
+    assert report["hessian_status"] == "completed"
+    assert report["n_imaginary_modes"] == 1
+    assert report.get("stopped_on_energy_plateau", False) is plateau
+    assert report["safeguards"]["last_exact_target_mode_is_negative"] is True
+    assert report["safeguards"]["last_exact_target_mode_overlap"] > 0.99
+    assert len(flatten_calls) == int(plateau)
+    if plateau:
+        assert report["safeguards"]["exact_saddle_checks"] == 0
+        assert len(hessian_calls) == 4  # seed and terminal Cartesian PHVA for each run
+    else:
+        assert "Exact optimizer-space saddle validation: n_imag=1." in result.output
+        assert report["safeguards"]["exact_saddle_checks"] == 1
+        assert len(hessian_calls) == 3  # seed, validator, and final Cartesian PHVA
 
 
 @pytest.mark.parametrize("widen", [False, True], ids=["reuse", "wider-final"])

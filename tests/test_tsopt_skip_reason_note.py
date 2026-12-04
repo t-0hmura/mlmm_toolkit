@@ -234,6 +234,11 @@ def test_flatten_veto_says_whether_the_target_mode_sign_was_determined(
     assert payload["flatten_requested"] is True, result.output
     assert payload["flatten_skip_reason"] == reason, result.output
     assert f"[flatten] Skipping extra-mode flattening: {reason}." in result.output
+    assert (
+        "[tsopt] WARNING: Higher-order stationary point (n_imag=2). "
+        f"Flattening stopped: {reason}."
+    ) in result.output
+    assert "Try --flatten" not in result.output
 
 
 @pytest.mark.parametrize(
