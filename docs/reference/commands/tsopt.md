@@ -69,6 +69,10 @@ Options:
   --hessian-calc-mode [analytical|finitedifference]
                                   How the backend computes the Hessian.
                                   [default: (FiniteDifference)]
+  --hess-device [auto|cuda|cpu]   Device for Hessian storage and matrix
+                                  operations, including final frequency
+                                  analysis. Does not change the calculator
+                                  device.  [default: auto]
   --max-cycles INTEGER RANGE      Maximum total optimization cycles.  [default:
                                   (100000); x>=1]
   --dump / --no-dump              Write concatenated trajectory

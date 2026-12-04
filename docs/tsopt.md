@@ -157,6 +157,7 @@ The options shared by every ML/MM calculation command are explained once in {ref
 | `-o, --out-dir` | path | `./result_tsopt/` | Output directory |
 | `-b, --backend` | text | `uma` | Backend for the ML region (`uma`, `orb`, `mace`, `aimnet2`, `dft`) |
 | `--opt-mode` | `hess` / `dimer` / `rsirfo` / `trim` | `hess` | Optimizer: RS-P-RFO / Dimer / RS-I-RFO / TRIM (`rsprfo` = `hess`, `grad` = `dimer`). On `opt`, `grad` means L-BFGS (see {ref}`--opt-mode by command <opt-mode-semantics>`) |
+| `--hess-device` | `auto` / `cuda` / `cpu` | `auto` | Device for storing and using the Hessian in all TS optimizers and frequency analysis. `cpu` moves the evaluated matrix to CPU |
 | `--ref-mode` | path | `None` | Reference direction for the reaction mode (`.npz`, `.npy`, or text). `all` passes it from the MEP; you normally leave it unset. Not used by Dimer |
 | `--microiter/--no-microiter` | flag | `True` | Alternate each macro TS step with an L-BFGS relaxation of the movable MM atoms. Not used by Dimer; with `--embedcharge`, the optimization runs without microiteration |
 | `--hessian-calc-mode` | `FiniteDifference` / `Analytical` | `FiniteDifference` | How the ML-region Hessian is computed |

@@ -207,7 +207,7 @@ The number in a TS label of the diagrams (TS1, TS2, ...) is the number of its se
 | `-s, --scan-lists` | text | `None` | Staged scan targets for one input, one literal per stage (e.g. `'[("A:SAM:320:CS1","A:GPP:321:C7",1.50)]'`; format in {ref}`Scan-list spec <scan-list-spec>`) |
 | `--tsopt/--no-tsopt` | flag | `False` | Optimize the TS of each segment and run IRC |
 | `--thermo/--no-thermo` | flag | `False` | Frequencies and ML/MM thermochemistry on R, TS, and P (needs `--tsopt`) |
-| `--hess-device` | `auto` / `cuda` / `cpu` | `auto` | Hessian device for IRC and the frequency calculations requested by `--thermo` |
+| `--hess-device` | `auto` / `cuda` / `cpu` | `auto` | Device for Hessian storage and matrix operations in `tsopt`, `irc`, `freq`, and RFO endpoint optimization |
 | `--dft/--no-dft` | flag | `False` | DFT single points of the ML region on R, TS, and P (needs `--tsopt`) |
 | `--refine-path/--no-refine-path` | flag | `False` | Run the recursive `path-search` instead of one `path-opt` per pair |
 | `--mep-mode` | `gsm` / `dmf` | `gsm` | MEP method: GSM or DMF |

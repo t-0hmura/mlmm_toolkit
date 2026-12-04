@@ -121,6 +121,7 @@ The options shared by every ML/MM calculation command are explained once in {ref
 | `-m, --multiplicity` | integer | `1` | Spin multiplicity (2S+1) of the ML region |
 | `-b, --backend` | text | `uma` | ML-region backend (`uma`, `orb`, `mace`, `aimnet2`, `dft`) |
 | `--opt-mode` | `grad` / `hess` | `grad` | Optimizer: L-BFGS / RFO (`lbfgs` and `rfo` are aliases) |
+| `--hess-device` | `auto` / `cuda` / `cpu` | `auto` | Device for storing and using the Hessian in RFO and `--flatten`. `cpu` moves the evaluated matrix to CPU |
 | `--microiter/--no-microiter` | flag | `True` | With `hess`, alternate RFO steps of the ML region with L-BFGS relaxations of the movable MM atoms |
 | `--mm-only/--no-mm-only` | flag | `False` | Minimize the whole system on the MM force field only (`grad` only) |
 | `--thresh` | preset | `gau` | Convergence criteria (`gau_loose`, `gau`, `gau_tight`, `gau_vtight`, `baker`, `never`; see below) |

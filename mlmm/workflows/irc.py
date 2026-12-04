@@ -786,7 +786,7 @@ def cli(
         # GPU-resident by default. An explicit ``cuda`` request stays on CUDA or
         # errors -- it is never silently moved to CPU. ``cpu`` is an explicit,
         # calibrated offload for large unfrozen systems, not a silent fallback.
-        from mlmm.workflows._microiteration import resolve_hessian_device
+        from mlmm.workflows._hessian_device import resolve_hessian_device
         _requested_hess_device = (hess_device or "auto").strip().lower()
         if _requested_hess_device == "auto":
             _hess_dev = _torch_device(calc_cfg.get("ml_device", "auto"))

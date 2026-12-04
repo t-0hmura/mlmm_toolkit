@@ -48,6 +48,11 @@ from mlmm.core.defaults import (
     BFACTOR_FROZEN,
 )
 from mlmm.workflows.charge_prep import resolve_charge_spin_or_raise
+from mlmm.workflows._hessian_device import (
+    HessianDeviceCalculator,
+    explicit_hessian_device,
+    place_hessian,
+)
 from mlmm.core.utils import (
     append_xyz_trajectory as _append_xyz_trajectory,
     convert_xyz_to_pdb,
@@ -566,6 +571,7 @@ def _seed_rfo_initial_hessian(
     calculator,
     *,
     restraints_active: bool,
+    hess_device: Optional[torch.device] = None,
 ) -> str:
     """Seed RFO from the exact active PES, with safe cache reuse."""
 
@@ -574,7 +580,7 @@ def _seed_rfo_initial_hessian(
         _torch_device as _freq_torch_device,
     )
 
-    hess_device = _freq_torch_device(calc_cfg.get("ml_device", "auto"))
+    device = hess_device or _freq_torch_device(calc_cfg.get("ml_device", "auto"))
     if restraints_active:
         click.echo(
             "[opt] Distance restraints are active; calculating "
@@ -583,7 +589,7 @@ def _seed_rfo_initial_hessian(
         h_init, _ = _freq_calc_full_hessian_torch(
             geometry,
             calc_cfg,
-            hess_device,
+            device,
             refresh_geom_meta=True,
             calculator=calculator,
         )
@@ -614,6 +620,8 @@ def _seed_rfo_initial_hessian(
             h_init = h_raw.clone()
         else:
             h_init = torch.as_tensor(h_raw, dtype=torch.float64)
+        if hess_device is not None:
+            h_init = place_hessian(h_init, hess_device)
         if active_dofs is not None:
             geometry.within_partial_hessian = {
                 "active_n_dof": len(active_dofs),
@@ -632,7 +640,7 @@ def _seed_rfo_initial_hessian(
     h_init, _ = _freq_calc_full_hessian_torch(
         geometry,
         calc_cfg,
-        hess_device,
+        device,
         refresh_geom_meta=True,
         calculator=calculator,
     )
@@ -715,6 +723,7 @@ def _run_microiter_opt(
     partition: MicroiterationPartition,
     dump: bool = False,
     flatten_enabled: bool = False,
+    hess_device: Optional[torch.device] = None,
 ) -> Dict[str, Any]:
     """Run macro/micro alternating optimization (Gaussian 16-style microiteration).
 
@@ -887,7 +896,7 @@ def _run_microiter_opt(
             _calc_full_hessian_torch as _freq_calc_full_hessian_torch,
             _torch_device as _freq_torch_device,
         )
-        hess_device = _freq_torch_device(calc_cfg.get("ml_device", "auto"))
+        device = hess_device or _freq_torch_device(calc_cfg.get("ml_device", "auto"))
 
         # Always create macro calculator (needed for optimization loop below)
         macro_calc_cfg = dict(calc_cfg)
@@ -897,6 +906,8 @@ def _run_microiter_opt(
             **macro_calc_cfg,
             _high_level_backend=base_calc.core._ml_backend,
         )
+        if hess_device is not None:
+            macro_calc = HessianDeviceCalculator(macro_calc, hess_device)
 
         macro_free_atoms = list(partition.macro_active_atoms)
         macro_free_dofs = [
@@ -924,6 +935,8 @@ def _run_microiter_opt(
                 full_n_dof=geometry.cart_coords.size,
             )
             if h_init is not None:
+                if hess_device is not None:
+                    h_init = place_hessian(h_init, hess_device)
                 geometry.freeze_atoms = macro_freeze
                 geometry.set_calculator(macro_calc)
                 geometry.within_partial_hessian = {
@@ -951,7 +964,7 @@ def _run_microiter_opt(
             h_init, _ = _freq_calc_full_hessian_torch(
                 geometry,
                 macro_calc_cfg,
-                hess_device,
+                device,
                 refresh_geom_meta=True,
                 calculator=macro_calc,
             )
@@ -1362,6 +1375,14 @@ def _run_microiter_opt(
          "Used in hess mode without embedding.",
 )
 @click.option(
+    "--hess-device",
+    type=click.Choice(["auto", "cuda", "cpu"], case_sensitive=False),
+    default="auto",
+    show_default=True,
+    help="Device for Hessian storage and matrix operations in RFO and "
+         "--flatten. Does not change the calculator device.",
+)
+@click.option(
     "--flatten/--no-flatten",
     "flatten",
     default=False,
@@ -1540,6 +1561,7 @@ def cli(
     opt_mode: str,
     microiter: bool,
     flatten: bool,
+    hess_device: str,
     reject_uphill: bool,
     config_yaml: Optional[Path],
     show_config: bool,
@@ -1732,6 +1754,7 @@ def cli(
             allowed_hint="grad|hess|lbfgs|rfo",
         )
         use_rfo = (mode_resolved == "rfo")
+        hessian_device = explicit_hessian_device(hess_device)
         cli_shared = {
             "max_cycles": "max_cycles",
             "dump": "dump",
@@ -2072,6 +2095,10 @@ def cli(
             active_calc = bias_calc
             geometry.set_calculator(active_calc)
 
+        if hessian_device is not None and (use_rfo or flatten):
+            active_calc = HessianDeviceCalculator(active_calc, hessian_device)
+            geometry.set_calculator(active_calc)
+
         # Pass only opt-level values that differ from OPT_BASE defaults, so
         # optimizer-specific YAML (e.g. rfo.print_every / lbfgs.print_every)
         # is not overwritten by inherited defaults such as opt.print_every=100.
@@ -2147,6 +2174,7 @@ def cli(
                 partition=microiter_partition,
                 dump=bool(opt_cfg["dump"]),
                 flatten_enabled=bool(flatten),
+                hess_device=hessian_device,
             )
             if microiter_result is not None:
                 emit_optimizer_terminal_status(
@@ -2174,6 +2202,7 @@ def cli(
                     calc_cfg,
                     active_calc,
                     restraints_active=bool(resolved_dist_freeze),
+                    hess_device=hessian_device,
                 )
 
             main_label = "RFO" if use_rfo else "LBFGS"
@@ -2255,7 +2284,7 @@ def cli(
             geometry.set_calculator(None)
             calc_kwargs_for_flatten = dict(calc_cfg)
             calc_kwargs_for_flatten["out_hess_torch"] = True
-            device = _torch_device(calc_cfg.get("ml_device", "auto"))
+            device = hessian_device or _torch_device(calc_cfg.get("ml_device", "auto"))
             freeze_idx = list(geom_cfg.get("freeze_atoms", [])) if len(geom_cfg.get("freeze_atoms", [])) > 0 else None
             masses_amu = _safe_masses_amu(geometry.atomic_numbers)
 

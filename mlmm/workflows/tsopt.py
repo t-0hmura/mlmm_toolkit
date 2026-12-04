@@ -75,6 +75,11 @@ from mlmm.workflows.opt import (
     _convert_yaml_layer_atoms_1to0,
 )
 from mlmm.workflows.charge_prep import resolve_charge_spin_or_raise
+from mlmm.workflows._hessian_device import (
+    HessianDeviceCalculator,
+    explicit_hessian_device,
+    place_hessian,
+)
 from mlmm.core.utils import (
     append_xyz_trajectory as _append_xyz_trajectory,
     apply_layer_freeze_constraints,
@@ -2823,6 +2828,7 @@ def _run_microiter_tsopt(
     reference_mode: Optional[np.ndarray] = None,
     flatten_enabled: bool = False,
     initial_hessian: Optional[Dict[str, Any]] = None,
+    hess_device: Optional[torch.device] = None,
 ) -> Dict[str, Any]:
     """Run macro/micro alternating TS optimization (Gaussian 16-style microiteration).
 
@@ -2904,6 +2910,8 @@ def _run_microiter_tsopt(
     macro_calc_cfg["hess_mm_atoms"] = sorted(link_mm_parents)  # ML + link MM parents in Hessian
     macro_calc = mlmm(**macro_calc_cfg)
     mm_calc = mlmm_mm_only(macro_calc.core, freeze_atoms=micro_freeze)
+    if hess_device is not None:
+        macro_calc = HessianDeviceCalculator(macro_calc, hess_device)
     # Full-constraint calculator restored on the normal exit path . Built
     # lazily just before returning so it does not add a second live core to the
     # macro/micro loop's VRAM footprint (mm_calc reuses macro_calc.core).
@@ -3018,7 +3026,7 @@ def _run_microiter_tsopt(
             identity_from_context as _hess_identity,
             reconcile_active_hessian as _hess_reconcile_active,
         )
-        hess_device = _torch_device(calc_cfg.get("ml_device", "auto"))
+        device = hess_device or _torch_device(calc_cfg.get("ml_device", "auto"))
 
         # A --read-hess file comes first;
         # reuse a cached TS Hessian only on a full evaluation-identity match.
@@ -3050,6 +3058,8 @@ def _run_microiter_tsopt(
                     full_n_dof=geometry.cart_coords.size,
                 )
             if h_init is not None:
+                if hess_device is not None:
+                    h_init = place_hessian(h_init, hess_device)
                 emit(
                     "[microiter] Reusing "
                     + ("the --read-hess" if initial_hessian is not None else "cached TS")
@@ -3083,7 +3093,7 @@ def _run_microiter_tsopt(
             geometry.freeze_atoms = macro_freeze
             geometry.set_calculator(macro_calc)
 
-            h_init = _calc_full_hessian_torch(geometry, macro_calc_cfg, hess_device)
+            h_init = _calc_full_hessian_torch(geometry, macro_calc_cfg, device)
             geometry.cart_hessian = h_init
             click.echo(f"[microiter] Initial Hessian seeded (shape={h_init.shape[0]}x{h_init.shape[1]}).")
             del h_init
@@ -3408,6 +3418,23 @@ def _resolve_ts_optimizer_settings(
         )
 
 
+def _ts_hessian_device(requested, yaml_cfg) -> Optional[torch.device]:
+    """Resolve a CLI override and check the existing TS Hessian device setting."""
+    device = explicit_hessian_device(requested)
+    if device is None or not yaml_section_has_key(yaml_cfg, (("hessian_dimer",),), "device"):
+        return device
+    configured = str(yaml_cfg["hessian_dimer"]["device"]).strip().lower()
+    if configured == "auto":
+        return device
+    configured_device = torch.device(configured)
+    if device.type != configured_device.type:
+        raise click.UsageError(
+            f"Conflicting Hessian devices: --hess-device {requested} and "
+            f"hessian_dimer.device: {configured}."
+        )
+    return configured_device
+
+
 def validate_ts_optimizer_settings(yaml_cfg, opt_mode, overrides):
     """Check the optimizer settings that all will forward to tsopt."""
     kind = normalize_choice(
@@ -3434,6 +3461,7 @@ def validate_ts_optimizer_settings(yaml_cfg, opt_mode, overrides):
     _resolve_ts_optimizer_settings(
         kind, yaml_cfg, opt_cfg, simple_cfg, rsirfo_cfg, shared, check_out_dir=False,
     )
+    _ts_hessian_device(overrides.get("hess_device"), yaml_cfg)
 
 
 def _load_reference_mode(path: Path, expected_size: int) -> np.ndarray:
@@ -3677,6 +3705,14 @@ def _prepare_tsopt_output_dir(
     type=click.Choice(["Analytical", "FiniteDifference"], case_sensitive=False),
     default=None, show_default="FiniteDifference",
     help="How the backend computes the Hessian.",
+)
+@click.option(
+    "--hess-device",
+    type=click.Choice(["auto", "cuda", "cpu"], case_sensitive=False),
+    default="auto",
+    show_default=True,
+    help="Device for Hessian storage and matrix operations, including final "
+         "frequency analysis. Does not change the calculator device.",
 )
 @click.option(
     "--max-cycles",
@@ -3930,6 +3966,7 @@ def cli(
     hess_cutoff: Optional[float],
     movable_cutoff: Optional[float],
     hessian_calc_mode: Optional[str],
+    hess_device: str,
     max_cycles: Optional[int],
     dump: bool,
     out_dir: str,
@@ -4056,6 +4093,7 @@ def cli(
     use_heavy = (mode_resolved in ("rsirfo", "trim", "rsprfo"))
 
     config_layer_cfg = load_yaml_dict(config_yaml)
+    hessian_device = _ts_hessian_device(hess_device, config_layer_cfg)
     geom_cfg: Dict[str, Any] = deepcopy(GEOM_KW)
     calc_cfg: Dict[str, Any] = deepcopy(CALC_KW)
     opt_cfg: Dict[str, Any] = dict(OPT_BASE_KW)
@@ -4580,6 +4618,7 @@ def cli(
                         int(simple_cfg.get("flatten_max_iter", 0)) > 0
                     ),
                     initial_hessian=_initial_hessian,
+                    hess_device=hessian_device,
                 )
                 _heavy_optimizer_converged = bool(microiter_outcome["converged"])
                 _heavy_safeguards = dict(microiter_outcome["safeguards"])
@@ -4599,9 +4638,13 @@ def cli(
                 # --- Standard non-microiteration Hessian TS path ---
                 shared_ml_high = {}
                 base_calc = mlmm(**calc_cfg)
+                if hessian_device is not None:
+                    base_calc = HessianDeviceCalculator(base_calc, hessian_device)
                 geometry.set_calculator(base_calc)
 
-                hess_device = _torch_device(simple_cfg.get("device", calc_cfg.get("ml_device", "auto")))
+                seed_device = hessian_device or _torch_device(
+                    simple_cfg.get("device", calc_cfg.get("ml_device", "auto"))
+                )
                 if _initial_hessian is not None:
                     # Same basis and geometry metadata as a fresh evaluation.
                     _core = getattr(base_calc, "core", base_calc)
@@ -4617,13 +4660,13 @@ def cli(
                         _initial_hessian,
                         _hess_dofs if _within is not None else range(_n_dof),
                         _n_dof,
-                    ).to(hess_device)
+                    ).to(seed_device)
                     geometry.within_partial_hessian = _within
                     geometry._hess_active_atoms_last = np.asarray(_hess_atoms, dtype=int)
                     geometry._hess_active_dofs_last = np.asarray(_hess_dofs, dtype=int)
                 else:
                     click.echo("[tsopt] Seeding initial Hessian via shared freq backend.")
-                    h_init = _calc_full_hessian_torch(geometry, calc_cfg, hess_device)
+                    h_init = _calc_full_hessian_torch(geometry, calc_cfg, seed_device)
                 geometry.cart_hessian = h_init
                 click.echo(
                     f"[tsopt] Initial Hessian seeded (shape={h_init.shape[0]}x{h_init.shape[1]})."
@@ -4694,7 +4737,9 @@ def cli(
                 partial=partial_hessian_flatten_effective,
             )
             terminal_hessian_cfg = {**mlmm_kwargs_for_heavy, **shared_ml_high}
-            device = _torch_device(simple_cfg.get("device", calc_cfg.get("ml_device", "auto")))
+            device = hessian_device or _torch_device(
+                simple_cfg.get("device", calc_cfg.get("ml_device", "auto"))
+            )
 
             # Determine active atoms for frequency analysis based on --active-dof-mode.
             active_atoms_freq = _resolve_validated_hessian_analysis_atoms(
@@ -4873,6 +4918,7 @@ def cli(
                         thresh=thresh,
                         mode=mode_resolved,
                         reference_mode=restart_reference,
+                        hess_device=hessian_device,
                         flatten_enabled=bool(
                             int(simple_cfg.get("flatten_max_iter", 0)) > 0
                         ),
@@ -4893,6 +4939,8 @@ def cli(
                     )
 
                 restart_calc = mlmm(**calc_cfg)
+                if hessian_device is not None:
+                    restart_calc = HessianDeviceCalculator(restart_calc, hessian_device)
                 geometry.set_calculator(restart_calc)
                 restart_hessian = _calc_full_hessian_torch(
                     geometry, calc_cfg, device
@@ -5400,7 +5448,7 @@ def cli(
                 mem=int(simple_cfg.get("mem", 100000)),
                 use_lobpcg=bool(simple_cfg.get("use_lobpcg", True)),
                 calc_kwargs=dict(calc_cfg),
-                device=str(simple_cfg.get("device", calc_cfg.get("ml_device", "auto"))),
+                device=str(hessian_device or simple_cfg.get("device", calc_cfg.get("ml_device", "auto"))),
                 dump=bool(opt_cfg["dump"]),
                 root=int(simple_cfg.get("root", 0)),
                 dimer_kwargs=dict(simple_cfg.get("dimer", {})),

@@ -266,6 +266,7 @@ def build_tsopt_overrides(
     stop_plateau: Optional[bool] = None,
     stop_plateau_thresh: Optional[float] = None,
     stop_plateau_window: Optional[int] = None,
+    hess_device: Optional[str] = None,
 ) -> Dict[str, Any]:
     """Assemble the `tsopt_overrides` dict consumed by the post-MEP TSOPT call.
 
@@ -284,6 +285,8 @@ def build_tsopt_overrides(
         overrides["out_dir"] = tsopt_out_dir
     if hessian_calc_mode is not None:
         overrides["hessian_calc_mode"] = hessian_calc_mode
+    if hess_device is not None:
+        overrides["hess_device"] = hess_device
     if opt_mode_post_set and opt_mode_post_norm in {"grad", "hess"}:
         overrides["opt_mode"] = opt_mode_post_norm
     elif opt_mode_set:

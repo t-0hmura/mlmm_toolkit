@@ -45,7 +45,7 @@ calc:
 
 `freq` と `irc` の `--hess-device` は `cuda`・`cpu`・`auto` を受け付け、デフォルトの `auto` は `ml_device` に従います。`freq` では、計算済みの Hessian を置いて対角化するデバイスを決めます。`irc` では、初期 Hessian を置くデバイスと IRC の演算を行うデバイスを決めます。
 
-`mlmm all --hess-device` は、IRC と熱化学の振動数計算に同じ指定を渡します。
+`tsopt` と `opt` では、評価済みの Hessian の保持と行列演算に同じオプションを使います。`opt` では RFO と `--flatten` に適用します。`mlmm all --hess-device` は、TS 最適化、IRC、熱化学の振動数計算、端点の RFO 最適化に指定を渡します。
 
 ```bash
 # デフォルト: ML のデバイス

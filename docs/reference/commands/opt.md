@@ -69,6 +69,9 @@ Options:
   --microiter / --no-microiter    Alternate one RFO step with MM L-BFGS
                                   relaxation. Used in hess mode without
                                   embedding.  [default: microiter]
+  --hess-device [auto|cuda|cpu]   Device for Hessian storage and matrix
+                                  operations in RFO and --flatten. Does not
+                                  change the calculator device.  [default: auto]
   --flatten / --no-flatten        Enable/disable imaginary-mode flatten loop
                                   after optimization.  [default: no-flatten]
   --reject-uphill / --no-reject-uphill

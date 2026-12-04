@@ -121,6 +121,7 @@ ML/MM の計算コマンドに共通のオプションは {ref}`ML/MM の共通�
 | `-m, --multiplicity` | 整数 | `1` | ML 領域のスピン多重度（2S+1） |
 | `-b, --backend` | 文字列 | `uma` | ML 領域のバックエンド（`uma`, `orb`, `mace`, `aimnet2`, `dft`） |
 | `--opt-mode` | `grad` / `hess` | `grad` | 最適化法: L-BFGS / RFO（`lbfgs` と `rfo` は別名） |
+| `--hess-device` | `auto` / `cuda` / `cpu` | `auto` | RFO と `--flatten` で Hessian を保持し、行列演算を行うデバイス。`cpu` は評価済みの行列を CPU に移します |
 | `--microiter/--no-microiter` | フラグ | `True` | `hess` で、ML 領域の RFO のステップと可動 MM 原子の L-BFGS の緩和とを交互に行う |
 | `--mm-only/--no-mm-only` | フラグ | `False` | MM 力場だけで全系を最小化する（`grad` のときだけ） |
 | `--thresh` | プリセット | `gau` | 収束条件（`gau_loose`, `gau`, `gau_tight`, `gau_vtight`, `baker`, `never`。下の表を参照） |

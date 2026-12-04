@@ -32,6 +32,7 @@ from dataclasses import dataclass
 from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple
 
 from mlmm.core.utils import optimizer_cycle_count, optimizer_terminal_status
+from mlmm.workflows._hessian_device import resolve_hessian_device
 from mlmm.workflows._outcomes import optimizer_converged_bit
 
 
@@ -504,42 +505,6 @@ def build_aggregate(
         stalled=False,
         stop_reason=reason,
     )
-
-
-# ---------------------------------------------------------------------------
-# IRC/Hessian device policy
-# ---------------------------------------------------------------------------
-
-
-def resolve_hessian_device(requested: str, cuda_available: bool) -> Tuple[str, str]:
-    """Return the device policy for the IRC integration Hessian.
-
-    * ``auto``  -> GPU-first: ``cuda`` when available, else ``cpu`` (logged).
-    * ``cuda``  -> stays ``cuda``; raises :class:`ValueError` when CUDA is
-      unavailable.  An explicit CUDA request is never silently moved to CPU.
-    * ``cpu``   -> ``cpu`` (an explicit, calibrated offload choice).
-
-    Returns ``(effective_device, reason)``.  Large tensors stay GPU-resident
-    under the default (auto) policy; the CPU fallback is an explicit, logged
-    user choice, not a silent inefficiency response.
-    """
-
-    req = (requested or "auto").strip().lower()
-    if req == "cpu":
-        return "cpu", "explicit_cpu"
-    if req == "cuda":
-        if not cuda_available:
-            raise ValueError(
-                "--hess-device cuda was requested but no CUDA device is available; "
-                "an explicit CUDA request is never silently moved to CPU. "
-                "Use --hess-device cpu (or auto) instead."
-            )
-        return "cuda", "explicit_cuda"
-    if req == "auto":
-        if cuda_available:
-            return "cuda", "auto_gpu_first"
-        return "cpu", "auto_no_cuda"
-    raise ValueError(f"Unknown --hess-device value {requested!r}.")
 
 
 __all__ = [

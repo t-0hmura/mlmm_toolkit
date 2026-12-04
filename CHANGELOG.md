@@ -9,6 +9,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/).
 ### Added
 
 - `mlmm all --hess-device` selects the Hessian device for IRC and the R/TS/P frequency calculations.
+- `tsopt` and `opt` accept `--hess-device` for Hessian storage and matrix operations. `all` forwards it to TS optimization and RFO endpoint optimization.
 
 ### Changed
 

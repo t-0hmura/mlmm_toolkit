@@ -107,6 +107,7 @@ from mlmm.workflows.charge_prep import (
     configured_model_charge_spin,
     infer_present_terminal_cap_ids,
 )
+from mlmm.workflows._hessian_device import explicit_hessian_device
 from mlmm.workflows import path_search as _path_search
 from mlmm.workflows import path_opt as _path_opt
 from mlmm.workflows import opt as _opt_cli
@@ -3457,6 +3458,7 @@ def _run_tsopt_on_hei(hei_pdb: Path,
         hess_mode = overrides.get("hessian_calc_mode")
         if hess_mode:
             ts_args.extend(["--hessian-calc-mode", str(hess_mode)])
+        _append_cli_arg(ts_args, "--hess-device", overrides.get("hess_device"))
 
         if args_yaml is not None:
             ts_args.extend(["--config", str(args_yaml)])
@@ -4009,6 +4011,7 @@ def _run_opt_for_state(
     topology_pdb: Optional[Path] = None,
     precision: Optional[str] = None,
     tag: Optional[str] = None,
+    hess_device: Optional[str] = None,
 ) -> Tuple[Any, Path, Optional[bool]]:
     """
     Run opt CLI for a single endpoint and return
@@ -4071,6 +4074,8 @@ def _run_opt_for_state(
         _append_toggle_arg(args, "--stop-plateau", stop_plateau)
         _append_cli_arg(args, "--stop-plateau-thresh", stop_plateau_thresh)
         _append_cli_arg(args, "--stop-plateau-window", stop_plateau_window)
+        if opt_mode in ("hess", "rfo"):
+            _append_cli_arg(args, "--hess-device", hess_device)
 
         if args_yaml is not None:
             args.extend(["--config", str(args_yaml)])
@@ -4821,7 +4826,8 @@ def _configure_all_help_visibility(command: click.Command) -> None:
     type=click.Choice(["auto", "cuda", "cpu"], case_sensitive=False),
     default="auto",
     show_default=True,
-    help="Hessian device for IRC and thermochemistry frequency analysis.",
+    help="Device for Hessian storage and matrix operations in tsopt, irc, "
+         "freq and RFO endpoint optimization. Does not change the calculator device.",
 )
 @click.option(
     "--irc-never-stop/--no-irc-never-stop",
@@ -5149,6 +5155,8 @@ def cli(
     command_str = shlex.join(["mlmm", *map(str, _argv)])
 
     _is_param_explicit = make_is_param_explicit(ctx)
+    hess_device_forward = hess_device if _is_param_explicit("hess_device") else None
+    explicit_hessian_device(hess_device_forward)
     if resume and resume_segment is not None:
         raise click.UsageError("Use either --resume or --resume-segment.")
     resuming = resume or resume_segment is not None
@@ -5661,6 +5669,7 @@ def cli(
         dump_override_requested=dump_override_requested,
         tsopt_out_dir=tsopt_out_dir,
         hessian_calc_mode=hessian_calc_mode,
+        hess_device=hess_device_forward,
         opt_mode_post_norm=opt_mode_post_norm,
         opt_mode_post_set=opt_mode_post_set,
         opt_mode_set=opt_mode_set,
@@ -5706,7 +5715,6 @@ def cli(
         freq_pressure = _validated_thermo_condition(
             freq_pressure, name="pressure_atm"
         )
-    hess_device_forward = hess_device if _is_param_explicit("hess_device") else None
     freq_overrides = _build_freq_overrides(
         freq_max_write=freq_max_write,
         freq_amplitude_ang=freq_amplitude_ang,
@@ -7168,6 +7176,7 @@ def cli(
                     outcome=opt_outcome,
                     topology_pdb=getattr(gT, "_tsopt_topology_pdb", None),
                     tag=f"{endpoint_prefix}{state}",
+                    hess_device=hess_device_forward,
                 )
             except Exception as e:
                 _echo(

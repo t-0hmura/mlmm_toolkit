@@ -67,6 +67,7 @@ from mlmm.workflows._opt_freq_common import (
 )
 from mlmm.core.utils import _parse_freeze_atoms as _parse_freeze_atoms_opt
 from mlmm.workflows.charge_prep import resolve_charge_spin_or_raise
+from mlmm.workflows._hessian_device import explicit_hessian_device
 from mlmm.core.utils import (
     apply_ref_pdb_override,
     apply_layer_freeze_constraints,
@@ -1237,13 +1238,7 @@ def cli(
         detect_layer_enabled = False
         calc_cfg["use_bfactor_layers"] = False
 
-    if hess_device.lower() != "auto":
-        # An explicit cuda request without CUDA fails here, also under --dry-run (as in irc).
-        from mlmm.workflows._microiteration import resolve_hessian_device
-        try:
-            resolve_hessian_device(hess_device, torch.cuda.is_available())
-        except ValueError as exc:
-            raise click.ClickException(str(exc)) from exc
+    hessian_device = explicit_hessian_device(hess_device)
 
     if show_config:
         click.echo(
@@ -1405,10 +1400,7 @@ def cli(
 
     masses_amu = np.array([atomic_masses[z] for z in geometry.atomic_numbers])
     # Resolve post-evaluation Hessian placement/diagonalization separately from ML inference.
-    if hess_device.lower() == "auto":
-        device = _torch_device(calc_cfg.get("ml_device", "auto"))
-    else:
-        device = _torch_device(hess_device.lower())
+    device = hessian_device or _torch_device(calc_cfg.get("ml_device", "auto"))
     if device.type == "cpu":
         click.echo("[device] Hessian placement and diagonalization will run on CPU after evaluation.")
     masses_au_t = torch.as_tensor(masses_amu * AMU2AU, dtype=torch.float32, device=device)

@@ -157,6 +157,7 @@ ML/MM の計算コマンドに共通のオプションは {ref}`ML/MM の共通�
 | `-o, --out-dir` | パス | `./result_tsopt/` | 出力先ディレクトリ |
 | `-b, --backend` | 文字列 | `uma` | ML 領域のバックエンド（`uma`, `orb`, `mace`, `aimnet2`, `dft`） |
 | `--opt-mode` | `hess` / `dimer` / `rsirfo` / `trim` | `hess` | 最適化法: RS-P-RFO / Dimer / RS-I-RFO / TRIM（`rsprfo` = `hess`、`grad` = `dimer`）。`opt` では `grad` は L-BFGS を指す（{ref}`コマンドごとの --opt-mode <ja-opt-mode-semantics>` を参照） |
+| `--hess-device` | `auto` / `cuda` / `cpu` | `auto` | TS 最適化と振動数解析で Hessian を保持し、行列演算を行うデバイス。`cpu` は評価済みの行列を CPU に移します |
 | `--ref-mode` | パス | `None` | 反応モードの参照方向（`.npz`, `.npy`, テキスト）。`all` が MEP から渡すもので、通常は指定しない。Dimer 法では使わない |
 | `--microiter/--no-microiter` | フラグ | `True` | 各マクロ TS ステップと、可動 MM 原子の L-BFGS 緩和を交互に実行。Dimer 法では使わず、`--embedcharge` ではマイクロイテレーションなしで最適化する |
 | `--hessian-calc-mode` | `FiniteDifference` / `Analytical` | `FiniteDifference` | ML 領域の Hessian の計算法（有限差分 / 解析的） |
