@@ -361,6 +361,7 @@ def ts_bfgs_update(H, dx, dg):
     # Diagonalize Hessian, to construct positive definite version of it
     w, v = xp.linalg.eigh(H)
     Hdx = xp.abs(w) * v @ (v.T @ dx)
+    del w, v
     # s.T M s = (s.T y)**2 + (s.T |H| s)**2. Scale these
     # scalars before squaring so a valid tiny step does not underflow.
     dxdg = dx.T @ dg
@@ -372,11 +373,29 @@ def ts_bfgs_update(H, dx, dg):
     u = ((dg * y_weight + Hdx * h_weight) / scale) / (
         y_weight**2 + h_weight**2
     )
-    juT = j @ u.T
-    ts_bfgs_update = juT + juT.T - jdx * u @ u.T
-    if not bool(xp.isfinite(ts_bfgs_update).all()):
+    correction = j @ u.T
+    # Reuse the outer product for J U^T + U J^T. Each pair must be
+    # summed before either original entry is overwritten.
+    if xp is torch and correction.requires_grad:
+        correction = correction + correction.T
+    else:
+        n = correction.shape[0]
+        rows = min(512, max(1, n // 2))
+        for start in range(0, n, rows):
+            stop = start + rows
+            diagonal = correction[start:stop, start:stop]
+            diagonal[...] = diagonal + diagonal.T
+            upper = correction[start:stop, stop:]
+            lower = correction[stop:, start:stop]
+            upper_sum = upper + lower.T
+            lower += upper.T
+            upper[...] = upper_sum
+            del upper_sum
+    # Keep the scaled outer product and subtraction as separate operations.
+    correction -= (jdx * u) @ u.T
+    if not bool(xp.isfinite(correction).all()):
         raise ValueError("TS-BFGS update produced a non-finite Hessian correction.")
-    return ts_bfgs_update, "TS-BFGS"
+    return correction, "TS-BFGS"
 
 
 def ts_bfgs_update_org(H, dx, dg):

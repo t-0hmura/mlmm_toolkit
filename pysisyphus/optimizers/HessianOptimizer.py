@@ -980,7 +980,16 @@ class HessianOptimizer(Optimizer):
                 # Honor the selected update, including an explicit TS-BFGS choice.
                 dH, key = self.hessian_update_func(H_work, dx, dg)
                 self.log(f"Did {key} Hessian update.")
-                self.H = H_work + dH
+                # The built-in TS-BFGS correction owns its storage. Reuse it
+                # for the sum while keeping the accepted model for rollback.
+                if self.hessian_update_func is ts_bfgs_update and not (
+                    getattr(H_work, "requires_grad", False)
+                    or getattr(dH, "requires_grad", False)
+                ):
+                    xp = torch if isinstance(dH, torch.Tensor) else np
+                    self.H = xp.add(H_work, dH, out=dH)
+                else:
+                    self.H = H_work + dH
 
     def solve_rfo(self, rfo_mat, kind="min", prev_eigvec=None, *, alpha=1.0):
         """Solve the symmetric augmented problem and recover RFO coordinates.
@@ -1053,7 +1062,9 @@ class HessianOptimizer(Optimizer):
             raise ValueError("RFO root produces a nonfinite step.")
         eigval = eigenvalues[ind]
         self.log(f"\teigenvalue_{verbose}={eigval:.8e}")
-        return step, eigval, nu, follow_eigvec
+        # Only the selected mode survives for overlap tracking. The copy
+        # already made for the step owns its storage.
+        return step, eigval, nu.clone() if xp is torch else nu, step_nu
 
     def solve_rfo_secular(self, eigvals, gradient, alpha=1.0, kind="min",
                           prev_eigvec=None, max_iter=50, tol=1e-12):
@@ -1177,12 +1188,36 @@ class HessianOptimizer(Optimizer):
 
         return step_np, mu_cur, 1.0, eigvec_np
 
-    def filter_small_eigvals(self, eigvals, eigvecs, mask=False):
+    def filter_small_eigvals(self, eigvals, eigvecs, mask=False, *, own_eigvecs=False):
         # xp.abs handles both backends (torch.abs / np.abs share name + semantics).
         small_inds = get_xp(eigvals).abs(eigvals) < self.small_eigval_thresh
-        eigvals = eigvals[~small_inds]
-        eigvecs = eigvecs[:, ~small_inds]
         small_num = int(get_xp(small_inds).count_nonzero(small_inds))
+        if (
+            small_num == 0
+            and own_eigvecs
+            and isinstance(eigvecs, torch.Tensor)
+            and not eigvecs.requires_grad
+        ):
+            # Boolean column indexing used to return a row-major matrix.
+            # Preserve that layout for matvec rounding without allocating a
+            # second full matrix. Torch eigh returns a fresh column-major V.
+            if not eigvecs.is_contiguous():
+                n = eigvecs.shape[0]
+                tile = min(512, max(1, n // 2))
+                for i in range(0, n, tile):
+                    diagonal = eigvecs[i:i + tile, i:i + tile]
+                    diagonal.copy_(diagonal.T.clone())
+                    for j in range(i + tile, n, tile):
+                        upper = eigvecs[i:i + tile, j:j + tile]
+                        lower_t = eigvecs[j:j + tile, i:i + tile].T
+                        saved = upper.clone()
+                        upper.copy_(lower_t)
+                        lower_t.copy_(saved)
+                        del saved
+                eigvecs = eigvecs.T
+        else:
+            eigvals = eigvals[~small_inds]
+            eigvecs = eigvecs[:, ~small_inds]
         self.log(
             f"Found {small_num} small eigenvalues in Hessian. Removed "
             "corresponding eigenvalues and eigenvectors."
@@ -1217,6 +1252,7 @@ class HessianOptimizer(Optimizer):
     def _relaxed_geometry_system(self):
         # Replace this cycle's sample. Keep the Hessian model and its update
         # cadence, so a recheck neither adds a secant pair nor costs a cycle.
+        self.cur_H = None
         geom = self.geometry
         gradient_full = geom.gradient
         energy = geom.energy
@@ -1232,6 +1268,9 @@ class HessianOptimizer(Optimizer):
         if needed. Return energy, gradient and hessian for the current cycle."""
         if self._rechecking_relaxed_geometry:
             return self._relaxed_geometry_system()
+        # The previous projected/active matrix has already served its step.
+        # self.H remains the model for the next update or a rejected trial.
+        self.cur_H = None
         gradient_full = self.geometry.gradient
         energy = self.geometry.energy
         self.energies.append(energy)
@@ -1300,6 +1339,7 @@ class HessianOptimizer(Optimizer):
                 self.H.device, self.H.dtype
             )
 
+        self.cur_H = None
         H = self.H
         if self.geometry.internal:
             # Shift eigenvalues of orthogonal part to high values, so they
@@ -1307,6 +1347,7 @@ class HessianOptimizer(Optimizer):
             H_proj = self.geometry.internal.project_hessian(self.H)
             # Symmetrize hessian, as the projection may break it?!
             H = (H_proj + H_proj.T) / 2
+            del H_proj
 
         if self.geometry.internal:
             # Geometry.hessian expands a partial Cartesian block to 3N before
@@ -1344,7 +1385,9 @@ class HessianOptimizer(Optimizer):
         # xp.linalg.eigh handles both backends.
         eigvals, eigvecs = get_xp(H).linalg.eigh(H)
         # Neglect small eigenvalues
-        eigvals, eigvecs = self.filter_small_eigvals(eigvals, eigvecs)
+        eigvals, eigvecs = self.filter_small_eigvals(
+            eigvals, eigvecs, own_eigvecs=True,
+        )
 
         self.cur_H = H
         return gradient, H, eigvals, eigvecs
@@ -1400,7 +1443,10 @@ class HessianOptimizer(Optimizer):
         from pysisyphus.tr_projection import DEFAULT_TR_PROJECTION
 
         if isinstance(H, torch.Tensor):
-            H_in = H.detach().clone().to(dtype=torch.float64)
+            # Reordering created a private matrix, so only the retained
+            # Cartesian optimizer model needs a defensive copy.
+            H_in = H.detach().to(dtype=torch.float64, copy=H is self.cur_H)
+            del H
             device = H_in.device
         else:
             H_in = torch.as_tensor(
@@ -1506,10 +1552,10 @@ class HessianOptimizer(Optimizer):
             else:
                 # Fallback to full eigendecomposition
                 self.log("Secular solver failed; using full eigendecomposition.")
-                H_aug = self.get_augmented_hessian(eigvals, gradient_, alpha)
                 try:
                     rfo_step_, eigval_min, nu, self.prev_eigvec_min = self.solve_rfo(
-                        H_aug, "min", prev_eigvec=self.prev_eigvec_min, alpha=alpha
+                        self.get_augmented_hessian(eigvals, gradient_, alpha),
+                        "min", prev_eigvec=self.prev_eigvec_min, alpha=alpha,
                     )
                 except ZeroDivisionError:
                     self.log("RFO hard case; using the trust-region Newton step.")
@@ -1550,9 +1596,11 @@ class HessianOptimizer(Optimizer):
             if secular_result is not None:
                 rfo_step_, eigval_min, nu, _ = secular_result
             else:
-                H_aug = self.get_augmented_hessian(eigvals, gradient_, alpha=1.0)
                 try:
-                    rfo_step_, eigval_min, nu, _ = self.solve_rfo(H_aug, "min")
+                    rfo_step_, eigval_min, nu, _ = self.solve_rfo(
+                        self.get_augmented_hessian(eigvals, gradient_, alpha=1.0),
+                        "min",
+                    )
                 except ZeroDivisionError:
                     self.log("RFO hard case; using the trust-region Newton step.")
                     return self.get_newton_step_on_trust(eigvals, eigvecs, gradient)

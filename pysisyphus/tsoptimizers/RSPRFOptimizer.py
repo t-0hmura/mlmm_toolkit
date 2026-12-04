@@ -98,6 +98,7 @@ class RSPRFOptimizer(TSHessianOptimizer):
                     result = self.solve_rfo(
                         augmented, kind, prev_eigvec=previous, alpha=alpha
                     )
+                    del augmented
                 step[indices] = result[0]
                 returned.append(result[3])
             cart = eigvecs @ (step + ip_step_trans)
@@ -166,6 +167,7 @@ class RSPRFOptimizer(TSHessianOptimizer):
 
     def optimize(self):
         energy, gradient, H, eigvals, eigvecs, resetted = self.housekeeping()
+        del H
         self.update_ts_mode(eigvals, eigvecs)
 
         # RS-PRFO uses np.linalg.norm and scalar Python loops; coerce torch
@@ -263,6 +265,7 @@ class RSPRFOptimizer(TSHessianOptimizer):
                     )
                     self._last_atomic_trust["discarded_line_search"] = True
             except ZeroDivisionError:
+                del eigvecs
                 step, gradient = self._image_trust_step()
                 image_step = True
         for mu in range(0 if restrict_atomic else self.max_micro_cycles):
@@ -291,9 +294,11 @@ class RSPRFOptimizer(TSHessianOptimizer):
                         H_aug_max, "max", prev_eigvec=self.prev_eigvec_max, alpha=alpha
                     )
                 except ZeroDivisionError:
+                    del H_aug_max, eigvecs
                     step, gradient = self._image_trust_step()
                     image_step = True
                     break
+                del H_aug_max
 
             # Minimize energy along all modes, but the TS mode.
             secular_min = self.solve_rfo_secular(
@@ -311,9 +316,11 @@ class RSPRFOptimizer(TSHessianOptimizer):
                         H_aug_min, "min", prev_eigvec=self.prev_eigvec_min, alpha=alpha
                     )
                 except ZeroDivisionError:
+                    del H_aug_min, eigvecs
                     step, gradient = self._image_trust_step()
                     image_step = True
                     break
+                del H_aug_min
 
             # Calculate overlap between directions over the course of the micro cycles
             # if mu == 0:
@@ -402,6 +409,7 @@ class RSPRFOptimizer(TSHessianOptimizer):
         if not image_step:
             step += ip_step_trans
             step = eigvecs.dot(step)
+            del eigvecs
         step_norm = np.linalg.norm(step)
         if atomic_trust:
             step_norm = self._trust_step_norm(step)

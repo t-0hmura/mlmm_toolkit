@@ -158,6 +158,7 @@ from pysisyphus.normal_modes import (
     _strict_negative_count,
     frequency_partition_info,
 )
+from pysisyphus.tsoptimizers.TSHessianOptimizer import TSHessianOptimizer
 
 logger = logging.getLogger(__name__)
 
@@ -286,6 +287,15 @@ def _hessian_postprocessing_is_ready(optimizer: Any) -> bool:
              or getattr(optimizer, "is_stalled", False))
         and not getattr(optimizer, "_last_exact_failure_reason", None)
     )
+
+
+def _release_terminal_optimizer_hessians(optimizer: Any) -> Optional[int]:
+    """Release the finished TS model while retaining its basis dimension."""
+    if isinstance(optimizer, TSHessianOptimizer):
+        size = int(optimizer.cur_H.shape[0]) if optimizer.cur_H is not None else None
+        optimizer.H = optimizer.cur_H = None
+        return size
+    return None
 
 
 def _hessian_result_status(
@@ -776,7 +786,7 @@ def _mode_direction_by_root(H_t: torch.Tensor,
                 u_mw_reduced = v_mw_sub[:, 0]
             except Exception:
                 evals_f, evecs_f = torch.linalg.eigh(Hmw_proj, UPLO="U")
-                u_mw_reduced = evecs_f[:, torch.argmin(evals_f)]
+                u_mw_reduced = evecs_f[:, torch.argmin(evals_f)].clone()
                 del evals_f, evecs_f
         else:
             evals, evecs_mw = torch.linalg.eigh(Hmw_proj, UPLO="U")  # ascending
@@ -787,8 +797,9 @@ def _mode_direction_by_root(H_t: torch.Tensor,
             else:
                 k = max(0, min(int(root), neg_inds.numel() - 1))
                 pick = int(neg_inds[k].item())
-            u_mw_reduced = evecs_mw[:, pick]
+            u_mw_reduced = evecs_mw[:, pick].clone()
             del evals, evecs_mw
+        del Hmw_proj
 
         u_mw_sub = (
             lift.T @ u_mw_reduced if lift is not None else u_mw_reduced
@@ -798,10 +809,10 @@ def _mode_direction_by_root(H_t: torch.Tensor,
         N = coords_bohr_t.shape[0]
         if freeze_idx:
             frozen = set(int(i) for i in freeze_idx if 0 <= int(i) < N)
-            mask_dof = torch.ones(3 * N, dtype=torch.bool, device=Hmw_proj.device)
+            mask_dof = torch.ones(3 * N, dtype=torch.bool, device=H_t.device)
             for i in frozen:
                 mask_dof[3 * i:3 * i + 3] = False
-            u_mw_full = torch.zeros(3 * N, dtype=Hmw_proj.dtype, device=Hmw_proj.device)
+            u_mw_full = torch.zeros(3 * N, dtype=H_t.dtype, device=H_t.device)
             u_mw_full[mask_dof] = u_mw_sub
             u_mw = u_mw_full
             del mask_dof, frozen
@@ -809,7 +820,7 @@ def _mode_direction_by_root(H_t: torch.Tensor,
             u_mw = u_mw_sub
 
         # Convert mass-weighted → Cartesian & normalize
-        masses_amu_t = (masses_au_t / AMU2AU).to(dtype=Hmw_proj.dtype, device=Hmw_proj.device)
+        masses_amu_t = (masses_au_t / AMU2AU).to(dtype=H_t.dtype, device=H_t.device)
         m3 = torch.repeat_interleave(masses_amu_t, 3).clamp(min=1e-10)
         inv_sqrt_m = torch.sqrt(1.0 / m3)
         v = inv_sqrt_m * u_mw
@@ -1150,6 +1161,16 @@ def _frequencies_from_Hact(H_act: torch.Tensor,
         return freqs_cm
 
 
+def _hessian_for_mode_analysis(H_act: torch.Tensor, overwrite: bool) -> torch.Tensor:
+    # A clone of a strided sub-block packs it into contiguous storage.
+    # Preserve that layout for projection and diagonalization.
+    if overwrite and not H_act.requires_grad and (
+        H_act.is_contiguous() or H_act.T.is_contiguous()
+    ):
+        return H_act
+    return H_act.clone()
+
+
 def _modes_from_Hact_embedded(H_act: torch.Tensor,
                               atomic_numbers: List[int],
                               coords_bohr: np.ndarray,
@@ -1158,11 +1179,14 @@ def _modes_from_Hact_embedded(H_act: torch.Tensor,
                               tr_projection: str = "constrained",
                               projection_info: Optional[dict] = None,
                               frequency_zero_cutoff_cm: float = DEFAULT_FREQUENCY_ZERO_CUTOFF_CM,
-                              *, expand_modes: bool = True) -> Tuple[np.ndarray, torch.Tensor]:
+                              *, expand_modes: bool = True,
+                              overwrite_hessian: bool = False,
+                              imaginary_only: bool = False) -> Tuple[np.ndarray, torch.Tensor]:
     """
     Diagonalize active-block Hessian with mass-weight/TR in active space and return:
       freqs_cm : (nmode,)
-      modes    : mass-weighted eigenvectors (torch), in active DOFs if expand_modes=False
+      modes    : mass-weighted eigenvectors (torch), in active DOFs if expand_modes=False.
+                 With imaginary_only, retain only the leading resolved imaginary modes.
     """
     with torch.no_grad():
         N = len(atomic_numbers)
@@ -1173,7 +1197,7 @@ def _modes_from_Hact_embedded(H_act: torch.Tensor,
             device=device,
         )
         Hmw, lift = _mw_tr_project_active_inplace(
-            H_act.clone(),
+            _hessian_for_mode_analysis(H_act, overwrite_hessian),
             coords_full,
             masses_full_au,
             active_idx,
@@ -1185,6 +1209,7 @@ def _modes_from_Hact_embedded(H_act: torch.Tensor,
         from mlmm.core.utils import symmetrize_inplace
         symmetrize_inplace(Hmw)
         omega2, Vsub = torch.linalg.eigh(Hmw, UPLO="U")
+        del Hmw
         if lift is not None:
             # Lift the reduced eigenvectors back to the active DOF space.
             Vsub = lift.T @ Vsub  # (3N_act, nmode)
@@ -1202,8 +1227,13 @@ def _modes_from_Hact_embedded(H_act: torch.Tensor,
         frequency_info = frequency_partition_info(freqs_cm, frequency_zero_cutoff_cm)
         if projection_info is not None:
             projection_info.update(frequency_info)
+        if imaginary_only:
+            # The ascending spectrum places the selected imaginary modes first.
+            n_imag = np.count_nonzero(freqs_cm < -abs(frequency_zero_cutoff_cm))
+            if n_imag < modes.shape[0]:
+                modes = modes[:n_imag].clone()
 
-        del coords_full, masses_full_au, Hmw, omega2, Vsub
+        del coords_full, masses_full_au, omega2, Vsub
         _clear_cuda_cache(H_act)
         return freqs_cm, modes
 
@@ -1216,7 +1246,8 @@ def _mode_direction_by_root_from_Hact(H_act: torch.Tensor,
                                       device: torch.device,
                                       root: int = 0,
                                       tr_projection: str = "constrained",
-                                      projection_info: Optional[dict] = None) -> np.ndarray:
+                                      projection_info: Optional[dict] = None,
+                                      *, overwrite_hessian: bool = False) -> np.ndarray:
     """
     TS direction from the *active* Hessian block. Mass-weighting/TR are done in the
     active space. Result is embedded back to full 3N in Cartesian space.
@@ -1227,7 +1258,7 @@ def _mode_direction_by_root_from_Hact(H_act: torch.Tensor,
         masses_act_au = masses_au_t[active_idx].to(device=device, dtype=H_act.dtype)
         # mass-weight + TR in active space
         Hmw, lift = _mw_tr_project_active_inplace(
-            H_act.clone(),
+            _hessian_for_mode_analysis(H_act, overwrite_hessian),
             coords_full,
             masses_au_t.to(device=device, dtype=H_act.dtype),
             active_idx,
@@ -1250,7 +1281,7 @@ def _mode_direction_by_root_from_Hact(H_act: torch.Tensor,
                 u_mw_reduced = V[:, 0]
             except Exception:
                 vals, vecs = torch.linalg.eigh(Hmw, UPLO="U")
-                u_mw_reduced = vecs[:, torch.argmin(vals)]
+                u_mw_reduced = vecs[:, torch.argmin(vals)].clone()
                 del vals, vecs
         else:
             vals, vecs = torch.linalg.eigh(Hmw, UPLO="U")
@@ -1261,8 +1292,9 @@ def _mode_direction_by_root_from_Hact(H_act: torch.Tensor,
             else:
                 k = max(0, min(int(root), neg_inds.numel() - 1))
                 pick = int(neg_inds[k].item())
-            u_mw_reduced = vecs[:, pick]
+            u_mw_reduced = vecs[:, pick].clone()
             del vals, vecs
+        del Hmw
 
         u_mw = lift.T @ u_mw_reduced if lift is not None else u_mw_reduced
 
@@ -1278,7 +1310,7 @@ def _mode_direction_by_root_from_Hact(H_act: torch.Tensor,
         full[mask_t] = v_cart_act
         mode = full.reshape(-1, 3).detach().cpu().numpy()
 
-        del coords_full, masses_act_au, masses_act_amu, m3, v_cart_act, full, mask_t, Hmw, u_mw
+        del coords_full, masses_act_au, masses_act_amu, m3, v_cart_act, full, mask_t, u_mw
         _clear_cuda_cache(H_act)
         return mode
 
@@ -1551,30 +1583,29 @@ def _bofill_update_active(H_act: torch.Tensor,
     gamma = phi / denom_psb_d2                          # for d xi^T + xi d^T
 
     n = H_act.shape[0]
-    iu0, iu1 = torch.triu_indices(n, n, device=device)
-    is_diag = (iu0 == iu1)
-    off = ~is_diag
-
     # Diagonal contributions (i == j): alpha*xi_i^2 + beta*d_i^2 + 2*gamma*d_i*xi_i
-    if is_diag.any():
-        idx = iu0[is_diag]
-        diag_inc = (alpha * xi[idx] * xi[idx]
-                    + beta * d[idx] * d[idx]
-                    + 2.0 * gamma * d[idx] * xi[idx])
-        # CHEMISTRY-RULE:7 write back by ASSIGNMENT, never `.add_`. `H_act[idx, idx]` with a
-        # tensor index is advanced indexing, which returns a COPY, so an in-place add on it is
-        # silently discarded and the Hessian never updates.
-        H_act[idx, idx] = H_act[idx, idx] + diag_inc
+    idx = torch.arange(n, device=device)
+    diag_inc = (alpha * xi[idx] * xi[idx]
+                + beta * d[idx] * d[idx]
+                + 2.0 * gamma * d[idx] * xi[idx])
+    # CHEMISTRY-RULE:7 write back by assignment. Advanced indexing returns a
+    # copy, so calling .add_() on the indexed result would discard the update.
+    H_act[idx, idx] = H_act[idx, idx] + diag_inc
 
-    # Off-diagonal (i < j): symmetric update
-    if off.any():
-        i = iu0[off]
-        j = iu1[off]
+    # Bound the upper-triangle index and arithmetic buffers by processing
+    # strips of at most 2**18 entries (or one row if n exceeds that budget).
+    rows = max(1, (1 << 18) // max(1, n))
+    for start in range(0, n - 1, rows):
+        stop = min(start + rows, n - 1)
+        i, j = torch.triu_indices(stop - start, n - start, offset=1, device=device)
+        i.add_(start)
+        j.add_(start)
         inc = (alpha * xi[i] * xi[j]
                + beta * d[i] * d[j]
                + gamma * (d[i] * xi[j] + xi[i] * d[j]))
         H_act[i, j] = H_act[i, j] + inc
         H_act[j, i] = H_act[j, i] + inc
+        del i, j, inc
 
     return H_act
 
@@ -2289,6 +2320,7 @@ class HessianDimer:
                     self.masses_au_t, active_idx, self.device, root=self.root,
                     tr_projection=self.tr_projection,
                     projection_info=self.rigid_projection_info,
+                    overwrite_hessian=True,
                 )
             np.savetxt(self.mode_path, mode_xyz, fmt="%.12f")
             del H_t, coords_bohr_t, mode_xyz
@@ -2435,6 +2467,7 @@ class HessianDimer:
                 self.masses_au_t, active_idx, self.device, root=self.root,
                 tr_projection=self.tr_projection,
                 projection_info=self.rigid_projection_info,
+                overwrite_hessian=True,
             )
         np.savetxt(self.mode_path, mode_xyz, fmt="%.12f")
         del mode_xyz, coords_bohr_t, H_t
@@ -2485,6 +2518,7 @@ class HessianDimer:
                     self.masses_au_t, active_idx, self.device, root=self.root,
                     tr_projection=self.tr_projection,
                     projection_info=self.rigid_projection_info,
+                    overwrite_hessian=True,
                 )
             np.savetxt(self.mode_path, mode_xyz, fmt="%.12f")
             del mode_xyz, coords_bohr_t, H_t
@@ -2562,6 +2596,7 @@ class HessianDimer:
                     projection_info=self.rigid_projection_info,
                     frequency_zero_cutoff_cm=self.neg_freq_thresh_cm,
                     expand_modes=False,
+                    imaginary_only=True,
                 )
 
                 # (c) Do flatten step using the approximate modes
@@ -2596,11 +2631,14 @@ class HessianDimer:
                     self.masses_au_t, active_idx, self.device, root=self.root,
                     tr_projection=self.tr_projection,
                     projection_info=self.rigid_projection_info,
+                    overwrite_hessian=not self.flatten_loop_bofill,
                 )
                 np.savetxt(self.mode_path, mode_xyz, fmt="%.12f")
                 del mode_xyz
 
                 # (f) Re-optimize with Dimer (consumes global cycle budget)
+                if not self.flatten_loop_bofill:
+                    H_act = None
                 # Clear VRAM before dimer loop to ensure space for Hessian recomputation
                 if torch.cuda.is_available():
                     torch.cuda.empty_cache()
@@ -2634,6 +2672,7 @@ class HessianDimer:
                     # The default path makes the next mode decision from the
                     # Hessian at the current coordinates, not from a stale
                     # pre-flatten approximation.
+                    H_act = None
                     H_next = self._calc_full_hessian_cached(
                         self.calc_kwargs_full,
                         allow_reuse=zero_step_flat,
@@ -2641,19 +2680,17 @@ class HessianDimer:
                     H_final_reuse_cpu = H_next.detach().cpu().clone()
                     H_final_reuse_coords = self.geom.cart_coords.copy()
                     if H_next.size(0) == 3 * N:
-                        H_next_active = _extract_active_block(H_next, mask_dof)
-                        del H_next
+                        H_act = _extract_active_block(H_next, mask_dof)
                     else:
                         active_idx, mask_dof = self._resolve_hessian_active_subspace(
                             H_next, N
                         )
-                        H_next_active = H_next
-                    old_H_act = H_act
-                    H_act = H_next_active
-                    del old_H_act
+                        H_act = H_next
+                    del H_next
                     _clear_cuda_cache()
                     if self.flatten_loop_bofill:
                         g_prev = _calc_gradient(self.geom, self.calc_kwargs).reshape(-1)
+            del H_act
         elif self.flatten_max_iter > 0:
             self.flatten_skip_reason = (
                 "max-cycles budget exhausted before flattening"
@@ -2742,6 +2779,7 @@ class HessianDimer:
                 projection_info=self.rigid_projection_info,
                 frequency_zero_cutoff_cm=self.neg_freq_thresh_cm,
                 expand_modes=False,
+                overwrite_hessian=True,
             )
 
             self.rigid_projection_info.update({
@@ -4826,6 +4864,7 @@ def cli(
                     projection_info=rigid_projection_info,
                     frequency_zero_cutoff_cm=neg_freq_thresh_cm,
                     expand_modes=False,
+                    overwrite_hessian=True,
                 )
                 modes_local = modes_gpu.detach().cpu()
                 del modes_gpu
@@ -4853,6 +4892,9 @@ def cli(
                     requested_active_atoms=requested_active_atoms,
                     frequency_zero_cutoff_cm=neg_freq_thresh_cm,
                 )
+                # PHVA reuse has already copied the raw exact Hessian to CPU.
+                # A plateau check needs only the old basis dimension.
+                hessian_size = _release_terminal_optimizer_hessians(current_optimizer)
                 if cached is not None:
                     (
                         freqs_local,
@@ -4877,7 +4919,10 @@ def cli(
                 freqs_local, modes_local = _calc_freqs_and_modes()
                 match_mode = getattr(current_optimizer, "record_plateau_target_mode", None)
                 if getattr(current_optimizer, "stopped_on_energy_plateau", False) and match_mode:
-                    match_mode(freqs_local, modes_local, rigid_projection_info)
+                    match_mode(
+                        freqs_local, modes_local, rigid_projection_info,
+                        hessian_size=hessian_size,
+                    )
                     safeguards.update(_optimizer_safeguard_payload(current_optimizer))
                 return freqs_local, modes_local
 
@@ -4978,6 +5023,7 @@ def cli(
             )
             if not _do_final_freq:
                 freqs_cm, modes = None, None
+                _release_terminal_optimizer_hessians(last_optimizer)
             try:
                 if _do_final_freq:
                     freqs_cm, modes = _terminal_freqs_and_modes(last_optimizer, _heavy_safeguards)
@@ -5061,6 +5107,7 @@ def cli(
                                 branch_optimizer, safeguards,
                             )
                         else:
+                            _release_terminal_optimizer_hessians(branch_optimizer)
                             branch_freqs = np.asarray([], dtype=float)
                             branch_modes = torch.empty(
                                 (0, geometry.cart_coords.size), dtype=torch.float64
@@ -5270,6 +5317,8 @@ def cli(
                         # flatten branch (the run that produced the final geometry).
                         _heavy_microiteration_obj = selected_result["microiteration_obj"]
                         _heavy_micro_cycles = selected_result["micro_cycles"]
+                        # The selected fields now own the surviving branch data.
+                        primary_result = alternate_result = selected_result = None
                         ims = [float(x) for x in freqs_cm if x < -abs(neg_freq_thresh_cm)]
                         emit(f"[Imaginary modes] n={n_imag} ({ims})", narrative=True)
                         _warn_if_leading_imaginary_mode_is_soft(ims)

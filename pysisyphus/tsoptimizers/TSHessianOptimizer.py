@@ -539,7 +539,7 @@ class TSHessianOptimizer(HessianOptimizer):
         """Return the configured Cartesian reference in ``eigvecs`` space."""
         if self.reference_mode is None:
             return None
-        n_eig = int(eigvecs.shape[0])
+        n_eig = eigvecs if isinstance(eigvecs, int) else int(eigvecs.shape[0])
         mode = np.asarray(self.reference_mode, dtype=float).reshape(-1)
         full_size = int(self.geometry.cart_coords.size)
         candidates = (
@@ -611,7 +611,7 @@ class TSHessianOptimizer(HessianOptimizer):
         transported mode is available (for example in a focused unit call
         before ``prepare_opt``), fall back to the Cartesian reference mapping.
         """
-        n_eig = int(eigvecs.shape[0])
+        n_eig = eigvecs if isinstance(eigvecs, int) else int(eigvecs.shape[0])
         if self.reference_mode is not None and len(self.ts_modes):
             mode = self.ts_modes[0]
             if isinstance(mode, torch.Tensor):
@@ -678,6 +678,7 @@ class TSHessianOptimizer(HessianOptimizer):
 
     def _recovery_mode_from_mw(
         self, modes, mode_index, *, projection_info=None, internal_jacobian=None,
+        hessian_size=None,
     ):
         """Convert one mass-weighted vibration to the optimizer's DOFs."""
         if modes is None or len(modes) == 0:
@@ -706,13 +707,13 @@ class TSHessianOptimizer(HessianOptimizer):
             mode = internal_jacobian @ np.asarray(mode_full)
         else:
             mode = np.asarray(self.active_from_full(mode_full), dtype=float)
-        expected = int(self.cur_H.shape[0])
+        expected = int(self.cur_H.shape[0]) if hessian_size is None else hessian_size
         norm = float(np.linalg.norm(mode))
         if mode.size != expected or not np.isfinite(norm) or norm <= 0.0:
             return None
         return mode / norm
 
-    def record_plateau_target_mode(self, freqs_cm, modes, projection_info):
+    def record_plateau_target_mode(self, freqs_cm, modes, projection_info, *, hessian_size=None):
         """Identify the reaction mode in the workflow's exact terminal PHVA."""
         from pysisyphus.normal_modes import resolved_imaginary_mask
 
@@ -720,12 +721,14 @@ class TSHessianOptimizer(HessianOptimizer):
         # Terminal PHVA supplies Cartesian modes, even for an internal-coordinate optimizer.
         internal = self.geometry.internal
         jacobian = None if internal is None else np.asarray(internal.B)
+        if hessian_size is None and self.cur_H is not None:
+            hessian_size = int(self.cur_H.shape[0])
         self._last_exact_physical_mode = None
         physical_mode = self._match_exact_physical_mode(
-            freqs_cm, modes, neg_mask, self.cur_H,
+            freqs_cm, modes, neg_mask, hessian_size,
             partial(
                 self._recovery_mode_from_mw, projection_info=projection_info,
-                internal_jacobian=jacobian,
+                internal_jacobian=jacobian, hessian_size=hessian_size,
             ),
         )
         if physical_mode is not None:
@@ -1383,6 +1386,8 @@ class TSHessianOptimizer(HessianOptimizer):
                             "negative curvature"
                         )
         elif can_reject_trial:
+            del H, eigvals, eigvecs
+            self.cur_H = None
             return self._reject_lost_mode_trial(snapshot)
 
         return energy, gradient, H, eigvals, eigvecs, resetted
