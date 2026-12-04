@@ -6,15 +6,6 @@ The format follows [Keep a Changelog](https://keepachangelog.com/).
 
 ## [Unreleased]
 
-### Added
-
-- `mlmm all --hess-device` selects the Hessian device for IRC and the R/TS/P frequency calculations.
-- `tsopt` and `opt` accept `--hess-device` for Hessian storage and matrix operations. `all` forwards it to TS optimization and RFO endpoint optimization.
-
-### Changed
-
-- IRC keeps one dense working Hessian on the GPU between evaluations. The backward TS seed is saved on the CPU, and Bofill update factors recover the Hessian products needed by the corrector.
-
 ## [0.8.0] — 2026-12-01
 
 ### Breaking changes
@@ -31,8 +22,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/).
 - Four-point water with `--mm-backend openmm` and `--embedcharge` is rejected, because the embedding charges would use stale virtual-site positions.
 - `define-layer` rejects an atom specification that matches more than one atom, and `oniom-export` rejects coordinates whose atom order differs from the model.
 
+### Added
+
+- `tsopt`, `opt` and `all` accept `--hess-device` for Hessian storage and matrix operations, as `irc` and `freq` already did. `all` forwards it to TS optimization, IRC, the R/TS/P frequency calculations and RFO endpoint optimization.
+
 ### Changed
 
+- IRC keeps one dense working Hessian on the GPU between evaluations. The backward TS seed is saved on the CPU, and Bofill update factors recover the Hessian products needed by the corrector.
 - TS optimization and flattening release Hessians and eigenvectors after their last use.
 - The TS-BFGS update in `opt --opt-mode hess` uses fewer dense temporary matrices.
 - Optional Bofill updates in Dimer flattening process triangular indices in bounded row blocks.
@@ -45,6 +41,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/).
 
 ### Fixed
 
+- `--flatten` runs after an energy-plateau stop with two or more imaginary modes. It had stopped with "target mode sign never determined" because the plateau stop never identified the reaction mode.
 - `mlmm all -b dft` writes only calculator keys to the child `calc.dft`, so the child stages no longer stop on unknown keys.
 - MM-only micro steps evaluate the MM system once per step instead of twice (a regression since v0.3.3).
 - The `hessian_ff` native kernels release the Python GIL, so the ML (GPU) and MM (CPU) evaluations run in parallel as documented.
