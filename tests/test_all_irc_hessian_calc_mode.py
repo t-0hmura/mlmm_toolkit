@@ -7,6 +7,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from _all_stub_harness import option, run_all
 from mlmm.workflows import all as all_workflow
 
 
@@ -57,3 +58,16 @@ def test_irc_child_receives_hessian_calc_mode(tmp_path, monkeypatch, mode) -> No
         assert "--hessian-calc-mode" not in args
     else:
         assert args[args.index("--hessian-calc-mode") + 1] == mode
+
+
+@pytest.mark.parametrize("device", [None, "cpu", "cuda", "auto"])
+def test_all_hess_device_forwarding(tmp_path, monkeypatch, device):
+    selection = [] if device is None else ["--hess-device", device]
+    run = run_all(tmp_path, monkeypatch, extra=["--tsopt", "--thermo", *selection])
+
+    assert run.result.exit_code == 0, run.result.output
+    assert len(run.child_args("irc")) == 1
+    assert len(run.child_args("freq")) == 3
+    for child, args in run.calls:
+        expected = device if child in {"irc", "freq"} else None
+        assert option(args, "--hess-device") == expected

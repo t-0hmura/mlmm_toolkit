@@ -45,6 +45,8 @@ calc:
 
 `freq` and `irc` take `--hess-device`: `cuda`, `cpu`, or `auto` (default), which follows `ml_device`. In `freq`, it sets where the evaluated Hessian is kept and diagonalized. In `irc`, it sets where the initial Hessian is stored and where the IRC operations run.
 
+`mlmm all --hess-device` passes the choice to its IRC and thermochemistry frequency calculations.
+
 ```bash
 # Default: the ML device
 mlmm freq -i r_complex_layered.pdb --parm7 real.parm7 -q -1

@@ -1041,6 +1041,7 @@ def cli(
                         "active_dofs": active_dofs,
                         "active_atoms": sorted(set(d // 3 for d in active_dofs)),
                     }
+                del h_raw, cached
             else:
                 _initial_hessian_source = "fresh"
                 click.echo("[irc] Seeding initial Hessian via shared freq backend.")
@@ -1081,6 +1082,7 @@ def cli(
                     f"space ({_full_n_dof}); refusing to run IRC on a cropped basis."
                 )
 
+            # IRC.run consumes this seed and clears Geometry's Hessian cache.
             geometry.cart_hessian = h_init
             click.echo(f"[irc] Initial Hessian seeded (shape={h_init.shape[0]}x{h_init.shape[1]}).")
             del h_init

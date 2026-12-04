@@ -91,7 +91,7 @@ class EulerPC(IRC):
             energy,
             mw_grad_act,
             self.mw_hessian,
-            copy_hessian=True,
+            track_hessian=True,
         )
 
         if self.downhill:
@@ -106,6 +106,7 @@ class EulerPC(IRC):
 
     def _apply_hessian_update(self, dx, dg):
         """Apply a quasi-Newton update without retaining a dense temporary."""
+        dwi = getattr(self, "dwi", None)
         if (
             isinstance(self.mw_hessian, torch.Tensor)
             and self.hessian_update_func is bofill_update
@@ -113,9 +114,13 @@ class EulerPC(IRC):
         ):
             U, C = bofill_rank2_factors(self.mw_hessian, dx, dg)
             self.mw_hessian.addmm_(U, C @ U.t())
+            if dwi is not None:
+                dwi.track_rank2_update(self.mw_hessian, U, C)
             return "Bofill"
 
         dH, key = self.hessian_update_func(self.mw_hessian, dx, dg)
+        if dwi is not None:
+            dwi.freeze_hessian(self.mw_hessian)
         if isinstance(self.mw_hessian, torch.Tensor):
             self.mw_hessian.add_(dH)
         else:
@@ -148,17 +153,18 @@ class EulerPC(IRC):
 
         if self.cur_cycle > 0:
             if self.hessian_recalc and (self.cur_cycle % self.hessian_recalc == 0):
+                hessian_device = getattr(self.mw_hessian, "device", None)
+                self.dwi.freeze_hessian(self.mw_hessian)
+                self.mw_hessian = None
+                if torch.cuda.is_available():
+                    torch.cuda.empty_cache()
                 H_new = self.geometry.hessian
                 act_n = len(self._act_dofs)
                 if H_new.shape[0] != act_n:
                     H_new = active_square(H_new, self._act_dofs)
-                _old_mw_hessian = self.mw_hessian
-                self.mw_hessian = None
-                del _old_mw_hessian
-                if torch.cuda.is_available():
-                    torch.cuda.empty_cache()
-                self.mw_hessian = self._mw_hessian_active(H_new)
                 self.geometry.clear()
+                self.mw_hessian = self._mw_hessian_active(H_new, device=hessian_device)
+                del H_new
                 self.log("Calculated exact hessian")
             else:
                 dx = self._to_active_vec(self.mw_coords - self.irc_mw_coords[-2])
@@ -170,7 +176,7 @@ class EulerPC(IRC):
                 energy,
                 mw_grad_act,
                 self.mw_hessian,
-                copy_hessian=True,
+                track_hessian=True,
             )
 
         # Create a copy of the inital coordinates for the determination
@@ -290,7 +296,7 @@ class EulerPC(IRC):
             energy,
             mw_grad_act,
             self.mw_hessian,
-            copy_hessian=True,
+            track_hessian=True,
         )
 
         corrected_mw_coords_act = self.corr_func(self._to_active_vec(init_mw_coords), self.step_length, self.dwi)

@@ -9,18 +9,44 @@ import numpy as np
 
 import torch
 
+
+class _HessianHistory:
+    """A snapshot represented by its current base minus subsequent updates."""
+
+    def __init__(self, hessian):
+        self.base = hessian
+        self.updates = []
+
+    def __matmul__(self, step):
+        curvature = self.base @ step
+        for U, C in self.updates:
+            curvature.addmv_(U, C @ (U.t() @ step), alpha=-1)
+        return curvature
+
+    @property
+    def dtype(self):
+        return self.base.dtype
+
+    @property
+    def device(self):
+        return self.base.device
+
+
 def taylor(energy, gradient, hessian, step):
     """Taylor series expansion of the energy to second order."""
     if isinstance(hessian, torch.Tensor):
         step_t = torch.as_tensor(step, dtype=hessian.dtype, device=hessian.device)
         return energy + step @ gradient + 0.5 * (step_t @ hessian @ step_t).item()
+    elif isinstance(hessian, _HessianHistory):
+        step_t = torch.as_tensor(step, dtype=hessian.dtype, device=hessian.device)
+        return energy + step @ gradient + 0.5 * (step_t @ (hessian @ step_t)).item()
     else:
         return energy + step @ gradient + 0.5 * step @ hessian @ step
 
 
 def taylor_grad(gradient, hessian, step):
     """Gradient of a Taylor series expansion of the energy to second order."""
-    if isinstance(hessian, torch.Tensor):
+    if isinstance(hessian, (torch.Tensor, _HessianHistory)):
         step_t = torch.as_tensor(step, dtype=hessian.dtype, device=hessian.device)
         return gradient + (hessian @ step_t).cpu().numpy()
     else:
@@ -29,7 +55,7 @@ def taylor_grad(gradient, hessian, step):
 
 def _taylor_energy_and_gradient(energy, gradient, hessian, step):
     """Evaluate both derivatives using one Hessian-vector product."""
-    if isinstance(hessian, torch.Tensor):
+    if isinstance(hessian, (torch.Tensor, _HessianHistory)):
         step_t = torch.as_tensor(step, dtype=hessian.dtype, device=hessian.device)
         curvature = hessian @ step_t
         quadratic = (step_t @ curvature).item()
@@ -58,7 +84,9 @@ class DWI:
         self.gradients = deque(maxlen=self.maxlen)
         self.hessians = deque(maxlen=self.maxlen)
     
-    def update(self, coords, energy, gradient, hessian, *, copy_hessian=False):
+    def update(
+        self, coords, energy, gradient, hessian, *, copy_hessian=False, track_hessian=False
+    ):
         # Evict the oldest dense Hessian before allocating its replacement.
         # ``deque(maxlen=...)`` would otherwise evaluate a caller-side clone
         # first and only then release the old matrix, increasing peak memory.
@@ -67,7 +95,13 @@ class DWI:
             self.energies.popleft()
             self.gradients.popleft()
             self.hessians.popleft()
-        if copy_hessian:
+        if track_hessian:
+            # EulerPC notifies us before replacing the base or after updating
+            # it in place. NumPy uses independent host snapshots throughout.
+            hessian = (
+                _HessianHistory(hessian) if isinstance(hessian, torch.Tensor) else hessian.copy()
+            )
+        elif copy_hessian:
             if isinstance(hessian, torch.Tensor):
                 hessian = hessian.detach().clone()
             else:
@@ -79,6 +113,22 @@ class DWI:
 
         assert len(self.coords) == len(self.energies) \
                == len(self.gradients) == len(self.hessians)
+
+    def track_rank2_update(self, hessian, U, C):
+        """Keep each live snapshot valid across a Bofill update of its base."""
+        for history in self.hessians:
+            if isinstance(history, _HessianHistory) and history.base is hessian:
+                history.updates.append((U, C))
+
+    def freeze_hessian(self, hessian):
+        """Preserve live snapshots before a dense update or base replacement."""
+        snapshot = None
+        for history in self.hessians:
+            if isinstance(history, _HessianHistory) and history.base is hessian:
+                if snapshot is None:
+                    snapshot = hessian.detach().to(device="cpu", copy=True)
+                history.base = snapshot
+                history.updates = [(U.cpu(), C.cpu()) for U, C in history.updates]
 
     def interpolate(self, at_coords, gradient=False):
         """See [1] Eq. (25) - (29)"""

@@ -319,6 +319,7 @@ def build_freq_overrides(
     hessian_calc_mode: Optional[str],
     convert_files: bool,
     convert_files_explicit: bool,
+    hess_device: Optional[str] = None,
 ) -> Dict[str, Any]:
     """Assemble the `freq_overrides` dict for the post-TSOPT FREQ call.
 
@@ -345,6 +346,8 @@ def build_freq_overrides(
         overrides["dump"] = bool(dump)
     if hessian_calc_mode is not None:
         overrides["hessian_calc_mode"] = hessian_calc_mode
+    if hess_device is not None:
+        overrides["hess_device"] = hess_device
     if convert_files_explicit:
         overrides["convert_files"] = bool(convert_files)
     return overrides

@@ -235,6 +235,8 @@ Options:
                                   smaller value such as 0.05.  [default: (0.10)]
   --irc-max-cycles INTEGER RANGE  Cycle cap for each post-TS IRC.  [default:
                                   (125); x>=1]
+  --hess-device [auto|cuda|cpu]   Hessian device for IRC and thermochemistry
+                                  frequency analysis.  [default: auto]
   --irc-never-stop / --no-irc-never-stop
                                   Forward IRC never-stop mode to every post-TS
                                   IRC. It ignores gradient and energy endpoint

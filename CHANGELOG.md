@@ -6,6 +6,14 @@ The format follows [Keep a Changelog](https://keepachangelog.com/).
 
 ## [Unreleased]
 
+### Added
+
+- `mlmm all --hess-device` selects the Hessian device for IRC and the R/TS/P frequency calculations.
+
+### Changed
+
+- IRC keeps one dense working Hessian on the GPU between evaluations. The backward TS seed is saved on the CPU, and Bofill update factors recover the Hessian products needed by the corrector.
+
 ## [0.8.0] — 2026-12-01
 
 ### Breaking changes

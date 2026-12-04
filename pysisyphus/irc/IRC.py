@@ -416,15 +416,13 @@ class IRC:
         return self.geometry.mass_weigh_hessian(hessian)
     
     # mass‑weight only the sub‑Hessian that belongs to the moving atoms
-    def _mw_hessian_active(self, H_act):
+    def _mw_hessian_active(self, H_act, *, device=None):
         # IRC stores only diag(M^-1/2); broadcast it across rows and columns.
         if isinstance(H_act, torch.Tensor):
-            d = torch.as_tensor(
-                self.mm_inv2, dtype=H_act.dtype, device=H_act.device,
-            )
+            weighted = H_act.clone() if device is None else H_act.to(device=device, copy=True)
+            d = torch.as_tensor(self.mm_inv2, dtype=weighted.dtype, device=weighted.device)
             if d.ndim == 2:
                 d = torch.diagonal(d)
-            weighted = H_act.clone()
             weighted.mul_(d.unsqueeze(1))
             weighted.mul_(d.unsqueeze(0))
             return weighted
@@ -505,7 +503,14 @@ class IRC:
         # the updated hessian from the end of the first run for the second
         # run.
 
-        self.mw_hessian = self._mw_hessian_active(self.init_hessian)
+        if direction == "backward" and hasattr(self, "_initial_hessian_device"):
+            # Transfer the preserved Cartesian seed directly into the new
+            # working allocation, then mass-weight it on its original device.
+            self.mw_hessian = self._mw_hessian_active(
+                self.init_hessian, device=self._initial_hessian_device
+            )
+        else:
+            self.mw_hessian = self._mw_hessian_active(self.init_hessian)
         if (
             self.downhill
             or direction == "backward"
@@ -514,6 +519,8 @@ class IRC:
             # The final requested branch has now been seeded. Retain only its
             # mass-weighted working matrix, not the original dense Hessian.
             self._release_initial_hessian()
+        else:
+            self._stash_initial_hessian()
 
         trj_fn = self.get_path_for_fn(f"{direction}_irc_trj.xyz")
         self.trj_handle = open(trj_fn, "w")
@@ -574,6 +581,14 @@ class IRC:
             self.dwi = None
         if torch.cuda.is_available():
             torch.cuda.empty_cache()
+
+    def _stash_initial_hessian(self):
+        """Keep the pending backward branch's unmodified TS seed on the host."""
+        if isinstance(self.init_hessian, torch.Tensor):
+            self._initial_hessian_device = self.init_hessian.device
+            self.init_hessian = self.init_hessian.detach().cpu()
+            if self._initial_hessian_device.type == "cuda":
+                torch.cuda.empty_cache()
 
     def _release_initial_hessian(self):
         """Drop the TS seed after the final requested branch is initialized."""
@@ -661,9 +676,10 @@ class IRC:
         else:
             # Detach the selected column from the full eigensystem's storage.
             mw_trans_vec = mode.clone() if isinstance(mode, torch.Tensor) else mode.copy()
+        del eigvecs, mode, proj_hessian, P
         if isinstance(mw_trans_vec, torch.Tensor):
             inverse_masses = torch.as_tensor(
-                self.mm_inv2, dtype=proj_hessian.dtype, device=proj_hessian.device,
+                self.mm_inv2, dtype=mw_trans_vec.dtype, device=mw_trans_vec.device,
             )
             if inverse_masses.ndim == 2:
                 inverse_masses = torch.diagonal(inverse_masses)
@@ -675,7 +691,6 @@ class IRC:
                 inverse_masses = np.diagonal(inverse_masses)
             trans_vec = inverse_masses * mw_trans_vec
 
-        del eigvecs, mode, proj_hessian, P
         mw_trans_vec = self._full(mw_trans_vec)
         trans_vec = self._full(trans_vec)
 
@@ -1122,6 +1137,8 @@ class IRC:
             self.mm_inv2 = 1.0 / np.sqrt(
                 np.asarray(self.geometry.masses_rep)[self._act_dofs]
             )
+        # The seed now has its own IRC owner. Drop Geometry's cached Hessian
+        # and result references before displacing or integrating the TS.
         self.geometry.clear()
         # convert to active doFs (skip if already partial)
         if has_partial:
@@ -1162,9 +1179,8 @@ class IRC:
             else:
                 self.forward_mw_hessian = self.mw_hessian.copy()
             if self.backward:
-                # EulerPC's DWI retains two dense Hessian snapshots. Drop
-                # those and the active quasi-Newton Hessian before backward
-                # ``prepare()`` allocates the next direction's matrix.
+                # Release DWI's references to the working Hessian before
+                # backward prepare allocates the next direction's matrix.
                 self._release_direction_hessian_state()
 
         # Add TS/starting data

@@ -207,6 +207,7 @@ result_all/
 | `-s, --scan-lists` | 文字列 | `None` | 1 構造の段階的スキャンの目標。1 つのリテラルが 1 段（例: `'[("A:SAM:320:CS1","A:GPP:321:C7",1.50)]'`。書き方は {ref}`スキャンリスト仕様 <ja-scan-list-spec>`） |
 | `--tsopt/--no-tsopt` | フラグ | `False` | 各セグメントの TS を最適化し、IRC を実行 |
 | `--thermo/--no-thermo` | フラグ | `False` | R・TS・P の振動数と ML/MM の熱化学（`--tsopt` が必要） |
+| `--hess-device` | `auto` / `cuda` / `cpu` | `auto` | IRC と `--thermo` の振動数計算で Hessian を扱うデバイス |
 | `--dft/--no-dft` | フラグ | `False` | R・TS・P の ML 領域の DFT 一点計算（`--tsopt` が必要） |
 | `--refine-path/--no-refine-path` | フラグ | `False` | 隣り合う組ごとの `path-opt` の代わりに、再帰的な `path-search` を実行 |
 | `--mep-mode` | `gsm` / `dmf` | `gsm` | MEP の手法: GSM または DMF |

@@ -2904,6 +2904,7 @@ def _irc_and_match(seg_idx: int,
                    artifact_prefix: str = "irc",
                    public_root: Optional[Path] = None,
                    hessian_calc_mode: Optional[str] = None,
+                   hess_device: Optional[str] = None,
                    precision: Optional[str] = None,
                    bond_cfg: Optional[Mapping[str, Any]] = None) -> Dict[str, Any]:
     """
@@ -2980,6 +2981,7 @@ def _irc_and_match(seg_idx: int,
         irc_args.extend(["--root", str(int(irc_root))])
     if hessian_calc_mode:
         irc_args.extend(["--hessian-calc-mode", str(hessian_calc_mode)])
+    _append_cli_arg(irc_args, "--hess-device", hess_device)
     from mlmm.workflows._all_helpers import append_backend_forwarding_args
     append_backend_forwarding_args(
         irc_args,
@@ -3893,6 +3895,7 @@ def _run_freq_for_state(pdb_path: Path,
     hess_mode = overrides.get("hessian_calc_mode")
     if hess_mode:
         args.extend(["--hessian-calc-mode", str(hess_mode)])
+    _append_cli_arg(args, "--hess-device", overrides.get("hess_device"))
 
     from mlmm.workflows._all_helpers import append_backend_forwarding_args
     append_backend_forwarding_args(
@@ -4814,6 +4817,13 @@ def _configure_all_help_visibility(command: click.Command) -> None:
     help="Cycle cap for each post-TS IRC.",
 )
 @click.option(
+    "--hess-device",
+    type=click.Choice(["auto", "cuda", "cpu"], case_sensitive=False),
+    default="auto",
+    show_default=True,
+    help="Hessian device for IRC and thermochemistry frequency analysis.",
+)
+@click.option(
     "--irc-never-stop/--no-irc-never-stop",
     "irc_never_stop",
     default=None,
@@ -5059,6 +5069,7 @@ def cli(
     stop_plateau_window: Optional[int],
     irc_step_size: Optional[float],
     irc_max_cycles: Optional[int],
+    hess_device: str,
     irc_never_stop: Optional[bool],
     skip_final_freq: bool,
     tsopt_out_dir: Optional[Path],
@@ -5695,6 +5706,7 @@ def cli(
         freq_pressure = _validated_thermo_condition(
             freq_pressure, name="pressure_atm"
         )
+    hess_device_forward = hess_device if _is_param_explicit("hess_device") else None
     freq_overrides = _build_freq_overrides(
         freq_max_write=freq_max_write,
         freq_amplitude_ang=freq_amplitude_ang,
@@ -5706,6 +5718,7 @@ def cli(
         dump=dump,
         require_thermo_artifact=do_thermo,
         hessian_calc_mode=hessian_calc_mode,
+        hess_device=hess_device_forward,
         convert_files=convert_files,
         convert_files_explicit=("convert_files" in explicit_params),
     )
@@ -7030,6 +7043,7 @@ def cli(
                                  artifact_prefix=f"post.{seg_idx:02d}.irc",
                                  public_root=out_dir,
                                  hessian_calc_mode=hessian_calc_mode,
+                                 hess_device=hess_device_forward,
                                  bond_cfg=_bond_cfg_shared)
         _persist_run_manifest(manifest, out_dir)
         gL = irc_res["left_min_geom"]
