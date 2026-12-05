@@ -302,6 +302,11 @@ ML-region energy, forces, and Hessian in the correct units.
   atoms and benchmark the actual system first. The Hessian of the xTB
   correction displaces only the ML atoms and link hydrogens, so the number of
   xTB runs does not grow with the number of MM atoms.
+- On GeForce GPUs (RTX 3090, 4080, 5080 and similar), double precision runs far
+  slower than single precision, so `--precision fp64`, `--precision-post fp64`,
+  and the fp64 default of ORB and MACE can make finite-difference Hessians tens
+  of times slower. On these GPUs, keep the UMA default (fp32), or run fp64 on a
+  data-center GPU such as A100, H100, GH200 or GB200.
 
 ## See Also
 

@@ -130,6 +130,10 @@ optimizer cycles; TS/frequency cost depends on Hessian mode and active degrees
 of freedom; DFT cost depends strongly on elements, basis, functional, grid, and
 engine. Add margin for retries and first-use compilation.
 
+On GeForce GPUs, fp64 (`--precision fp64`, `--precision-post fp64`, the
+ORB/MACE default) makes tsopt, irc and freq tens of times slower; budget
+walltime for it, or use the UMA default (fp32) or a data-center GPU.
+
 The cost of GPU DFT (`-b dft` and `mlmm dft`) grows steeply with the ML-region size: for
 `wb97m-v/def2-svp` on a 16 GB consumer GPU, a 63-atom single point took about
 8 min and an 87-atom one about 18 min, scaling roughly as the 2.4–2.6 power of
