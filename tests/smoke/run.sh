@@ -447,7 +447,7 @@ python run_limited.py mlmm all -i r_complex.pdb -c PRE -r 6.0 --ligand-charge PR
 # test60: --backend-model routing — a non-default model must reach the resolved
 # runtime header. Dry-run avoids downloading the alternate model.
 mlmm opt -i r_complex_layered.pdb --parm7 p_complex.parm7 -q -1 -m 1 --backend-model uma-m-1p1 --dry-run --out-dir test60_backend_model > test60_backend_model.out 2>&1
-grep -Eq '^\[backend\] UMA \(UMA-M-1\.1 \(OMol\), fp32\)$' test60_backend_model.out || { echo "[smoke] FAIL test60: non-default backend model missing from resolved runtime summary" >> test60_backend_model.out; exit 1; }
+grep -Eq '^\[backend\] UMA \(UMA-M-1\.1 \(OMol\), fp32(, compiled)?\)$' test60_backend_model.out || { echo "[smoke] FAIL test60: non-default backend model missing from resolved runtime summary" >> test60_backend_model.out; exit 1; }
 
 # Build an mmCIF equivalent of the layered fixture while exercising identifiers
 # that cannot be represented in fixed-column PDB.
