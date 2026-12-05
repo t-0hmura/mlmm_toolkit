@@ -25,6 +25,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/).
 ### Added
 
 - `tsopt`, `opt` and `all` accept `--hess-device` for Hessian storage and matrix operations, as `irc` and `freq` already did. `all` forwards it to TS optimization, IRC, the R/TS/P frequency calculations and RFO endpoint optimization.
+- When the optimized IRC reactant or product does not have the bonds of the corresponding MEP endpoint, `all` writes a warning with the differing bonds to `run.log` and `summary.log` and records them under `endpoint_opt.connectivity` in `summary.json`; the status and exit code do not change.
 
 ### Changed
 
