@@ -42,6 +42,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/).
 ### Fixed
 
 - `--flatten` runs after an energy-plateau stop with two or more imaginary modes. It had stopped with "target mode sign never determined" because the plateau stop never identified the reaction mode.
+- Microiteration TS optimization with `--flatten` no longer stops with an error when the initial MM relaxation of a flatten branch does not converge; the branch is scored as not converged (since v0.3.3).
 - `mlmm all -b dft` writes only calculator keys to the child `calc.dft`, so the child stages no longer stop on unknown keys.
 - MM-only micro steps evaluate the MM system once per step instead of twice (a regression since v0.3.3).
 - The `hessian_ff` native kernels release the Python GIL, so the ML (GPU) and MM (CPU) evaluations run in parallel as documented.

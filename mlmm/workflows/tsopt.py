@@ -5163,9 +5163,10 @@ def cli(
                                 and int(mode_index) == int(target_index)
                             )
                         )
+                        # A branch whose initial MM relaxation failed has no optimizer.
                         force = (
                             branch_optimizer.forces[-1]
-                            if branch_optimizer.forces
+                            if branch_optimizer is not None and branch_optimizer.forces
                             else np.asarray([], dtype=float)
                         )
                         if isinstance(force, torch.Tensor):
