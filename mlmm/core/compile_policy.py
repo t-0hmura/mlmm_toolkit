@@ -6,8 +6,10 @@ The analytical Hessian and single-worker UMA tf32 use their uncompiled paths.
 
 from __future__ import annotations
 
+import logging
 import os
 import shutil
+import warnings
 from typing import Any, Literal, Mapping, MutableMapping, Optional
 
 import click
@@ -19,6 +21,24 @@ from mlmm.core.prerequisites import (
 )
 
 COMPILE_BACKENDS = ("uma", "orb")
+
+
+class _DynamoProfilerNotice(logging.Filter):
+    """Drop torch.compile's once-per-process notice that profiler ranges are ignored."""
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        return not str(record.msg).startswith("Profiler record function")
+
+
+# Two notices that torch itself prints while compiling, about torch internals
+# rather than this run: FAIR-Chem's record_function ranges are ignored inside
+# the compiled graph, and inductor still calls the deprecated
+# torch._prims_common.check. Both are noise in run logs.
+logging.getLogger("torch._dynamo.variables.ctx_manager").addFilter(_DynamoProfilerNotice())
+warnings.filterwarnings(
+    "ignore", message=r"`torch\._prims_common\.check` is deprecated", category=FutureWarning
+)
+
 CompileRequest = bool | Literal["auto"] | None
 
 _BACKEND_ERROR = "--compile applies to the uma and orb backends"

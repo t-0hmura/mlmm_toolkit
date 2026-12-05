@@ -673,3 +673,46 @@ def test_sp_passes_only_explicit_compile_to_calculator(tmp_path, monkeypatch, fl
         args.append(flag)
     with pytest.raises(ReachedCalculator):
         CliRunner().invoke(root_cli, args, catch_exceptions=False)
+
+
+def test_compile_drops_only_torchs_own_compile_notices():
+    """torch's profiler and _prims_common.check notices are dropped; other dynamo warnings stay."""
+    import importlib
+    import logging
+
+    importlib.import_module("mlmm.core.compile_policy")  # installs the filters
+    seen = []
+
+    class _Collect(logging.Handler):
+        def emit(self, record):
+            seen.append(record.getMessage())
+
+    log = logging.getLogger("torch._dynamo.variables.ctx_manager")
+    handler, old_level = _Collect(level=logging.WARNING), log.level
+    log.addHandler(handler)
+    log.setLevel(logging.WARNING)
+    try:
+        log.warning("Profiler record function %s will be ignored", "<class 'record_function'>")
+        log.warning("Graph break from %s", "a data-dependent branch")
+    finally:
+        log.removeHandler(handler)
+        log.setLevel(old_level)
+    assert seen == ["Graph break from a data-dependent branch"]
+
+    # pytest resets warning filters per test, so check the FutureWarning in a plain interpreter.
+    import os
+    import subprocess
+    import sys
+    from pathlib import Path
+
+    root = Path(importlib.import_module("mlmm").__file__).resolve().parents[1]
+    env = {k: v for k, v in os.environ.items() if k != "PYTHONWARNINGS"}
+    env["PYTHONPATH"] = os.pathsep.join([str(root), env.get("PYTHONPATH", "")])
+    code = (
+        "import warnings, mlmm.core.compile_policy\n"
+        "warnings.warn('`torch._prims_common.check` is deprecated and will be removed.', FutureWarning)\n"
+        "warnings.warn('another FutureWarning', FutureWarning)\n"
+    )
+    out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, env=env, check=True)
+    assert "_prims_common" not in out.stderr
+    assert "another FutureWarning" in out.stderr
