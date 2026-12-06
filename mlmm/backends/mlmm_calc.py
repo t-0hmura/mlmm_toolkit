@@ -12,6 +12,7 @@ For backend configuration, see: docs/backends.md
 from __future__ import annotations
 
 import abc
+import hashlib
 import importlib
 import importlib.util
 import logging
@@ -20,6 +21,7 @@ from pathlib import Path
 import warnings
 import shutil
 import tempfile
+import threading
 import time
 from collections import OrderedDict
 from contextlib import contextmanager, nullcontext
@@ -1910,6 +1912,37 @@ def _normalize_prmtop_lj_tables(parm7_path: str) -> None:
 
 #                    hessian_ff (MM) -> ASE calculator
 
+# Loaded hessian_ff systems and force fields, keyed by the parm7 content. Each
+# MLMMCore builds its own MM calculators, and for a large topology one load holds
+# about 11 GB (all-pair lists and per-pair constants) and briefly needs about 23 GB
+# more, so calculators of the same topology share one read-only copy. Two entries
+# hold the real and the model topology of one system.
+_HESSIAN_FF_CACHE: "OrderedDict[str, Tuple[Any, Any]]" = OrderedDict()
+_HESSIAN_FF_CACHE_SIZE = 2
+_HESSIAN_FF_CACHE_LOCK = threading.Lock()
+
+
+def _shared_hessian_ff(parm7: str) -> Tuple[Any, Any]:
+    """Return the (system, force field) of ``parm7``, loading it once per content."""
+    with open(parm7, "rb") as fh:
+        data = fh.read()
+    # Every MLMMCore writes its own copy of the topology, and ParmEd stamps the
+    # write time on the %VERSION line, so that line is not part of the key.
+    if data.startswith(b"%VERSION"):
+        data = data.partition(b"\n")[2]
+    key = hashlib.sha256(data).hexdigest()
+    with _HESSIAN_FF_CACHE_LOCK:
+        hit = _HESSIAN_FF_CACHE.get(key)
+        if hit is None:
+            system = load_system(parm7, device="cpu").to(dtype=torch.float64)
+            hit = (system, ForceFieldTorch(system))
+            _HESSIAN_FF_CACHE[key] = hit
+            while len(_HESSIAN_FF_CACHE) > _HESSIAN_FF_CACHE_SIZE:
+                _HESSIAN_FF_CACHE.popitem(last=False)
+        _HESSIAN_FF_CACHE.move_to_end(key)
+        return hit
+
+
 def _expand_partial_hessian(
     h_sub: np.ndarray,
     active_atoms: np.ndarray,
@@ -1954,8 +1987,7 @@ class hessianffCalculator(Calculator):
         if self.threads > 0 and torch.get_num_threads() != self.threads:
             torch.set_num_threads(self.threads)
 
-        self.system = load_system(parm7, device="cpu").to(dtype=torch.float64)
-        self.ff = ForceFieldTorch(self.system)
+        self.system, self.ff = _shared_hessian_ff(parm7)
         self.natom = int(self.system.natom)
         self._coords_dtype = torch.float64
         self._coords_device = torch.device("cpu")
