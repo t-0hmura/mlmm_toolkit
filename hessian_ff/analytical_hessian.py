@@ -17,6 +17,8 @@ from .native.loader import get_analytical_hessian_extension
 Dual = Tuple[torch.Tensor, torch.Tensor, torch.Tensor]
 DualVec3 = Tuple[Dual, Dual, Dual]
 _NATIVE_ANALYTICAL_AVAILABLE: bool | None = None
+# Pairs per native nonbonded Hessian call.
+NONBONDED_PAIR_CHUNK = 1 << 21
 
 
 def _has_native_analytical_ext() -> bool:
@@ -260,39 +262,44 @@ def _add_nonbonded_pairset_closed_form(
     rank: int,
     size: int,
 ) -> int:
-    ii = _slice_by_rank(pair_i, rank, size)
-    jj = _slice_by_rank(pair_j, rank, size)
-    scee = _slice_by_rank(inv_scee, rank, size) if inv_scee is not None else None
-    scnb = _slice_by_rank(inv_scnb, rank, size) if inv_scnb is not None else None
-    if ii.numel() == 0:
+    ii_all = _slice_by_rank(pair_i, rank, size)
+    jj_all = _slice_by_rank(pair_j, rank, size)
+    scee_all = _slice_by_rank(inv_scee, rank, size) if inv_scee is not None else None
+    scnb_all = _slice_by_rank(inv_scnb, rank, size) if inv_scnb is not None else None
+    n_pairs = int(ii_all.numel())
+    if n_pairs == 0:
         return 0
 
-    keep = _filter_terms_with_active(active_map, (ii, jj))
-    ii, jj = ii[keep], jj[keep]
-    if scee is not None:
-        scee = scee[keep]
-    if scnb is not None:
-        scnb = scnb[keep]
-    n = int(ii.numel())
-    if n == 0:
-        return 0
-
-    nonbonded_hessian_native(
-        h2=h2,
-        coords=coords,
-        charge=system.charge,
-        atom_type=system.atom_type,
-        lj_acoef=system.lj_acoef,
-        lj_bcoef=system.lj_bcoef,
-        hb_acoef=system.hb_acoef,
-        hb_bcoef=system.hb_bcoef,
-        nb_index=system.nb_index,
-        pair_i=ii,
-        pair_j=jj,
-        inv_scee=scee,
-        inv_scnb=scnb,
-        active_map=active_map,
-    )
+    # The native kernel holds several per-pair arrays at once, so the pair
+    # list is passed in slices to bound memory on large systems.
+    step = max(1, int(NONBONDED_PAIR_CHUNK))
+    n = 0
+    for s in range(0, n_pairs, step):
+        e = min(s + step, n_pairs)
+        ii, jj = ii_all[s:e], jj_all[s:e]
+        keep = _filter_terms_with_active(active_map, (ii, jj))
+        ii, jj = ii[keep], jj[keep]
+        if ii.numel() == 0:
+            continue
+        scee = scee_all[s:e][keep] if scee_all is not None else None
+        scnb = scnb_all[s:e][keep] if scnb_all is not None else None
+        nonbonded_hessian_native(
+            h2=h2,
+            coords=coords,
+            charge=system.charge,
+            atom_type=system.atom_type,
+            lj_acoef=system.lj_acoef,
+            lj_bcoef=system.lj_bcoef,
+            hb_acoef=system.hb_acoef,
+            hb_bcoef=system.hb_bcoef,
+            nb_index=system.nb_index,
+            pair_i=ii,
+            pair_j=jj,
+            inv_scee=scee,
+            inv_scnb=scnb,
+            active_map=active_map,
+        )
+        n += int(ii.numel())
     return n
 
 

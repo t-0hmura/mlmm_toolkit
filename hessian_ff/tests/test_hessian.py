@@ -152,3 +152,40 @@ class TestHessianConsistency:
         torch.testing.assert_close(
             h_part, ref, rtol=1e-12, atol=1e-12 * float(ref.abs().max()),
         )
+
+
+def test_nonbonded_pairs_are_passed_in_slices(small_system, small_coords, monkeypatch):
+    # Slicing the pair list leaves the Hessian unchanged, and no native call
+    # receives more pairs than one slice, which bounds the host memory.
+    import hessian_ff.analytical_hessian as ah
+
+    active = list(range(0, small_system.natom, 2))
+    monkeypatch.setattr(ah, "NONBONDED_PAIR_CHUNK", 10**12)
+    ref, meta_ref = build_analytical_hessian(
+        system=small_system, coords=small_coords, active_atoms=active,
+    )
+
+    sizes = []
+    native = ah.nonbonded_hessian_native
+
+    def record(**kw):
+        sizes.append(int(kw["pair_i"].numel()))
+        native(**kw)
+
+    monkeypatch.setattr(ah, "nonbonded_hessian_native", record)
+    monkeypatch.setattr(ah, "NONBONDED_PAIR_CHUNK", 97)
+    h, meta = build_analytical_hessian(
+        system=small_system, coords=small_coords, active_atoms=active,
+    )
+
+    assert len(sizes) > 2
+    assert max(sizes) <= 97
+    assert meta == meta_ref
+    assert sum(sizes) == meta["nonbond_pairs_used"] + meta["nonbond14_pairs_used"]
+    torch.testing.assert_close(h, ref, rtol=1e-12, atol=1e-12 * float(ref.abs().max()))
+
+
+def test_default_nonbonded_slice_is_bounded():
+    import hessian_ff.analytical_hessian as ah
+
+    assert 0 < ah.NONBONDED_PAIR_CHUNK <= 1 << 22
