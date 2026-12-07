@@ -213,7 +213,10 @@ Options:
                                   (100000); x>=1]
   --flatten / --no-flatten        Enable the extra-imaginary-mode flattening
                                   loop in tsopt; --no-flatten forces
-                                  flatten_max_iter=0.  [default: no-flatten]
+                                  flatten_max_iter=0. Not used for the IRC
+                                  endpoint optimizations, because it can move R
+                                  or P to another minimum that the IRC does not
+                                  connect to the TS.  [default: no-flatten]
   --reject-uphill / --no-reject-uphill
                                   Reject uphill RFO steps during post-IRC
                                   endpoint re-optimization only (tolerance: 1e-4

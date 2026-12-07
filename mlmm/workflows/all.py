@@ -4764,7 +4764,11 @@ def _configure_all_help_visibility(command: click.Command) -> None:
     "flatten",
     default=False,
     show_default=True,
-    help="Enable the extra-imaginary-mode flattening loop in tsopt; --no-flatten forces flatten_max_iter=0.",
+    help=(
+        "Enable the extra-imaginary-mode flattening loop in tsopt; --no-flatten forces flatten_max_iter=0. "
+        "Not used for the IRC endpoint optimizations, because it can move R or P to another minimum "
+        "that the IRC does not connect to the TS."
+    ),
 )
 @click.option(
     "--reject-uphill/--no-reject-uphill",

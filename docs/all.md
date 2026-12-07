@@ -214,7 +214,7 @@ The number in a TS label of the diagrams (TS1, TS2, ...) is the number of its se
 | `--opt-mode` | `grad` / `hess` | `grad` | Optimizer for the single-structure optimizations and the scan: `grad` = L-BFGS, `hess` = RFO. When given without `--opt-mode-post`, it also sets `--opt-mode-post` |
 | `--opt-mode-post` | `grad` / `hess` | `hess` (or `--opt-mode` when that is given) | Optimizer for the TS and the endpoints after IRC: `grad` = Dimer for the TS and L-BFGS for the endpoints, `hess` = RS-P-RFO for the TS and RFO for the endpoints |
 | `--preopt/--no-preopt` | flag | `True` | Optimize the input structures before the scan and the MEP search |
-| `--flatten/--no-flatten` | flag | `False` | Remove extra imaginary modes left after the TS optimization |
+| `--flatten/--no-flatten` | flag | `False` | Remove extra imaginary modes left after the TS optimization. Not used for the IRC endpoint optimizations, because it can move R or P to another minimum that the IRC does not connect to the TS |
 | `--stop-plateau/--no-stop-plateau` | flag | `True` for the TS, `False` for the endpoints | Stop an optimization when the energy stops changing. The TS optimization stops only after both force criteria (max and RMS) are met, and goes on to IRC when the final Hessian has one imaginary mode. An endpoint optimization stopped this way is reported as stalled, not converged. The MM micro-iterations are not stopped this way |
 | `--tsopt-max-cycles` | integer | `100000` | Cycle limit of the TS optimization |
 | `--resume/--no-resume` | flag | `False` | Resume from the first unfinished segment using the saved MEP |

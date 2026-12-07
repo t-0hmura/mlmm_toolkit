@@ -105,7 +105,7 @@ If n_imag is not 1, or the mode does not move the atoms of the intended reaction
 | Result | What to try |
 | --- | --- |
 | n_imag = 0 | The candidate is not near a saddle. Get a better candidate from a path search or a scan. In `all`, `--refine-path` runs a recursive `path-search` that resolves the HEI more finely; it costs more, because each new step gets its own TS optimization and IRC. |
-| n_imag ≥ 2 | Watch each mode. Re-optimize with `--flatten`, or compare `--precision fp32` / `fp64` on this candidate. |
+| n_imag ≥ 2 | Watch each mode. If your computational resources allow, re-optimizing with `--precision fp64` is recommended. Alternatively, try `--flatten`, which adds a step that removes the extra imaginary modes. On HPC, `--precision fp64` is recommended. |
 | One mode, but the wrong motion | Check which atoms move, and start from a candidate closer to the intended reaction. |
 
 For example, to retry in fp64 with flattening on:

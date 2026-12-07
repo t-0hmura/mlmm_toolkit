@@ -214,7 +214,7 @@ result_all/
 | `--opt-mode` | `grad` / `hess` | `grad` | 単一構造の最適化とスキャンのオプティマイザ: `grad` = L-BFGS、`hess` = RFO。明示し、`--opt-mode-post` を指定しないときは、`--opt-mode-post` も同じ値になる |
 | `--opt-mode-post` | `grad` / `hess` | `hess`（`--opt-mode` を明示したときはその値） | TS と IRC 後の端点のオプティマイザ: `grad` = TS は Dimer・端点は L-BFGS、`hess` = TS は RS-P-RFO・端点は RFO |
 | `--preopt/--no-preopt` | フラグ | `True` | スキャンと MEP 探索の前に入力構造を最適化 |
-| `--flatten/--no-flatten` | フラグ | `False` | TS 最適化の後に残った余分な虚振動を消す |
+| `--flatten/--no-flatten` | フラグ | `False` | TS 最適化の後に残った余分な虚振動を消す。R や P が、IRC で TS とつながらない別の極小へ移ることがあるので、IRC の端点の最適化には使わない |
 | `--stop-plateau/--no-stop-plateau` | フラグ | TS は `True`、端点は `False` | エネルギーが変わらなくなったら最適化を止める。TS 最適化は力の最大値と RMS の条件を満たした後にだけ止め、最後の Hessian で虚振動が 1 つなら IRC へ進む。端点の最適化をこれで止めたときは、収束ではなく stalled として報告する。MM のマイクロイテレーションはこれでは止めない |
 | `--tsopt-max-cycles` | 整数 | `100000` | TS 最適化のサイクル上限 |
 | `--resume/--no-resume` | フラグ | `False` | 保存済みの MEP を使い、最初の未完了セグメントから再開 |
