@@ -12,6 +12,9 @@ from ..native.nonbonded import (
 )
 
 
+_PAIR_PARAM_BLOCK_SIZE = 1 << 20
+
+
 @dataclass
 class NonbondedEnergies:
     coulomb: torch.Tensor
@@ -97,16 +100,42 @@ class NonbondedTerm(nn.Module):
             z = torch.zeros((0,), dtype=dtype, device=device)
             return z, z, z, z
 
-        ii = pair_i
-        jj = pair_j
+        coul = self.charge.new_empty((n,))
+        a12 = torch.zeros_like(coul)
+        b6 = torch.zeros_like(coul)
+        b10 = torch.zeros_like(coul)
+        # Keep the gathers and masks local to each block while keeping the
+        # stored coefficients in the original pair order.
+        for start in range(0, n, _PAIR_PARAM_BLOCK_SIZE):
+            block = slice(start, start + _PAIR_PARAM_BLOCK_SIZE)
+            scee = inv_scee
+            if scee is not None and scee.numel() > 1:
+                scee = scee[block]
+            scnb = inv_scnb[block] if inv_scnb is not None else None
+            self._fill_pair_params_block(
+                pair_i[block],
+                pair_j[block],
+                scee,
+                scnb,
+                (coul[block], a12[block], b6[block], b10[block]),
+            )
+        return coul, a12, b6, b10
+
+    def _fill_pair_params_block(
+        self,
+        ii: torch.Tensor,
+        jj: torch.Tensor,
+        inv_scee: torch.Tensor | None,
+        inv_scnb: torch.Tensor | None,
+        coeffs: tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor],
+    ) -> None:
+        dtype = self.charge.dtype
+        coul_out, a12, b6, b10 = coeffs
         qq = self.charge[ii] * self.charge[jj]
         coul = qq * float(COULOMB_K)
         if inv_scee is not None and inv_scee.numel() > 0:
             coul = coul * inv_scee.to(dtype=dtype)
-
-        a12 = torch.zeros_like(coul)
-        b6 = torch.zeros_like(coul)
-        b10 = torch.zeros_like(coul)
+        coul_out.copy_(coul)
 
         ti = self.atom_type[ii]
         tj = self.atom_type[jj]
@@ -143,8 +172,6 @@ class NonbondedTerm(nn.Module):
                     b = b * s
                 a12.index_put_((hb_pos,), a)
                 b10.index_put_((hb_pos,), b)
-
-        return coul, a12, b6, b10
 
     @staticmethod
     def _torch_pair_energies(
