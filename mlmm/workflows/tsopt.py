@@ -149,6 +149,8 @@ from mlmm.workflows.freq import (
     _reconcile_hessian_analysis_basis,
     _record_hessian_result_path,
     _resolve_active_atom_indices,
+    _active_atom_indices_from_layers,
+    _collect_layer_atom_sets,
 )
 from pysisyphus.normal_modes import (
     _expand_mw_mode,
@@ -666,6 +668,7 @@ def _dump_terminal_hessian(path, geom, calc_kwargs: Dict[str, Any]) -> Optional[
 
 
 from mlmm.core.calc_eval import calc_energy as _calc_energy  # noqa: E402
+from mlmm.core.calc_eval import shared_energy_calculator  # noqa: E402
 from mlmm.core.flatten_line_search import extend_along_mode as _extend_along_mode  # noqa: E402
 
 
@@ -1458,8 +1461,17 @@ def _flatten_once_with_modes_for_geom(
         return False
 
     amp_bohr = float(flatten_amp_ang) / BOHR2ANG
-    energy_ref = _calc_energy(geom, calc_kwargs)
-    ls_calc = None
+    # One calculator serves every probe when no energy can depend on an
+    # earlier call; otherwise each probe builds its own as before.
+    probe_calc = shared_energy_calculator(calc_kwargs, mlmm)
+
+    def _probe_energy() -> float:
+        if probe_calc is None:
+            return _calc_energy(geom, calc_kwargs)
+        return _calc_energy(geom, calc_kwargs, calc=probe_calc)
+
+    energy_ref = _probe_energy()
+    ls_calc = probe_calc
 
     for idx in targets:
         mode_mw = _expand_mw_mode(modes[idx], len(masses_amu), active_atoms)
@@ -1478,10 +1490,10 @@ def _flatten_once_with_modes_for_geom(
         minus = ref - disp
 
         _set_cartesian_flatten_coords(geom, plus)
-        E_plus = _calc_energy(geom, calc_kwargs)
+        E_plus = _probe_energy()
 
         _set_cartesian_flatten_coords(geom, minus)
-        E_minus = _calc_energy(geom, calc_kwargs)
+        E_minus = _probe_energy()
 
         use_plus = E_plus <= E_minus
         _set_cartesian_flatten_coords(geom, plus if use_plus else minus)
@@ -1518,8 +1530,7 @@ def _flatten_once_with_modes_for_geom(
                 f"ΔE={energy_best - energy_ref:+.8f} Ha (trials {trial_txt})"
             )
 
-    if ls_calc is not None:
-        del ls_calc
+    probe_calc = ls_calc = None
 
     if torch.cuda.is_available():
         torch.cuda.empty_cache()
@@ -1533,6 +1544,7 @@ def _resolve_validated_hessian_analysis_atoms(
     freeze_atoms_final: List[int],
     *,
     validate_coverage: bool,
+    layer_sets: Optional[Dict[str, set]] = None,
 ) -> List[int]:
     """Resolve the requested PHVA basis and reject known missing curvature.
 
@@ -1540,10 +1552,16 @@ def _resolve_validated_hessian_analysis_atoms(
     Hessian cutoff can evaluate a strict subset of that basis, so detect the
     incompatible request before an expensive TS optimization.  The exact
     final-Hessian reconciliation remains the authoritative backstop.
+    ``layer_sets`` already resolved for ``calc_cfg`` skip the calculator build.
     """
-    active_indices, layer_sets = _resolve_active_atom_indices(
-        calc_cfg, n_atoms, active_dof_mode
-    )
+    if layer_sets is None:
+        active_indices, layer_sets = _resolve_active_atom_indices(
+            calc_cfg, n_atoms, active_dof_mode
+        )
+    else:
+        active_indices = _active_atom_indices_from_layers(
+            layer_sets, n_atoms, active_dof_mode
+        )
     requested = (
         set(range(int(n_atoms)))
         if active_indices is None
@@ -2405,9 +2423,17 @@ class HessianDimer:
             return False
 
         amp_bohr = self.flatten_amp_ang / BOHR2ANG
+        # One calculator serves every probe when no energy can depend on an
+        # earlier call; otherwise each probe builds its own as before.
+        probe_calc = shared_energy_calculator(self.calc_kwargs, mlmm)
+
+        def _probe_energy() -> float:
+            if probe_calc is None:
+                return _calc_energy(self.geom, self.calc_kwargs)
+            return _calc_energy(self.geom, self.calc_kwargs, calc=probe_calc)
 
         # Get reference energy
-        E_ref = _calc_energy(self.geom, self.calc_kwargs)
+        E_ref = _probe_energy()
 
         # Apply modes sequentially
         for idx in targets:
@@ -2426,10 +2452,10 @@ class HessianDimer:
             minus = ref - disp
 
             _set_cartesian_flatten_coords(self.geom, plus)
-            E_plus = _calc_energy(self.geom, self.calc_kwargs)
+            E_plus = _probe_energy()
 
             _set_cartesian_flatten_coords(self.geom, minus)
-            E_minus = _calc_energy(self.geom, self.calc_kwargs)
+            E_minus = _probe_energy()
 
             # Keep lower-energy side and continue from there
             use_plus = E_plus <= E_minus
@@ -2443,6 +2469,7 @@ class HessianDimer:
                 f"E_disp={E_keep:.8f} Ha ΔE={delta_e:+.8f} Ha"
             )
 
+        probe_calc = None
         _clear_cuda_cache()
         return True
 
@@ -4600,6 +4627,7 @@ def cli(
         click.echo(pretty_block("hessian_dimer", sd_cfg_for_echo))
 
     geometry = None
+    _tsopt_layer_sets: Optional[Dict[str, set]] = None
     try:
         out_dir_path = _prepare_tsopt_output_dir(
             out_dir_path,
@@ -4621,6 +4649,15 @@ def cli(
                 coord_type=coord_type,
                 **coord_kwargs,
             )
+            # Seed, exact verification, and terminal PHVA have separate
+            # MM calculators and bases but can share the vacuum ML evaluator.
+            shared_ml_high = (
+                {"_ml_high_hessian_cache": _MLHighHessianCache()}
+                if use_microiter else {}
+            )
+            # The layer sets are read once (loading the shared ML evaluator on
+            # the microiteration path) and serve every basis check below.
+            _tsopt_layer_sets = _collect_layer_atom_sets({**calc_cfg, **shared_ml_high})
             # Reject a final-analysis basis wider than the Hessian before the
             # optimization, as the Dimer path does.
             _resolve_validated_hessian_analysis_atoms(
@@ -4629,12 +4666,11 @@ def cli(
                 active_dof_mode,
                 freeze_atoms_final,
                 validate_coverage=not skip_final_freq,
+                layer_sets=_tsopt_layer_sets,
             )
             _initial_hessian = None
             if read_hess:
-                _, _read_layers = _resolve_active_atom_indices(
-                    calc_cfg, len(geometry.atomic_numbers), active_dof_mode
-                )
+                _read_layers = _tsopt_layer_sets
                 _initial_hessian = _load_initial_hessian_file(
                     read_hess,
                     geometry,
@@ -4672,9 +4708,6 @@ def cli(
 
             if use_microiter:
                 # --- Microiteration path ---
-                # Seed, exact verification, and terminal PHVA have separate
-                # MM calculators and bases but can share the vacuum ML evaluator.
-                shared_ml_high = {"_ml_high_hessian_cache": _MLHighHessianCache()}
                 microiter_calc_cfg = {**calc_cfg, **shared_ml_high}
                 microiter_outcome = _run_microiter_tsopt(
                     geometry,
@@ -4710,7 +4743,6 @@ def cli(
                 _heavy_cycle_ledger.debit(initial_run_cycles)
             else:
                 # --- Standard non-microiteration Hessian TS path ---
-                shared_ml_high = {}
                 base_calc = mlmm(**calc_cfg)
                 if hessian_device is not None:
                     base_calc = HessianDeviceCalculator(base_calc, hessian_device)
@@ -4822,6 +4854,7 @@ def cli(
                 active_dof_mode,
                 freeze_atoms_final,
                 validate_coverage=_do_final_freq,
+                layer_sets=_tsopt_layer_sets,
             )
             n_atoms = len(geometry.atomic_numbers)
             requested_active_atoms = list(active_atoms_freq)
@@ -5506,8 +5539,9 @@ def cli(
                 click.echo(projection_block)
             # Restart branches share the Hessian cache. Evaluate the selected
             # final coordinates directly so an unselected branch cannot leak
-            # its cached energy into result.json.
-            _heavy_energy = _calc_energy(geometry, calc_cfg)
+            # its cached energy into result.json. The fresh calculator reuses
+            # the already-loaded ML evaluator on the microiteration path.
+            _heavy_energy = _calc_energy(geometry, {**calc_cfg, **shared_ml_high})
 
             if modes is not None:
                 del modes
@@ -5523,12 +5557,14 @@ def cli(
         else:
             # Dimer path: partial-Hessian-guided orientation updates.
             light_n_atoms = len(read_structure_atoms(geom_input_path))
+            _tsopt_layer_sets = _collect_layer_atom_sets(calc_cfg)
             light_active_atoms = _resolve_validated_hessian_analysis_atoms(
                 calc_cfg,
                 light_n_atoms,
                 active_dof_mode,
                 freeze_atoms_final,
                 validate_coverage=not skip_final_freq,
+                layer_sets=_tsopt_layer_sets,
             )
             runner = HessianDimer(
                 fn=str(geom_input_path),
@@ -5566,9 +5602,7 @@ def cli(
                 skip_final_freq=skip_final_freq,
             )
             if read_hess:
-                _, _read_layers = _resolve_active_atom_indices(
-                    calc_cfg, light_n_atoms, active_dof_mode
-                )
+                _read_layers = _tsopt_layer_sets
                 runner.initial_hessian = _load_initial_hessian_file(
                     read_hess,
                     runner.geom,
@@ -5603,31 +5637,16 @@ def cli(
             final_xyz = out_dir_path / "final_geometry.xyz"
             final_pdb = out_dir_path / "final_geometry.pdb"
 
-            # Get layer indices for B-factor annotation
-            # The Hessian path retains base_calc; the Dimer path creates one here.
+            # Layer indices for B-factor annotation, read once before the
+            # optimization from a calculator built with the same calc_cfg.
             layer_indices = None
-            if use_heavy and 'base_calc' in dir():
-                calc_core = base_calc.core if hasattr(base_calc, 'core') else base_calc
+            if _tsopt_layer_sets is not None and any(_tsopt_layer_sets.values()):
                 layer_indices = {
-                    "ml": getattr(calc_core, 'ml_indices', None),
-                    "hess_mm": getattr(calc_core, 'hess_mm_indices', None),
-                    "movable_mm": getattr(calc_core, 'movable_mm_indices', None),
-                    "frozen": getattr(calc_core, 'frozen_layer_indices', None),
+                    "ml": sorted(_tsopt_layer_sets["ml"]),
+                    "hess_mm": sorted(_tsopt_layer_sets["hess_mm"]),
+                    "movable_mm": sorted(_tsopt_layer_sets["movable_mm"]),
+                    "frozen": sorted(_tsopt_layer_sets["frozen_mm"]),
                 }
-            else:
-                # Create a temporary calculator to obtain Dimer-path layer indices.
-                try:
-                    temp_calc = mlmm(**calc_cfg)
-                    calc_core = temp_calc.core if hasattr(temp_calc, 'core') else temp_calc
-                    layer_indices = {
-                        "ml": getattr(calc_core, 'ml_indices', None),
-                        "hess_mm": getattr(calc_core, 'hess_mm_indices', None),
-                        "movable_mm": getattr(calc_core, 'movable_mm_indices', None),
-                        "frozen": getattr(calc_core, 'frozen_layer_indices', None),
-                    }
-                    del temp_calc
-                except Exception:
-                    layer_indices = None
 
             try:
                 convert_xyz_to_pdb(final_xyz, ref_pdb, final_pdb)

@@ -379,20 +379,37 @@ def _record_hessian_result_path(files: Dict[str, str], path: Path) -> Dict[str, 
     return files
 
 
-def _collect_layer_atom_sets(calc_cfg: Dict[str, Any]) -> Dict[str, set[int]]:
-    """Collect ML/MM layer index sets from a temporary calculator instance."""
+def _close_calculator(calc: Any) -> None:
+    """Close a calculator built here and release cached GPU memory."""
+    close = getattr(calc, "close", None)
+    if callable(close):
+        close()
+    if torch.cuda.is_available():
+        torch.cuda.empty_cache()
+
+
+def _open_layer_calculator(
+    calc_cfg: Dict[str, Any],
+) -> Tuple[Optional[Any], Dict[str, set[int]]]:
+    """Build one calculator and read its ML/MM layer index sets.
+
+    Returns ``(calculator, layer_sets)``. The caller owns the calculator and
+    may evaluate with it, so the layer probe does not cost a second
+    construction. On failure the calculator is ``None`` and the sets are empty,
+    with the same warning as :func:`_collect_layer_atom_sets`.
+    """
     empty = {"ml": set(), "hess_mm": set(), "movable_mm": set(), "frozen_mm": set()}
-    temp_calc = None
+    calc = None
     try:
-        temp_calc = mlmm(**dict(calc_cfg))
-        calc_core = temp_calc.core if hasattr(temp_calc, "core") else temp_calc
+        calc = mlmm(**dict(calc_cfg))
+        calc_core = calc.core if hasattr(calc, "core") else calc
         layer_sets = {
             "ml": set(getattr(calc_core, "ml_indices", []) or []),
             "hess_mm": set(getattr(calc_core, "hess_mm_indices", []) or []),
             "movable_mm": set(getattr(calc_core, "movable_mm_indices", []) or []),
             "frozen_mm": set(getattr(calc_core, "frozen_layer_indices", []) or []),
         }
-        return layer_sets
+        return calc, layer_sets
     except Exception as exc:
         logger.debug(
             "_collect_layer_atom_sets: failed to construct temp mlmm(); "
@@ -408,13 +425,15 @@ def _collect_layer_atom_sets(calc_cfg: Dict[str, Any]) -> Dict[str, set[int]]:
             "--active-dof-mode.",
             err=True,
         )
-        return empty
-    finally:
-        close = getattr(temp_calc, "close", None)
-        if callable(close):
-            close()
-        if torch.cuda.is_available():
-            torch.cuda.empty_cache()
+        _close_calculator(calc)
+        return None, empty
+
+
+def _collect_layer_atom_sets(calc_cfg: Dict[str, Any]) -> Dict[str, set[int]]:
+    """Collect ML/MM layer index sets from a temporary calculator instance."""
+    calc, layer_sets = _open_layer_calculator(calc_cfg)
+    _close_calculator(calc)
+    return layer_sets
 
 
 def _align_three_layer_hessian_targets(
@@ -462,9 +481,18 @@ def _resolve_active_atom_indices(
 ) -> Tuple[Optional[set[int]], Dict[str, set[int]]]:
     """Resolve active atom indices for active_dof_mode from calculator layer sets."""
     layer_sets = _collect_layer_atom_sets(calc_cfg)
+    return _active_atom_indices_from_layers(layer_sets, n_atoms, active_dof_mode), layer_sets
+
+
+def _active_atom_indices_from_layers(
+    layer_sets: Dict[str, set[int]],
+    n_atoms: int,
+    active_dof_mode: str,
+) -> Optional[set[int]]:
+    """Active atom indices for ``active_dof_mode`` from resolved layer sets."""
     mode = str(active_dof_mode).lower()
     if mode == "all":
-        return None, layer_sets
+        return None
 
     ml_indices = layer_sets["ml"]
     hess_mm_indices = layer_sets["hess_mm"]
@@ -485,13 +513,13 @@ def _resolve_active_atom_indices(
         elif frozen_mm_indices:
             active_indices = set(range(int(n_atoms))) - set(frozen_mm_indices)
         else:
-            return None, layer_sets
+            return None
     else:
         active_indices = set(ml_indices) | set(partial_mm_indices)
 
     if not active_indices:
-        return None, layer_sets
-    return active_indices, layer_sets
+        return None
+    return active_indices
 
 
 def _validate_hessian_basis_coverage(
@@ -1410,7 +1438,10 @@ def cli(
 
     # Determine active atoms based on mode
     active_dof_mode_lower = str(freq_cfg.get("active_dof_mode", active_dof_mode)).lower()
-    active_indices, layer_sets = _resolve_active_atom_indices(calc_cfg, n_atoms, active_dof_mode_lower)
+    # One calculator answers the layer query and evaluates the Hessian/energy;
+    # out_hess_torch matches the calculator _calc_full_hessian_torch would build.
+    _freq_calc, layer_sets = _open_layer_calculator({**calc_cfg, "out_hess_torch": True})
+    active_indices = _active_atom_indices_from_layers(layer_sets, n_atoms, active_dof_mode_lower)
     ml_indices = layer_sets["ml"]
     movable_mm_indices = layer_sets["movable_mm"]
     # hess_cutoff selects Hessian-target MM atoms, but the freq/tsopt active DOF
@@ -1446,9 +1477,10 @@ def cli(
             load_matching as _hess_load_matching,
             identity_from_context as _hess_identity,
         )
+        _freeze_set = {int(j) for j in freeze_list}
         _requested_atoms = [
             i for i in range(len(geometry.atomic_numbers))
-            if i not in set(int(j) for j in freeze_list)
+            if i not in _freeze_set
         ]
 
         def _restore_active_dofs(active_dofs) -> None:
@@ -1493,7 +1525,7 @@ def cli(
                 raise click.ClickException(str(exc)) from exc
             emit(f"[freq] Hessian read from {read_hess}.", narrative=True)
             H_t = torch.as_tensor(_loaded, dtype=torch.float64, device=device)
-            energy_ha = _calc_energy(geometry, calc_cfg)
+            energy_ha = _calc_energy(geometry, calc_cfg, calc=_freq_calc)
             if len(_requested_dofs) != geometry.cart_coords.size:
                 _restore_active_dofs(_requested_dofs)
             _hessian_source = "file"
@@ -1517,14 +1549,17 @@ def cli(
                     H_t = torch.as_tensor(H_t, device=device)
                 energy_ha = _cached_ts.get("meta", {}).get("energy_ha")
                 if energy_ha is None:
-                    energy_ha = _calc_energy(geometry, calc_cfg)
+                    energy_ha = _calc_energy(geometry, calc_cfg, calc=_freq_calc)
                 _restore_active_dofs(_cached_ts.get("active_dofs"))
                 _hessian_source = "cache"
             else:
                 # Populate active-DOF metadata for downstream PHVA routing.
                 H_t, energy_ha = _calc_full_hessian_torch(
-                    geometry, calc_cfg, device, refresh_geom_meta=True
+                    geometry, calc_cfg, device, refresh_geom_meta=True,
+                    calculator=_freq_calc,
                 )
+        _close_calculator(_freq_calc)
+        _freq_calc = None
 
         echo_resolved_device()
 
@@ -1548,9 +1583,10 @@ def cli(
             del _h_np
 
         coords_bohr = geometry.coords3d
+        _analysis_set = set(_analysis_atoms)
         _effective_freeze = sorted(
             i for i in range(len(geometry.atomic_numbers))
-            if i not in set(_analysis_atoms)
+            if i not in _analysis_set
         )
         _n_atoms = len(geometry.atomic_numbers)
         _n_frozen = len(_effective_freeze)
@@ -1905,11 +1941,13 @@ def cli(
         render_cli_exception(e, label="frequency analysis", out_dir=error_out_dir, command="freq", time_start=time_start)
     finally:
         prepared_input.cleanup()
+        if _freq_calc is not None:
+            _close_calculator(_freq_calc)
         # Release GPU memory so subsequent pipeline stages don't OOM.
         # `= None` decref's the heavy refs; `del` then removes names from
         # the local frame so torch.nn.Module hooks / closures cannot retain.
-        geometry = H_t = H_analysis = modes = modes_mw = None
-        del geometry, H_t, H_analysis, modes, modes_mw
+        geometry = H_t = H_analysis = modes = modes_mw = _freq_calc = None
+        del geometry, H_t, H_analysis, modes, modes_mw, _freq_calc
         gc.collect()  # break cyclic refs inside torch.nn.Module
         if torch.cuda.is_available():
             torch.cuda.empty_cache()
