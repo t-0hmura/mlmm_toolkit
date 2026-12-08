@@ -358,7 +358,11 @@ class Geometry:
 
     @property
     def moving_atoms(self):
-        return [atom for i, atom in enumerate(self.atoms) if i not in self.freeze_atoms]
+        keep = np.setdiff1d(
+            np.arange(len(self.atoms), dtype=int),
+            np.asarray(self.freeze_atoms, dtype=int).reshape(-1),
+        )
+        return [self.atoms[i] for i in keep]
 
     def moving_atoms_jmol(self):
         atoms = list()
@@ -1275,9 +1279,12 @@ class Geometry:
     @property
     def active_atom_indices(self):
         if not hasattr(self, "_active_atom_indices"):
-            self._active_atom_indices = np.array(
-                [i for i in range(len(self.atoms)) if i not in self.freeze_atoms],
-                dtype=int,
+            # Same sorted indices as testing ``i not in freeze_atoms`` atom by
+            # atom, without the O(N * F) membership scan that ran again every
+            # time an optimizer switched the freeze mask.
+            self._active_atom_indices = np.setdiff1d(
+                np.arange(len(self.atoms), dtype=int),
+                np.asarray(self.freeze_atoms, dtype=int).reshape(-1),
             )
         return self._active_atom_indices
 
@@ -1285,10 +1292,10 @@ class Geometry:
     @property
     def active_dof_indices(self):
         if not hasattr(self, "_active_dof_indices"):
-            act = []
-            for a in self.active_atom_indices:
-                act.extend([3 * a, 3 * a + 1, 3 * a + 2])
-            self._active_dof_indices = np.asarray(act, dtype=int)
+            act = np.asarray(self.active_atom_indices, dtype=int)
+            self._active_dof_indices = (
+                3 * act[:, None] + np.arange(3, dtype=int)[None, :]
+            ).reshape(-1)
         return self._active_dof_indices
 
     @property
