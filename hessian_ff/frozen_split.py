@@ -25,7 +25,10 @@ not use this module.
 
 from __future__ import annotations
 
+import atexit
 import dataclasses
+import os
+import sys
 import threading
 from typing import Callable, Dict, List, Optional, Sequence, Tuple
 
@@ -44,6 +47,15 @@ _MASK_BLOCK = 1 << 24
 _MAX_ENTRIES = 4
 
 FullEval = Callable[[torch.Tensor], Tuple[torch.Tensor, torch.Tensor]]
+
+# MLMM_DEBUG_FROZEN_SPLIT=1 writes one line to stderr per full evaluation (miss)
+# with the largest frozen-coordinate change against the nearest cached entry,
+# and a hit/miss summary at exit.
+_DEBUG_ENV = "MLMM_DEBUG_FROZEN_SPLIT"
+
+
+def _debug_enabled() -> bool:
+    return os.environ.get(_DEBUG_ENV, "").strip() not in ("", "0")
 
 
 def _keep_rows(frozen: torch.Tensor, *cols: torch.Tensor) -> torch.Tensor:
@@ -203,6 +215,38 @@ class FrozenSplit:
         self.sub, self.counts = split_active_system(system, frozen)
         self._entries: List[_Entry] = []
         self._lock = threading.Lock()
+        self.stats = {"calls": 0, "miss": 0, "resolve": 0, "hit": 0, "repeat": 0}
+        self._debug = _debug_enabled()
+        if self._debug:
+            atexit.register(self._print_summary)
+            print(
+                f"[frozen-split] new split {id(self):#x}: natom={natom} frozen={len(frozen)} "
+                f"active pairs={self.counts['pair'][1]} of {self.counts['pair'][0]}",
+                file=sys.stderr,
+                flush=True,
+            )
+
+    def _print_summary(self) -> None:
+        print(f"[frozen-split] summary {id(self):#x} {self.stats}", file=sys.stderr, flush=True)
+
+    def _debug_miss(self, frozen_xyz: torch.Tensor) -> None:
+        if not self._entries:
+            near = "none"
+        else:
+            diffs = [
+                float((e.frozen_xyz - frozen_xyz).abs().max()) for e in self._entries
+            ]
+            k = min(range(len(diffs)), key=diffs.__getitem__)
+            n_changed = int(
+                (self._entries[k].frozen_xyz != frozen_xyz).any(dim=1).sum()
+            )
+            near = f"{diffs[k]:.3e} A on {n_changed} atoms (entry {k})"
+        print(
+            f"[frozen-split] miss {self.stats['miss']} of {self.stats['calls']} calls: "
+            f"entries={len(self._entries)} nearest max|dx|={near}",
+            file=sys.stderr,
+            flush=True,
+        )
 
     def _find(self, frozen_xyz: torch.Tensor) -> Optional[_Entry]:
         for k, entry in enumerate(self._entries):
@@ -222,8 +266,12 @@ class FrozenSplit:
         """``(E_total, force)`` equal to ``full_eval(coords)`` within rounding."""
         frozen_xyz = coords.index_select(0, self.frozen_idx)
         with self._lock:
+            self.stats["calls"] += 1
             entry = self._find(frozen_xyz)
             if entry is None:
+                self.stats["miss"] += 1
+                if self._debug:
+                    self._debug_miss(frozen_xyz)
                 e_full, f_full = full_eval(coords)
                 self._add(
                     _Entry(
@@ -236,7 +284,9 @@ class FrozenSplit:
                 return e_full, f_full
             if entry.e_frozen is None:
                 if torch.equal(coords, entry.x0):
+                    self.stats["repeat"] += 1
                     return entry.e_full0.clone(), entry.f_full0.clone()
+                self.stats["resolve"] += 1
                 e_a0, f_a0 = active_energy_force(self.sub, entry.x0)
                 f_frozen = entry.f_full0 - f_a0
                 # Frozen-only terms exert no force on movable atoms; the
@@ -245,6 +295,8 @@ class FrozenSplit:
                 entry.e_frozen = entry.e_full0 - e_a0
                 entry.f_frozen = f_frozen
                 entry.x0 = entry.e_full0 = entry.f_full0 = None
+            else:
+                self.stats["hit"] += 1
             e_frozen, f_frozen = entry.e_frozen, entry.f_frozen
         e_a, f_a = active_energy_force(self.sub, coords)
         return e_a + e_frozen, f_a + f_frozen

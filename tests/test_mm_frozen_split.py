@@ -186,3 +186,109 @@ def test_calculators_share_one_split_per_frozen_set():
     c3 = hessianffCalculator(str(PARM7), threads=0, frozen_atoms=frozen[:-1])
     assert c1._frozen_split is c2._frozen_split
     assert c3._frozen_split is not c1._frozen_split
+
+
+_ZERO_CALC = '''
+import numpy as np
+from ase.calculators.calculator import Calculator, all_changes
+
+
+class Zero(Calculator):
+    implemented_properties = ["energy", "forces"]
+
+    def calculate(self, atoms=None, properties=("energy",), system_changes=all_changes):
+        super().calculate(atoms, properties, system_changes)
+        self.results = {"energy": 0.0, "forces": np.zeros((len(atoms), 3))}
+
+
+def get_calculator(**kwargs):
+    return Zero()
+'''
+
+
+def _three_layer_inputs(tmp_path):
+    """The small complex with its far MM half in the frozen layer (B = 20)."""
+    lines = (DATA / "p_complex_layered.pdb").read_text().splitlines(keepends=True)
+    rows = [i for i, line in enumerate(lines) if line.startswith(("ATOM", "HETATM"))]
+    xyz = np.array([[float(lines[i][c:c + 8]) for c in (30, 38, 46)] for i in rows])
+    bfac = np.array([float(lines[i][60:66]) for i in rows])
+    ml = np.nonzero(bfac < 5.0)[0]
+    mm = np.nonzero(bfac >= 5.0)[0]
+    dist = np.min(np.linalg.norm(xyz[mm][:, None] - xyz[ml][None], axis=2), axis=1)
+    for k in mm[dist > np.median(dist)]:
+        i = rows[k]
+        lines[i] = lines[i][:60] + f"{20.0:6.2f}" + lines[i][66:]
+    pdb = tmp_path / "layered.pdb"
+    pdb.write_text("".join(lines))
+    model = tmp_path / "model.pdb"
+    model.write_text("".join(lines[rows[k]] for k in ml) + "END\n")
+    calc_file = tmp_path / "zero_calc.py"
+    calc_file.write_text(_ZERO_CALC)
+    return pdb, model, calc_file, xyz
+
+
+@pytest.mark.timeout(600)
+def test_microiteration_macro_and_micro_calls_reuse_the_frozen_part(tmp_path):
+    """The macro calculator of a microiteration freezes the movable MM atoms that
+    the micro steps move. Its MM split must use the frozen layer, as the base
+    calculator does, or every macro call after a micro step is a full evaluation."""
+    from pysisyphus.constants import ANG2BOHR
+
+    from mlmm.backends.mlmm_calc import mlmm, mlmm_mm_only
+    from mlmm.workflows._microiteration import resolve_partition_from_core
+
+    pdb, model, calc_file, xyz = _three_layer_inputs(tmp_path)
+    cfg = dict(
+        input_pdb=str(pdb), real_parm7=str(DATA / "p_complex.parm7"), model_pdb=str(model),
+        model_charge=-1, model_mult=1, backend="custom", calc_file=str(calc_file),
+        ml_device="cpu", mm_threads=1, compile_model=False,
+    )
+    base = mlmm(**cfg)
+    core = base.core
+    assert core.frozen_layer_indices
+    n = len(xyz)
+    part = resolve_partition_from_core(core, n, core.freeze_atoms)
+    assert set(part.macro_freeze_atoms) > set(core.frozen_layer_indices)
+    macro = mlmm(
+        **dict(cfg, freeze_atoms=list(part.macro_freeze_atoms)),
+        _high_level_backend=core._ml_backend,
+    )
+    micro = mlmm_mm_only(core, freeze_atoms=list(part.micro_freeze_atoms))
+
+    split = core.calc_real_low._frozen_split
+    assert split is not None
+    assert macro.core.calc_real_low._frozen_split is split
+    assert split.frozen_idx.tolist() == sorted(core.frozen_layer_indices)
+
+    x = xyz * ANG2BOHR
+    rng = np.random.default_rng(0)
+    macro_atoms = np.asarray(part.macro_active_atoms)
+    micro_atoms = np.asarray(part.micro_active_atoms)
+    full = hessianffCalculator(str(DATA / "p_complex.parm7"), threads=0)
+    for _ in range(4):
+        macro.get_forces(["X"] * n, x.reshape(-1))
+        x[macro_atoms] += rng.normal(scale=0.002, size=(macro_atoms.size, 3))
+        micro.get_forces(["X"] * n, x.reshape(-1))
+        x[micro_atoms] += rng.normal(scale=0.002, size=(micro_atoms.size, 3))
+    assert split.stats["calls"] == 8
+    assert split.stats["miss"] == 1
+    # The reused frozen part still gives the full MM result.
+    pos = x / ANG2BOHR
+    _assert_same(_split(core.calc_real_low, pos), _full(full, pos))
+
+
+def test_debug_variable_reports_misses_with_the_frozen_change(monkeypatch, capsys):
+    monkeypatch.setenv("MLMM_DEBUG_FROZEN_SPLIT", "1")
+    calc_full = hessianffCalculator(str(PARM7), threads=0)
+    frozen = _frozen(calc_full.natom, seed=7)
+    calc = hessianffCalculator(str(PARM7), threads=0, frozen_atoms=frozen)
+    x0 = _coords(calc)
+    _split(calc, x0)
+    x1 = x0.copy()
+    x1[frozen[0]] += 1.0e-3
+    _split(calc, x1)
+    err = capsys.readouterr().err
+    assert "[frozen-split] new split" in err
+    assert "miss 1 of 1 calls: entries=0 nearest max|dx|=none" in err
+    assert "miss 2 of 2 calls: entries=1 nearest max|dx|=1.000e-03 A on 1 atoms" in err
+    assert calc._frozen_split.stats == {"calls": 2, "miss": 2, "resolve": 0, "hit": 0, "repeat": 0}

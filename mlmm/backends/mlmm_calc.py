@@ -2839,7 +2839,12 @@ class MLMMCore:
             self.calc_real_low = hessianffCalculator(
                 parm7=self.real_parm7, rst7=None,
                 device=mm_device, cuda_idx=mm_cuda_idx, threads=mm_threads,
-                frozen_atoms=self.freeze_atoms,
+                # The frozen layer, not ``freeze_atoms``: the freeze list is a
+                # per-phase optimizer mask (the macro calculator of a
+                # microiteration freezes the movable MM atoms that the micro
+                # steps move), while frozen-layer atoms move in no phase, so
+                # every calculator of one run shares one split and its cache.
+                frozen_atoms=self.frozen_layer_indices,
             )
             self.calc_model_low = hessianffCalculator(
                 parm7=self.model_parm7, rst7=None,
