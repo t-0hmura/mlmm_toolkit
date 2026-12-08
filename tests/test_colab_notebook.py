@@ -7327,6 +7327,8 @@ def test_gui_follows_the_notebook_theme_with_light_and_dark_tokens() -> None:
         assert (".rxapp button.jupyter-button.mod-%s { background-color:var(--jp-%s-color1); }"
                 % (style, colour)) in app
     assert "--jp-widgets-disabled-opacity:1;" in app
+    # Disabled fields keep a 3:1 edge: the field border rule above is !important.
+    assert "border-color:var(--rx-disabled-line) !important; }" in app
     assert "if(theme==='dark'||theme==='light')return theme==='dark';" in app
     # Mol* follows the same theme: its own dark skin and a matching canvas.
     assert '<style id="molstar-css-dark" media="not all">' in app
