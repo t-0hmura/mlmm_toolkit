@@ -120,6 +120,7 @@ from mlmm.workflows._microiteration import (
     resolve_partition_from_core,
     describe_micro_stop,
     macro_progress_due,
+    macro_calc_config as _macro_calc_config,
 )
 from mlmm.cli.common_options import (
     add_ml_layer_detection_options,
@@ -2980,9 +2981,7 @@ def _run_microiter_tsopt(
     click.echo(f"[microiter] Macro thresh: {macro_thresh}, Micro thresh: {micro_thresh}")
 
     # Create ONIOM calculator (shared core for MM-only calc)
-    macro_calc_cfg = dict(calc_cfg)
-    macro_calc_cfg["freeze_atoms"] = macro_freeze
-    macro_calc_cfg["hess_mm_atoms"] = sorted(link_mm_parents)  # ML + link MM parents in Hessian
+    macro_calc_cfg = _macro_calc_config(calc_cfg, partition)
     macro_calc = mlmm(**macro_calc_cfg)
     mm_calc = mlmm_mm_only(macro_calc.core, freeze_atoms=micro_freeze)
     if hess_device is not None:

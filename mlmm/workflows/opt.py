@@ -116,6 +116,7 @@ from mlmm.workflows._microiteration import (
     micro_convergence_kwargs,
     describe_micro_stop,
     macro_progress_due,
+    macro_calc_config as _macro_calc_config,
 )
 
 EV2AU = 1.0 / AU2EV                 # eV → Hartree
@@ -927,9 +928,7 @@ def _run_microiter_opt(
         device = hess_device or _freq_torch_device(calc_cfg.get("ml_device", "auto"))
 
         # Always create macro calculator (needed for optimization loop below)
-        macro_calc_cfg = dict(calc_cfg)
-        macro_calc_cfg["freeze_atoms"] = macro_freeze
-        macro_calc_cfg["hess_mm_atoms"] = sorted(link_mm_parents)  # ML + link MM parents in Hessian
+        macro_calc_cfg = _macro_calc_config(calc_cfg, partition)
         macro_calc = mlmm(
             **macro_calc_cfg,
             _high_level_backend=base_calc.core._ml_backend,
