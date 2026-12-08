@@ -1,5 +1,6 @@
 from math import sqrt
 from pathlib import Path
+import weakref
 from typing import Literal, Optional
 
 import numpy as np
@@ -69,6 +70,44 @@ HessUpdate = Literal[
     "ts_bfgs_org",
     "ts_bfgs_rev",
 ]
+
+
+def _keep_update_eigensystem(optimizer, H, eigvals, eigvecs):
+    """Keep eigh(optimizer.H) for the next TS-BFGS update of this same matrix.
+
+    The single-pair TS-BFGS update diagonalizes exactly this matrix again.
+    Torch results wait on the host with unchanged strides: filtering may
+    reuse the eigenvector storage, and the device need not hold them during
+    the next gradient.
+    """
+    optimizer._update_eigensystem = None
+    if (
+        H is not optimizer.H
+        or getattr(optimizer, "hessian_update_func", None) is not ts_bfgs_update
+        or getattr(optimizer, "hessian_update_window", 1) >= 2
+        or getattr(H, "requires_grad", False)
+    ):
+        return
+    version = None
+    if isinstance(H, torch.Tensor):
+        version = H._version
+        eigvals = eigvals.to("cpu", copy=True)
+        eigvecs = eigvecs.to("cpu", copy=True)
+    optimizer._update_eigensystem = (weakref.ref(H), version, eigvals, eigvecs)
+
+
+def _take_update_eigensystem(optimizer, H):
+    """Return the kept eigh(H) once, if H is the same unchanged matrix."""
+    kept = getattr(optimizer, "_update_eigensystem", None)
+    if kept is None:
+        return None
+    optimizer._update_eigensystem = None
+    matrix, version, eigvals, eigvecs = kept
+    if matrix() is not H or (version is not None and H._version != version):
+        return None
+    if isinstance(H, torch.Tensor):
+        eigvals, eigvecs = eigvals.to(H.device), eigvecs.to(H.device)
+    return eigvals, eigvecs
 
 
 class HessianOptimizer(Optimizer):
@@ -978,7 +1017,14 @@ class HessianOptimizer(Optimizer):
                 self.log("Did Bofill Hessian update (rank-2, copy-on-write).")
             else:
                 # Honor the selected update, including an explicit TS-BFGS choice.
-                dH, key = self.hessian_update_func(H_work, dx, dg)
+                eigensystem = _take_update_eigensystem(self, H_work)
+                if eigensystem is None:
+                    dH, key = self.hessian_update_func(H_work, dx, dg)
+                else:
+                    dH, key = self.hessian_update_func(
+                        H_work, dx, dg, eigensystem=eigensystem,
+                    )
+                    del eigensystem
                 self.log(f"Did {key} Hessian update.")
                 # The built-in TS-BFGS correction owns its storage. Reuse it
                 # for the sum while keeping the accepted model for rollback.
@@ -1384,6 +1430,7 @@ class HessianOptimizer(Optimizer):
 
         # xp.linalg.eigh handles both backends.
         eigvals, eigvecs = get_xp(H).linalg.eigh(H)
+        _keep_update_eigensystem(self, H, eigvals, eigvecs)
         # Neglect small eigenvalues
         eigvals, eigvecs = self.filter_small_eigvals(
             eigvals, eigvecs, own_eigvecs=True,
