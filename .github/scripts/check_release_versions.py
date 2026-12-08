@@ -346,9 +346,9 @@ def _check_notebook_metadata() -> list[str]:
         errors.append(f"{name}: nbformat must be 4")
     if metadata.get("accelerator") != "GPU":
         errors.append(f"{name}: metadata.accelerator must be 'GPU'")
-    runtime_version = metadata.get("colab", {}).get("runtime_attributes", {}).get("runtime_version")
-    if runtime_version != "2026.07":
-        errors.append(f"{name}: the Colab runtime image must be pinned to 2026.07 (Python 3.12)")
+    if "runtime_attributes" in metadata.get("colab", {}):
+        errors.append(f"{name}: the Colab runtime must not be pinned; Installation adds "
+                      "a Python 3.12 environment only for ORB on a newer runtime")
     if len(cells) != 3:
         errors.append(f"{name}: expected 3 cells (introduction, Setup, app), found {len(cells)}")
     introduction = _cell_text(cells[0]) if cells else ""
