@@ -7321,6 +7321,12 @@ def test_gui_follows_the_notebook_theme_with_light_and_dark_tokens() -> None:
     names = lambda text: re.findall(r"(--rx-[a-z0-9-]+):", text)
     assert names(light.group(1)) == names(dark.group(1))
     assert "app.classList.toggle('rxdark',hostIsDark());" in app
+    # The token button rule must not take the fill from Validate/Run (white on grey was 1.12:1).
+    for style, colour in (("info", "info"), ("primary", "brand"), ("danger", "error"),
+                          ("warning", "warn"), ("success", "success")):
+        assert (".rxapp button.jupyter-button.mod-%s { background-color:var(--jp-%s-color1); }"
+                % (style, colour)) in app
+    assert "--jp-widgets-disabled-opacity:1;" in app
     assert "if(theme==='dark'||theme==='light')return theme==='dark';" in app
     # Mol* follows the same theme: its own dark skin and a matching canvas.
     assert '<style id="molstar-css-dark" media="not all">' in app
