@@ -526,6 +526,8 @@ hessian_dimer:
  flatten_sep_cutoff: 0.0 # 代表原子間の最小距離
  flatten_k: 10 # モードあたりのサンプル代表原子数
  flatten_loop_bofill: false # flattening 変位に Bofill 更新
+ flatten_line_search: true # エネルギーが下がる間 flattening の変位を延ばす（RS-P-RFO・RS-I-RFO・TRIM）
+ flatten_line_search_max_amp_ang: 0.5 # 延ばした変位の上限（Å）
  mem: 100000 # ソルバーのメモリ上限
  device: auto # 固有値ソルバーのデバイス選択
  root: 0 # ターゲット TS ルートインデックス

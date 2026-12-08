@@ -567,6 +567,8 @@ hessian_dimer:
  flatten_sep_cutoff: 0.0 # Minimum distance between representative atoms
  flatten_k: 10 # Representative atoms sampled per mode
  flatten_loop_bofill: false # Bofill update for flatten displacements
+ flatten_line_search: true # Extend each flatten displacement while the energy falls (RS-P-RFO, RS-I-RFO, TRIM)
+ flatten_line_search_max_amp_ang: 0.5 # Longest extended displacement (Å)
  partial_hessian_flatten: true # Use partial Hessian for imaginary mode detection
  ml_only_hessian_dimer: false # Use only ML-region atoms for Dimer rotation
  mem: 100000 # Memory limit for solver
