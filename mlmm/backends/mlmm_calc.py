@@ -12,6 +12,7 @@ For backend configuration, see: docs/backends.md
 from __future__ import annotations
 
 import abc
+import atexit
 import hashlib
 import importlib
 import importlib.util
@@ -20,6 +21,7 @@ import os
 from pathlib import Path
 import warnings
 import shutil
+import sys
 import tempfile
 import threading
 import time
@@ -94,6 +96,7 @@ import parmed as pmd
 from hessian_ff import ForceFieldTorch, load_coords, load_system
 from hessian_ff.analytical_hessian import build_analytical_hessian
 from hessian_ff.frozen_split import FrozenSplit
+from hessian_ff.frozen_split import _debug_enabled as _frozen_split_debug_enabled
 
 from mlmm.core.defaults import DEFAULT_ORB_MODEL, DEFAULT_UMA_MODEL  # noqa: E402
 from mlmm.io.pdb_indexing import resolve_mlmm_atoms
@@ -1957,6 +1960,38 @@ _FROZEN_SPLIT_CACHE_SIZE = 2
 _FROZEN_SPLIT_CACHE_LOCK = threading.Lock()
 
 
+# Real-system hessian_ff calculators built in this process, with and without a
+# frozen split; reported at exit with MLMM_DEBUG_FROZEN_SPLIT=1.
+_REAL_MM_CALCULATORS = {"with_split": 0, "without_split": 0}
+_REAL_MM_REPORT_REGISTERED = False
+
+
+def _report_real_mm_calculators() -> None:
+    print(
+        "[frozen-split] real-system MM calculators: "
+        f"{_REAL_MM_CALCULATORS['with_split']} with a split, "
+        f"{_REAL_MM_CALCULATORS['without_split']} without",
+        file=sys.stderr,
+        flush=True,
+    )
+
+
+def _note_real_mm_calculator(calc: Any) -> None:
+    global _REAL_MM_REPORT_REGISTERED
+    has_split = getattr(calc, "_frozen_split", None) is not None
+    _REAL_MM_CALCULATORS["with_split" if has_split else "without_split"] += 1
+    if _frozen_split_debug_enabled():
+        if not has_split:
+            print(
+                "[frozen-split] real-system MM calculator without a split",
+                file=sys.stderr,
+                flush=True,
+            )
+        if not _REAL_MM_REPORT_REGISTERED:
+            atexit.register(_report_real_mm_calculators)
+            _REAL_MM_REPORT_REGISTERED = True
+
+
 def _shared_frozen_split(key: str, system: Any, frozen: Tuple[int, ...]) -> Any:
     """Return the FrozenSplit of ``system`` for ``frozen``, building it once."""
     cache_key = (key, frozen)
@@ -2514,6 +2549,7 @@ class MLMMCore:
         _high_level_backend: Optional[Any] = None,
         _skip_high_level_backend: bool = False,
         _ml_high_hessian_cache: Optional[_MLHighHessianCache] = None,
+        _mm_static_atoms: Optional[Sequence[int]] = None,
         **kwargs,
     ):
         if kwargs:
@@ -2844,8 +2880,16 @@ class MLMMCore:
                 # microiteration freezes the movable MM atoms that the micro
                 # steps move), while frozen-layer atoms move in no phase, so
                 # every calculator of one run shares one split and its cache.
-                frozen_atoms=self.frozen_layer_indices,
+                # A core built with explicit layer lists (the microiteration
+                # macro core) has no frozen layer of its own and receives the
+                # frozen layer of the run's base core as ``_mm_static_atoms``.
+                frozen_atoms=(
+                    self.frozen_layer_indices
+                    if _mm_static_atoms is None
+                    else sorted({int(i) for i in _mm_static_atoms})
+                ),
             )
+            _note_real_mm_calculator(self.calc_real_low)
             self.calc_model_low = hessianffCalculator(
                 parm7=self.model_parm7, rst7=None,
                 device=mm_device, cuda_idx=mm_cuda_idx, threads=mm_threads
@@ -4530,6 +4574,7 @@ class mlmm(PySiCalc):
         _high_level_backend: Optional[Any] = None,
         _skip_high_level_backend: bool = False,
         _ml_high_hessian_cache: Optional[_MLHighHessianCache] = None,
+        _mm_static_atoms: Optional[Sequence[int]] = None,
         **kwargs,
     ):
 
@@ -4596,6 +4641,7 @@ class mlmm(PySiCalc):
             _high_level_backend=_high_level_backend,
             _skip_high_level_backend=_skip_high_level_backend,
             _ml_high_hessian_cache=_ml_high_hessian_cache,
+            _mm_static_atoms=_mm_static_atoms,
         )
 
         self.out_hess_torch = bool(out_hess_torch)

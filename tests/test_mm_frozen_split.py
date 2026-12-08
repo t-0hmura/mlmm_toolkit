@@ -32,6 +32,9 @@ F_TOL = 1e-8  # kcal/mol/Angstrom
 def fresh_caches(monkeypatch):
     monkeypatch.setattr(mlmm_calc, "_HESSIAN_FF_CACHE", mlmm_calc.OrderedDict())
     monkeypatch.setattr(mlmm_calc, "_FROZEN_SPLIT_CACHE", mlmm_calc.OrderedDict())
+    monkeypatch.setattr(
+        mlmm_calc, "_REAL_MM_CALCULATORS", {"with_split": 0, "without_split": 0}
+    )
 
 
 def _coords(calc) -> np.ndarray:
@@ -292,3 +295,157 @@ def test_debug_variable_reports_misses_with_the_frozen_change(monkeypatch, capsy
     assert "miss 1 of 1 calls: entries=0 nearest max|dx|=none" in err
     assert "miss 2 of 2 calls: entries=1 nearest max|dx|=1.000e-03 A on 1 atoms" in err
     assert calc._frozen_split.stats == {"calls": 2, "miss": 2, "resolve": 0, "hit": 0, "repeat": 0}
+
+
+class _CoresBuilt(Exception):
+    """Stops a microiteration driver once its calculators exist."""
+
+
+class _DriverGeom:
+    """Enough of a Geometry for the microiteration drivers up to the macro core."""
+
+    coord_type = "cart"
+
+    def __init__(self, n: int, freeze):
+        self.atoms = tuple("X" for _ in range(n))
+        self.freeze_atoms = list(freeze)
+        self.calculator = None
+
+    def set_calculator(self, calc):
+        self.calculator = calc
+
+
+class _ConvergedMicro:
+    cur_cycle = 0
+    is_converged = True
+    is_stalled = False
+    stop_reason = ""
+
+    def __init__(self, _geom, **_kwargs):
+        pass
+
+    def run(self):
+        return None
+
+
+def _spy_calculators(monkeypatch, module, stop_after):
+    """Build the driver's calculators for real, record them, stop after ``stop_after``."""
+    built = []
+
+    def spy(name, real):
+        def build(*args, **kwargs):
+            calc = real(*args, **kwargs)
+            built.append((name, kwargs, calc))
+            if name == stop_after:
+                raise _CoresBuilt
+            return calc
+
+        return build
+
+    monkeypatch.setattr(module, "mlmm", spy("mlmm", mlmm_calc.mlmm))
+    monkeypatch.setattr(module, "mlmm_mm_only", spy("mm_only", mlmm_calc.mlmm_mm_only))
+    return built
+
+
+def _hartree_close(a, b):
+    tol = E_TOL / 627.509474  # kcal/mol -> Hartree (per Bohr for forces)
+    assert abs(a["energy"] - b["energy"]) <= tol, (a["energy"], b["energy"])
+    assert np.max(np.abs(np.asarray(a["forces"]) - np.asarray(b["forces"]))) <= tol
+
+
+@pytest.mark.timeout(900)
+@pytest.mark.parametrize("driver", ["opt", "tsopt"])
+def test_microiteration_real_system_calculators_share_one_split(tmp_path, monkeypatch, driver):
+    """Build the cores through the opt/tsopt microiteration drivers themselves.
+
+    The macro core gets explicit ``hess_mm_atoms`` (ML + link parents), which
+    skips layer detection and leaves it without a frozen layer; its real-system
+    MM calculator must still use the frozen layer of the base core, so every
+    real-system calculator of the run shares one split, and its energy and
+    forces must equal those of the macro core without a split.
+    """
+    from pysisyphus.constants import ANG2BOHR
+
+    from mlmm.core.defaults import RSIRFO_KW
+    from mlmm.workflows._microiteration import resolve_partition_from_core
+    import mlmm.workflows.opt as opt_mod
+    import mlmm.workflows.tsopt as tsopt_mod
+
+    pdb, model, calc_file, xyz = _three_layer_inputs(tmp_path)
+    cfg = dict(
+        input_pdb=str(pdb), real_parm7=str(DATA / "p_complex.parm7"), model_pdb=str(model),
+        model_charge=-1, model_mult=1, backend="custom", calc_file=str(calc_file),
+        ml_device="cpu", mm_threads=1, compile_model=False,
+    )
+    n = len(xyz)
+    base = mlmm_calc.mlmm(**cfg)  # the run's base calculator (opt/tsopt CLI)
+    frozen_layer = list(base.core.frozen_layer_indices)
+    assert frozen_layer
+    geom = _DriverGeom(n, base.core.freeze_atoms)
+
+    if driver == "opt":
+        monkeypatch.setattr(opt_mod, "LBFGS", _ConvergedMicro)
+        built = _spy_calculators(monkeypatch, opt_mod, stop_after="mlmm")
+        part = resolve_partition_from_core(base.core, n, geom.freeze_atoms)
+        with pytest.raises(_CoresBuilt):
+            opt_mod._run_microiter_opt(
+                geom, base, calc_cfg=dict(cfg), rfo_cfg={}, lbfgs_cfg={},
+                opt_cfg={"max_cycles": 1}, microiter_cfg={"micro_max_cycles": 1},
+                out_dir_path=tmp_path, partition=part, dump=False,
+            )
+        assert [name for name, _, _ in built] == ["mm_only", "mlmm"]
+    else:
+        built = _spy_calculators(monkeypatch, tsopt_mod, stop_after="mm_only")
+        with pytest.raises(_CoresBuilt):
+            tsopt_mod._run_microiter_tsopt(
+                geom, dict(cfg), dict(RSIRFO_KW), {}, {"max_cycles": 1, "dump": False},
+                {}, tmp_path, dump=False, thresh=None, mode="rsirfo", reference_mode=None,
+            )
+        assert [name for name, _, _ in built] == ["mlmm", "mlmm", "mm_only"]
+        part = resolve_partition_from_core(base.core, n, geom.freeze_atoms)
+
+    macro_kwargs, macro = next((kw, c) for name, kw, c in built if "hess_mm_atoms" in kw)
+    assert macro_kwargs["hess_mm_atoms"] == sorted(part.link_parent_atoms)
+    assert macro_kwargs["freeze_atoms"] == list(part.macro_freeze_atoms)
+    # The cause: explicit layer lists leave the macro core without a frozen layer.
+    assert macro.core.frozen_layer_indices == []
+
+    real_calcs = [base.core.calc_real_low] + [c.core.calc_real_low for _, _, c in built]
+    split = base.core.calc_real_low._frozen_split
+    assert split is not None
+    assert all(c._frozen_split is split for c in real_calcs)
+    assert split.frozen_idx.tolist() == frozen_layer
+    assert mlmm_calc._REAL_MM_CALCULATORS["without_split"] == 0
+
+    # Same energy and forces as the macro core without a split (the 0.9.0 path).
+    plain_kwargs = {k: v for k, v in macro_kwargs.items() if k != "_mm_static_atoms"}
+    plain = mlmm_calc.mlmm(**plain_kwargs)
+    assert plain.core.calc_real_low._frozen_split is None
+    assert mlmm_calc._REAL_MM_CALCULATORS["without_split"] == 1
+    x = xyz * ANG2BOHR
+    rng = np.random.default_rng(1)
+    moving = np.asarray(part.macro_active_atoms + part.micro_active_atoms)
+    for _ in range(3):
+        _hartree_close(
+            macro.get_forces(["X"] * n, x.reshape(-1)),
+            plain.get_forces(["X"] * n, x.reshape(-1)),
+        )
+        x[moving] += rng.normal(scale=0.002, size=(moving.size, 3))
+
+
+def test_debug_summary_counts_real_system_calculators_without_a_split(monkeypatch, capsys):
+    monkeypatch.setenv("MLMM_DEBUG_FROZEN_SPLIT", "1")
+    registered = []
+    monkeypatch.setattr(mlmm_calc, "_REAL_MM_REPORT_REGISTERED", False)
+    monkeypatch.setattr(mlmm_calc.atexit, "register", registered.append)
+    natom = hessianffCalculator(str(PARM7), threads=0).natom
+    mlmm_calc._note_real_mm_calculator(
+        hessianffCalculator(str(PARM7), threads=0, frozen_atoms=_frozen(natom, seed=8))
+    )
+    mlmm_calc._note_real_mm_calculator(hessianffCalculator(str(PARM7), threads=0))
+    # FrozenSplit registers its own summary; the calculator count is registered once.
+    assert registered.count(mlmm_calc._report_real_mm_calculators) == 1
+    mlmm_calc._report_real_mm_calculators()
+    err = capsys.readouterr().err
+    assert err.count("[frozen-split] real-system MM calculator without a split") == 1
+    assert "[frozen-split] real-system MM calculators: 1 with a split, 1 without" in err

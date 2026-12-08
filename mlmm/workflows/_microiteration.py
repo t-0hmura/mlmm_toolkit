@@ -104,6 +104,8 @@ class MicroiterationPartition:
     ml_atoms: Tuple[int, ...]
     link_parent_atoms: Tuple[int, ...]
     movable_mm_atoms: Tuple[int, ...]
+    # Frozen-layer atoms of the core the partition was resolved from.
+    frozen_layer_atoms: Tuple[int, ...] = ()
 
     @property
     def has_macro_active(self) -> bool:
@@ -205,7 +207,27 @@ def build_partition(
         ml_atoms=ml_t,
         link_parent_atoms=link_t,
         movable_mm_atoms=tuple(i for i in range(n_atoms) if i in micro_candidate),
+        frozen_layer_atoms=frozen_layer_t,
     )
+
+
+def macro_calc_config(
+    calc_cfg: Dict[str, Any], partition: MicroiterationPartition
+) -> Dict[str, Any]:
+    """Calculator config of the macro (ML + link-parent) core, shared by opt and tsopt.
+
+    The explicit ``hess_mm_atoms`` makes the core skip layer detection, so it
+    has no frozen layer of its own; ``_mm_static_atoms`` gives its real-system
+    MM calculator the frozen layer of the core the partition came from, so
+    every real-system MM calculator of the run shares one frozen-term split
+    (hessian_ff.frozen_split) and its cache.
+    """
+
+    cfg = dict(calc_cfg)
+    cfg["freeze_atoms"] = list(partition.macro_freeze_atoms)
+    cfg["hess_mm_atoms"] = sorted(partition.link_parent_atoms)  # ML + link MM parents in Hessian
+    cfg["_mm_static_atoms"] = list(partition.frozen_layer_atoms)
+    return cfg
 
 
 def _core_index_attr(core: Any, attr: str) -> List[int]:
