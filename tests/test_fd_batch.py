@@ -187,7 +187,8 @@ def test_orb_batch_uses_ase_graph_settings_and_conservative_forces():
     assert orb_force_batch(SimpleNamespace(), model) is None
 
 
-def test_uma_fd_writes_batched_then_serial_columns(monkeypatch):
+@pytest.mark.parametrize("compiled", [False, True])
+def test_uma_fd_writes_batched_then_serial_columns(monkeypatch, compiled):
     from ase import Atoms
 
     from mlmm.backends import mlmm_calc
@@ -202,6 +203,7 @@ def test_uma_fd_writes_batched_then_serial_columns(monkeypatch):
         return torch.from_numpy(-(jacobian @ (atoms.positions - xyz).reshape(-1)))
 
     backend = mlmm_calc._UMABackend.__new__(mlmm_calc._UMABackend)
+    backend.predictor = SimpleNamespace(inference_settings=SimpleNamespace(compile=compiled))
     backend.precision = "fp64"
     backend._has_torch_model = True
     backend.parallel_predict = False
@@ -211,8 +213,9 @@ def test_uma_fd_writes_batched_then_serial_columns(monkeypatch):
     assert calls == [1] * 12
     calls.clear()
 
-    def batch(positions, dofs, step, device, dtype, predictor, *, deterministic_budget):
+    def batch(positions, dofs, step, device, dtype, predictor, *, deterministic_budget, fixed_batch):
         assert deterministic_budget is None
+        assert fixed_batch is compiled
         assert dofs == active
         assert callable(predictor)
         # Simulate two completed columns before the allocator forces serial fallback.
@@ -224,3 +227,106 @@ def test_uma_fd_writes_batched_then_serial_columns(monkeypatch):
     assert calls == [1] * 8
     torch.testing.assert_close(mixed, serial, atol=1e-12, rtol=0)
     np.testing.assert_array_equal(atoms.positions, xyz)
+
+
+@pytest.mark.parametrize(
+    ("n_active", "free", "capacity", "expected_calls"),
+    [
+        # Three pairs fit; the batch holds two, and the seventh pair is padded.
+        (7, 900, 20, [1, 4, 4, 4, 4]),
+        # One batch takes every pair: no rounding and no padding.
+        (6, 2000, 20, [1, 12]),
+        # An OOM halves four pairs to two, and the padded tail keeps that size.
+        (7, 1100, 6, [1, 8, 4, 4, 4, 4]),
+    ],
+)
+def test_fixed_batch_keeps_one_batch_size(monkeypatch, n_active, free, capacity, expected_calls):
+    from mlmm.backends import _fd_batch
+
+    monkeypatch.setattr(_fd_batch, "is_deterministic_active", lambda: False)
+    xyz = np.arange(9, dtype=np.float64).reshape(3, 3) / 10
+    jacobian = np.arange(81, dtype=np.float64).reshape(9, 9) / 90
+    active = list(range(n_active))
+    step = 1e-3
+    calls = []
+    batches = []
+
+    def predict(geometries):
+        calls.append(len(geometries))
+        if len(geometries) > capacity:
+            raise torch.cuda.OutOfMemoryError("CUDA out of memory")
+        batches.append([pos.copy() for pos in geometries])
+        return torch.stack([
+            torch.from_numpy(-(jacobian @ (pos - xyz).reshape(-1)))
+            for pos in geometries
+        ])
+
+    monkeypatch.setattr(torch.cuda, "device", lambda _: nullcontext())
+    monkeypatch.setattr(torch.cuda, "reset_peak_memory_stats", lambda _: None)
+    monkeypatch.setattr(torch.cuda, "memory_allocated", lambda _: 300)
+    monkeypatch.setattr(torch.cuda, "max_memory_allocated", lambda _: 400)
+    monkeypatch.setattr(torch.cuda, "mem_get_info", lambda _: (free, free + 300))
+    monkeypatch.setattr(torch.cuda, "empty_cache", lambda: None)
+
+    hessian = torch.zeros((9, 9), dtype=torch.float64)
+    end = 0
+    for start, end, columns in _fd_batch.batched_fd_columns(
+        xyz, active, step, torch.device("cuda"), torch.float64, predict, fixed_batch=True,
+    ):
+        assert columns.shape == (end - start, 9)
+        hessian[:, active[start:end]] = columns.T
+
+    assert calls == expected_calls
+    assert end == n_active
+    np.testing.assert_allclose(hessian[:, active], jacobian[:, active], atol=1e-12, rtol=0)
+    # The padding repeats the last real (+, -) pair of the final batch.
+    tail = batches[-1]
+    real = n_active - sum(len(b) // 2 for b in batches[1:-1])
+    for pair in range(real, len(tail) // 2):
+        np.testing.assert_array_equal(tail[2 * pair], tail[2 * real - 2])
+        np.testing.assert_array_equal(tail[2 * pair + 1], tail[2 * real - 1])
+    np.testing.assert_array_equal(xyz, np.arange(9).reshape(3, 3) / 10)
+
+
+@pytest.mark.parametrize("compiled", [False, True])
+def test_compiled_uma_predicts_in_one_grad_mode(compiled):
+    from ase import Atoms
+
+    from mlmm.backends import mlmm_calc
+
+    modes = []
+
+    class Predictor:
+        inference_settings = SimpleNamespace(compile=compiled, nitro=False)
+
+        def predict(self, batch):
+            modes.append((torch.is_grad_enabled(), batch.pos.requires_grad))
+            return {"energy": torch.zeros(1), "forces": torch.zeros_like(batch.pos)}
+
+    backend = mlmm_calc._UMABackend.__new__(mlmm_calc._UMABackend)
+    backend.predictor = Predictor()
+    backend.parallel_predict = False
+    backend._has_torch_model = True
+    backend.precision = "fp32"
+    backend._atomic_data = lambda atoms: SimpleNamespace(pos=torch.from_numpy(atoms.positions.copy()))
+    backend._data_list_collater = lambda data, otf_graph: SimpleNamespace(
+        pos=torch.cat([item.pos for item in data])
+    )
+    atoms = Atoms("H2", positions=[[0.0, 0.0, 0.0], [0.0, 0.0, 0.74]])
+
+    backend.eval(atoms, need_grad=True)
+    backend.energy(atoms)
+    backend._fd_force_batch(atoms)([atoms.positions] * 2)
+
+    assert backend._fd_batch_fixed_size() is compiled
+    # Uncompiled calls keep the requested grad mode; compiled calls share one.
+    expected_eval = (False, False) if compiled else (True, True)
+    assert modes == [expected_eval, (False, False), (False, False)]
+
+
+def test_uma_nitro_is_not_a_compiled_route():
+    from mlmm.backends import mlmm_calc
+
+    backend = mlmm_calc._UMABackend.__new__(mlmm_calc._UMABackend)
+    backend.predictor = SimpleNamespace(inference_settings=SimpleNamespace(compile=True, nitro=True))
+    assert not backend._compiled

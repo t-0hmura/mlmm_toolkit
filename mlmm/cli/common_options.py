@@ -231,7 +231,7 @@ def add_precision_post_option() -> Callable[[Callable], Callable]:
     return decorator
 
 
-def add_compile_option(*, auto: bool = True) -> Callable[[Callable], Callable]:
+def add_compile_option(*, auto: bool = False) -> Callable[[Callable], Callable]:
     """Attach ``--compile/--no-compile`` to a Click command.
 
     Unset leaves the choice to the YAML setting and then to the command's

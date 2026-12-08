@@ -55,6 +55,7 @@ def batched_fd_columns(
     predict: ForceBatch,
     *,
     deterministic_budget: int | None = None,
+    fixed_batch: bool = False,
 ) -> Iterator[tuple[int, int, torch.Tensor]]:
     """Yield chunks of Hessian columns, with forces along the last dimension.
 
@@ -62,6 +63,12 @@ def batched_fd_columns(
     Use the supplied deterministic budget or read the free memory in regular
     mode. After an OOM, halve the number of pairs and retry at the same
     position. The caller handles any remaining columns serially.
+
+    ``fixed_batch`` is for a torch.compile'd predictor, which compiles again
+    for each new number of structures. Every batch then holds the same number
+    of pairs, a power of two unless one batch takes all pairs, and the last
+    batch is filled up with repeats of its final pair, whose columns are
+    dropped.
     """
     if not active_dofs or not batching_allowed(device):
         return
@@ -89,6 +96,10 @@ def batched_fd_columns(
         else:
             budget = deterministic_budget
     pair_count = min(len(active_dofs), budget // (2 * peak))
+    if fixed_batch and 0 < pair_count < len(active_dofs):
+        # A power of two keeps the size stable when the free memory varies a
+        # little between Hessians, and halving after an OOM keeps it one.
+        pair_count = 1 << (pair_count.bit_length() - 1)
 
     def difference(geometries: list[np.ndarray]) -> torch.Tensor:
         forces = predict(geometries).reshape(len(geometries), -1).to(dtype=dtype)
@@ -97,14 +108,17 @@ def batched_fd_columns(
     start = 0
     while start < len(active_dofs) and pair_count:
         end = min(start + pair_count, len(active_dofs))
+        dofs = active_dofs[start:end]
+        if fixed_batch:
+            dofs = list(dofs) + [dofs[-1]] * (pair_count - (end - start))
         geometries = [
             displaced(dof, delta)
-            for dof in active_dofs[start:end]
+            for dof in dofs
             for delta in (step, -step)
         ]
         columns = _try_without_oom(difference, geometries, device)
         if columns is None:
-            pair_count = (end - start) // 2
+            pair_count = pair_count // 2 if fixed_batch else (end - start) // 2
             if deterministic_budget is not None:
                 new_size = max(1, 2 * pair_count)
                 click.echo(
@@ -114,6 +128,8 @@ def batched_fd_columns(
                     err=True,
                 )
             continue
+        if fixed_batch:
+            columns = columns[: end - start]
         yield start, end, columns
         del columns
         start = end

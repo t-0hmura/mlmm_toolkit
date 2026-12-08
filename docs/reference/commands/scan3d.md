@@ -143,7 +143,7 @@ Options:
   --compile / --no-compile        Compile the UMA or ORB model with
                                   torch.compile. The first call is slower.
                                   Analytical Hessians use an uncompiled model.
-                                  [default: (on for UMA and ORB)]
+                                  [default: (off)]
   --uma-workers, --workers INTEGER
                                   MLIP predictor workers (UMA). >1 uses a
                                   parallel predictor (needs fairchem-core[ray]);
