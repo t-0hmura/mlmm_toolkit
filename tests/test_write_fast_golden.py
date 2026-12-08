@@ -11,6 +11,7 @@ from mlmm.io.structure_formats import (
     render_pdb_coordinate_frames,
 )
 from mlmm.workflows import freq as freq_mod
+from mlmm.workflows import tsopt as tsopt_mod
 from mlmm.workflows._microiteration import micro_relaxation_uses_cuda
 from pysisyphus.constants import ANG2BOHR, BOHR2ANG
 from pysisyphus.xyzloader import make_trj_str, make_xyz_str
@@ -172,10 +173,15 @@ def _write_mode_per_line(geom, mode_vec, out_trj, amplitude_ang=0.8, n_frames=20
                 f.write(f"{sym:2s} {x: .8f} {y: .8f} {z: .8f}\n")
 
 
-def test_mode_files_match_writing_and_reading_back(tmp_path, monkeypatch):
+@pytest.mark.parametrize(
+    ("module", "amplitude", "comment"),
+    [(freq_mod, 0.8, "mode"), (tsopt_mod, 0.25, "imag mode")],
+    ids=["freq", "tsopt"],
+)
+def test_mode_files_match_writing_and_reading_back(tmp_path, monkeypatch, module, amplitude, comment):
     from pysisyphus.Geometry import Geometry
 
-    monkeypatch.setattr(freq_mod, "is_convert_file_enabled", lambda: True)
+    monkeypatch.setattr(module, "is_convert_file_enabled", lambda: True)
     # Atoms that the mode leaves still sit within 5e-9 of PDB rounding ties.
     still = _edge_values()[600:1200].reshape(-1, 3)
     coords = np.vstack([still, _coords(6, n_random=100, scale=20.0)[:100]])
@@ -186,10 +192,10 @@ def test_mode_files_match_writing_and_reading_back(tmp_path, monkeypatch):
     mode = np.random.default_rng(6).normal(size=coords.size)
     mode[: still.size] = 0.0  # frozen atoms do not move
     out_trj, out_pdb = tmp_path / "mode_trj.xyz", tmp_path / "mode.pdb"
-    freq_mod._write_mode_trj_and_pdb(geom, mode, out_trj, out_pdb, ref_pdb=ref)
+    module._write_mode_trj_and_pdb(geom, mode, out_trj, out_pdb, ref_pdb=ref)
 
     expected_trj = tmp_path / "expected_trj.xyz"
-    _write_mode_per_line(geom, mode, expected_trj)
+    _write_mode_per_line(geom, mode, expected_trj, amplitude_ang=amplitude, comment=comment)
     assert out_trj.read_bytes() == expected_trj.read_bytes()
     expected_pdb = tmp_path / "expected.pdb"
     convert_xyz_to_pdb(expected_trj, ref, expected_pdb)
