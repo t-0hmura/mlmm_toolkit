@@ -275,6 +275,18 @@ def resolve_partition_from_core(
     )
 
 
+def micro_relaxation_uses_cuda(mm_calc: Any) -> bool:
+    """Whether the MM-only micro calculator may hold CUDA memory.
+
+    The micro relaxation evaluates only the real-system MM backend. hessian_ff
+    and OpenMM on its CPU platform report ``device == "cpu"``; clearing the
+    CUDA cache after each micro relaxation then frees nothing that the micro
+    steps need.  Unknown calculators count as CUDA users.
+    """
+    backend = getattr(getattr(mm_calc, "core", None), "calc_real_low", None)
+    return getattr(backend, "device", None) != "cpu"
+
+
 def micro_convergence_kwargs(*, full_criteria: bool) -> Dict[str, bool | float]:
     """Set the MM stopping tests for an intermediate or final relaxation."""
     kwargs: Dict[str, bool | float] = {

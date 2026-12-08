@@ -121,6 +121,7 @@ from mlmm.workflows._microiteration import (
     describe_micro_stop,
     macro_progress_due,
     macro_calc_config as _macro_calc_config,
+    micro_relaxation_uses_cuda,
 )
 from mlmm.cli.common_options import (
     add_ml_layer_detection_options,
@@ -2984,6 +2985,10 @@ def _run_microiter_tsopt(
     macro_calc_cfg = _macro_calc_config(calc_cfg, partition)
     macro_calc = mlmm(**macro_calc_cfg)
     mm_calc = mlmm_mm_only(macro_calc.core, freeze_atoms=micro_freeze)
+    # A CPU MM backend leaves nothing of the micro steps in the CUDA cache;
+    # clearing it after every micro relaxation only makes the next ML step
+    # allocate again. The stage-end cleanup still releases the cache.
+    micro_clears_cuda_cache = micro_relaxation_uses_cuda(mm_calc)
     if hess_device is not None:
         macro_calc = HessianDeviceCalculator(macro_calc, hess_device)
     # Full-constraint calculator restored on the normal exit path . Built
@@ -3033,7 +3038,8 @@ def _run_microiter_tsopt(
             describe_micro_stop(outcome, _micro_opt) if outcome.converged is not True else None
         )
         del _micro_opt
-        _clear_cuda_cache()
+        if micro_clears_cuda_cache:
+            _clear_cuda_cache()
         micro_attempts.append(outcome)
         micro_cycles_total += _micro_steps
         if outcome.converged is True and not full_criteria:

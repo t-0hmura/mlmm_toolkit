@@ -1018,6 +1018,21 @@ def _pdb_coordinate_field(value: float) -> str:
     return field
 
 
+def _pdb_coordinate_fields(array: np.ndarray) -> str:
+    """Format a finite (N, 3) frame as consecutive eight-column fields.
+
+    The text equals :func:`_pdb_coordinate_field` applied to every value in
+    order, formatted in one call; a value that does not fit raises the same
+    error.
+    """
+    flat = array.reshape(-1).tolist()
+    fields = ("%8.3f" * len(flat)) % tuple(flat)
+    if len(fields) != 8 * len(flat):
+        for value in flat:
+            _pdb_coordinate_field(value)
+    return fields
+
+
 def render_pdb_coordinate_frames(
     ref_pdb_path: Path | str,
     frame_symbols: Sequence[Sequence[str]],
@@ -1082,14 +1097,12 @@ def render_pdb_coordinate_frames(
             )
         if not np.all(np.isfinite(array)):
             raise ValueError(f"XYZ frame {frame_index} contains non-finite coordinates.")
-        for value in array.flat:
-            _pdb_coordinate_field(float(value))
-        validated.append(array)
+        validated.append(_pdb_coordinate_fields(array))
 
     atom_line_set = set(atom_line_indices)
     multi_frame = len(validated) > 1
     output: list[str] = []
-    for model_number, positions in enumerate(validated, start=1):
+    for model_number, fields in enumerate(validated, start=1):
         if multi_frame:
             output.append(f"MODEL     {model_number:>4d}\n")
         atom_index = 0
@@ -1097,14 +1110,8 @@ def render_pdb_coordinate_frames(
             if line_index not in atom_line_set:
                 output.append(line)
                 continue
-            x, y, z = positions[atom_index]
-            output.append(
-                line[:30]
-                + _pdb_coordinate_field(x)
-                + _pdb_coordinate_field(y)
-                + _pdb_coordinate_field(z)
-                + line[54:]
-            )
+            start = 24 * atom_index
+            output.append(line[:30] + fields[start : start + 24] + line[54:])
             atom_index += 1
         if output and not output[-1].endswith("\n"):
             output.append("\n")

@@ -117,6 +117,7 @@ from mlmm.workflows._microiteration import (
     describe_micro_stop,
     macro_progress_due,
     macro_calc_config as _macro_calc_config,
+    micro_relaxation_uses_cuda,
 )
 
 EV2AU = 1.0 / AU2EV                 # eV → Hartree
@@ -808,6 +809,10 @@ def _run_microiter_opt(
 
     # Reuse the caller's accepted ONIOM core for MM-only work.
     mm_calc = mlmm_mm_only(base_calc.core, freeze_atoms=micro_freeze)
+    # A CPU MM backend leaves nothing of the micro steps in the CUDA cache;
+    # clearing it after every micro relaxation only makes the next ML step
+    # allocate again. The stage-end cleanup still releases the cache.
+    micro_clears_cuda_cache = micro_relaxation_uses_cuda(mm_calc)
 
     # Ordered record of every micro (MM) relaxation outcome.
     micro_attempts: List[OptimizerOutcome] = []
@@ -856,7 +861,7 @@ def _run_microiter_opt(
             describe_micro_stop(outcome, _micro_opt) if outcome.converged is not True else None
         )
         del _micro_opt
-        if torch.cuda.is_available():
+        if micro_clears_cuda_cache and torch.cuda.is_available():
             torch.cuda.empty_cache()
         micro_attempts.append(outcome)
         micro_cycles_total += _micro_steps

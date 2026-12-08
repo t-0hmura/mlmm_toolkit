@@ -73,6 +73,7 @@ from mlmm.core.utils import (
     apply_layer_freeze_constraints,
     apply_yaml_overrides,
     convert_xyz_to_pdb,
+    xyz_frames_as_read,
     set_convert_file_enabled,
     is_convert_file_enabled,
     filter_calc_for_echo,
@@ -535,17 +536,31 @@ def _write_mode_trj_and_pdb(geom,
     # _trj.xyz (concatenated XYZ-like trajectory)
     if ref_pdb is not None and ref_pdb.suffix.lower() == ".pdb":
         # Emit a simple XYZ-like trajectory in Å for the converter
+        frames = []
+        for i in range(n_frames):
+            phase = np.sin(2.0 * np.pi * i / n_frames)
+            frames.append(ref_ang + phase * amplitude_ang * mode)  # Å
+        as_read = xyz_frames_as_read(geom.atoms, frames)
         with out_trj.open("w", encoding="utf-8") as f:
-            for i in range(n_frames):
-                phase = np.sin(2.0 * np.pi * i / n_frames)
-                coords = ref_ang + phase * amplitude_ang * mode  # Å
-                f.write(f"{len(geom.atoms)}\n{comment} frame={i+1}/{n_frames}\n")
-                for sym, (x, y, z) in zip(geom.atoms, coords):
-                    f.write(f"{sym:2s} {x: .8f} {y: .8f} {z: .8f}\n")
+            if as_read is None:
+                for i, coords in enumerate(frames):
+                    f.write(f"{len(geom.atoms)}\n{comment} frame={i+1}/{n_frames}\n")
+                    for sym, (x, y, z) in zip(geom.atoms, coords):
+                        f.write(f"{sym:2s} {x: .8f} {y: .8f} {z: .8f}\n")
+            else:
+                # One formatting call per frame; the rows are the same text.
+                row_fmt = "%-2s % .8f % .8f % .8f\n" * len(geom.atoms)
+                for i, coords in enumerate(frames):
+                    values = []
+                    for sym, (x, y, z) in zip(geom.atoms, coords.tolist()):
+                        values += (sym, x, y, z)
+                    f.write(f"{len(geom.atoms)}\n{comment} frame={i+1}/{n_frames}\n")
+                    f.write(row_fmt % tuple(values))
         # Generate PDB using the input PDB as template (respects convert-files toggle)
         if is_convert_file_enabled():
             try:
-                convert_xyz_to_pdb(out_trj, ref_pdb, out_pdb)
+                # The frames are passed as the converter would read them back.
+                convert_xyz_to_pdb(out_trj, ref_pdb, out_pdb, frames=as_read)
             except Exception as exc:
                 # Fallback: generate MODEL/ENDMDL using ASE. Say so — the file
                 # still appears, but without the reference topology its atom

@@ -5,20 +5,44 @@ import numpy as np
 from pysisyphus.constants import BOHR2ANG
 
 
+# One atom row. "%3s % .8f" gives the same text as "{:>3s} {: 03.8f}": the
+# zero-padded width of 3 never applies to an 8-decimal number.
+_XYZ_ROW = "%3s % .8f % .8f % .8f"
+
+
+def _xyz_rows_as_floats(coords, natoms):
+    """Return coordinate rows as Python floats, or None for unusual inputs."""
+    try:
+        rows = np.asarray(coords)
+    except (TypeError, ValueError, RuntimeError):
+        return None
+    if rows.dtype.kind not in "fiu" or rows.shape != (natoms, 3):
+        return None
+    return rows.astype(float).tolist()
+
+
 def make_xyz_str(atoms, coords, comment=""):
     assert len(atoms) == len(coords)
     atoms = [a.capitalize() for a in atoms]
 
-    coord_fmt = "{: 03.8f}"
-    line_fmt = "{:>3s} " + " ".join(
-        [
-            coord_fmt,
-        ]
-        * 3
-    )
-
-    body = [line_fmt.format(a, *xyz) for a, xyz in zip(atoms, coords)]
-    body = "\n".join(body)
+    rows = _xyz_rows_as_floats(coords, len(atoms))
+    if rows is None:
+        coord_fmt = "{: 03.8f}"
+        line_fmt = "{:>3s} " + " ".join(
+            [
+                coord_fmt,
+            ]
+            * 3
+        )
+        body = [line_fmt.format(a, *xyz) for a, xyz in zip(atoms, coords)]
+        body = "\n".join(body)
+    else:
+        # Format every row with one call; the per-row calls dominated the
+        # cost of writing large systems (11k atoms) after every step.
+        values = []
+        for a, (x, y, z) in zip(atoms, rows):
+            values += (a, x, y, z)
+        body = "\n".join([_XYZ_ROW] * len(atoms)) % tuple(values)
 
     return f"{len(atoms)}\n{comment}\n{body}"
 
