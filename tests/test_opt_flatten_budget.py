@@ -27,7 +27,8 @@ class _ZeroCalculator:
         return {"energy": 0.0, "forces": np.zeros(np.asarray(coords).size)}
 
 
-def _run_opt(tmp_path, monkeypatch, *, max_cycles, runs, imag_counts):
+def _run_opt(tmp_path, monkeypatch, *, max_cycles, runs, imag_counts,
+             flatten=lambda *_a, **_k: True):
     """Run the opt CLI with scripted (cycles, stalled) runs and imaginary-mode counts."""
     runs, imag_counts = iter(runs), iter(imag_counts)
     budgets, hessians = [], []
@@ -78,7 +79,7 @@ def _run_opt(tmp_path, monkeypatch, *, max_cycles, runs, imag_counts):
     monkeypatch.setattr(opt_workflow, "mlmm", _ZeroCalculator)
     monkeypatch.setattr(opt_workflow, "LBFGS", ScriptedOptimizer)
     monkeypatch.setattr(opt_workflow, "_maybe_convert_outputs_to_pdb", lambda **_k: None)
-    monkeypatch.setattr(opt_workflow, "_flatten_all_imag_modes_for_geom", lambda *_a, **_k: True)
+    monkeypatch.setattr(opt_workflow, "_flatten_all_imag_modes_for_geom", flatten)
     monkeypatch.setattr(freq, "_calc_full_hessian_torch", fake_hessian)
     monkeypatch.setattr(freq, "_frequencies_cm_and_modes", fake_modes)
     out_dir = tmp_path / "opt"
@@ -125,3 +126,22 @@ def test_flatten_stops_when_the_budget_is_spent(
     assert f"Reached --max-cycles budget; {message}." in result.output
     assert report["n_opt_cycles"] == 4
     assert report["optimization_status"] == "not_converged"
+
+
+@pytest.mark.parametrize("line_search", [True, False], ids=["default", "off"])
+def test_flatten_passes_the_line_search_setting(tmp_path, monkeypatch, line_search) -> None:
+    # The default comes from defaults.py (on); off reproduces the 0.8.0 call.
+    if not line_search:
+        monkeypatch.setattr(opt_workflow, "OPT_FLATTEN_LINE_SEARCH", False)
+    seen = []
+
+    def flatten(*args, **kwargs):
+        seen.append((args[6], kwargs["line_search"], kwargs["line_search_max_amp_ang"]))
+        return True
+
+    _run_opt(
+        tmp_path, monkeypatch, max_cycles=10,
+        runs=[(3, False), (2, False)], imag_counts=[1, 0], flatten=flatten,
+    )
+
+    assert seen == [(0.10, line_search, 0.5)]
