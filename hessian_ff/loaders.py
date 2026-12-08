@@ -150,18 +150,49 @@ def _build_14_pairs(
     return i, j, inv_scee, inv_scnb
 
 
+_GENERAL_PAIR_BLOCK_SIZE = 1 << 20
+
+
 def _build_general_pairs(
     natom: int, excluded_keys: torch.Tensor, keys14: torch.Tensor
 ) -> Tuple[torch.Tensor, torch.Tensor]:
-    """Build all i<j pairs excluding excluded_keys and 1-4 keys."""
-    ti, tj = torch.triu_indices(natom, natom, offset=1)
-    keys = ti * natom + tj
-    mask = torch.ones_like(keys, dtype=torch.bool)
-    if excluded_keys.numel() > 0:
-        mask &= ~torch.isin(keys, excluded_keys)
-    if keys14.numel() > 0:
-        mask &= ~torch.isin(keys, keys14)
-    return ti[mask], tj[mask]
+    """Build the general pairs in upper-triangular row order."""
+    if natom < 2:
+        pair_i, pair_j = torch.triu_indices(natom, natom, offset=1)
+        return pair_i, pair_j
+
+    # Convert the union of valid exclusions to positions in the flattened
+    # upper triangle. Both the keys and the triangle are ordered by (i, j).
+    skip_keys = torch.cat((excluded_keys, keys14)).unique(sorted=True)
+    skip_i = torch.div(skip_keys, natom, rounding_mode="floor")
+    skip_j = skip_keys.remainder(natom)
+    valid = (skip_i >= 0) & (skip_i < skip_j)
+    skip_i, skip_j = skip_i[valid], skip_j[valid]
+    skip_offsets = skip_i * (2 * natom - skip_i - 1) // 2 + skip_j - skip_i - 1
+
+    rows_per_block = max(1, _GENERAL_PAIR_BLOCK_SIZE // natom)
+    rows = list(range(0, natom - 1, rows_per_block)) + [natom - 1]
+    offsets = [row * (2 * natom - row - 1) // 2 for row in rows]
+    skip_bounds = torch.searchsorted(skip_offsets, skip_offsets.new_tensor(offsets)).tolist()
+
+    pair_count = offsets[-1] - skip_offsets.numel()
+    pair_i = torch.empty(pair_count, dtype=torch.int64)
+    pair_j = torch.empty_like(pair_i)
+    for block, row in enumerate(rows[:-1]):
+        start, end = offsets[block], offsets[block + 1]
+        skip_start, skip_end = skip_bounds[block], skip_bounds[block + 1]
+        out = slice(start - skip_start, end - skip_end)
+        ti, tj = torch.triu_indices(rows[block + 1] - row, natom - row, offset=1).add_(row)
+        if skip_start == skip_end:
+            pair_i[out].copy_(ti)
+            pair_j[out].copy_(tj)
+        else:
+            keep = torch.ones(end - start, dtype=torch.bool, device=ti.device)
+            keep[skip_offsets[skip_start:skip_end] - start] = False
+            kept = keep.nonzero().flatten()
+            torch.index_select(ti, 0, kept, out=pair_i[out])
+            torch.index_select(tj, 0, kept, out=pair_j[out])
+    return pair_i, pair_j
 
 
 def _parse_cmap(
