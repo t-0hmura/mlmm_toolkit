@@ -708,7 +708,7 @@ def test_colab_responsive_contract_covers_the_whole_four_step_app() -> None:
     assert ".rxviewer-toolbar { flex-wrap:wrap" in app
     assert ".rxcommand-actions { display:grid" in app
     assert ".rxapp .rxfile { flex-wrap:wrap" in app
-    assert "height:clamp(280px,52vh,420px)" in app
+    assert "height:clamp(360px,60vh,720px)" in app
     assert "height:clamp(340px,72vw,460px)" in app
 
 
@@ -764,7 +764,8 @@ def test_colab_setup_is_pinned_to_matching_release_and_one_backend() -> None:
         assert source_id_match.group(1) == source_marker.read_text(
             encoding="utf-8"
         ).strip()
-    assert "pip('-e', './' + REPO_DIR + ('[dft]' if install_dft else ''))" in setup
+    assert "_tool_install_args = ['-e', './' + REPO_DIR + ('[dft]' if install_dft else '')]" in setup
+    assert "pip(*_tool_install_args)" in setup
     for rejection in (
         "has no source-snapshot marker",
         "Notebook and ZIP are from different debug builds",
@@ -1404,36 +1405,34 @@ def test_colab_gui_keeps_responsive_release_layout() -> None:
     assert ".rxtabs .rxtab-button { flex:1 1 0 !important; width:auto !important;" in app
     assert ".rxpage > * { flex:0 0 auto !important; }" not in app
     assert "height:auto; max-height:none; min-height:0; overflow:visible;" in app
-    # In Colab the app fits the visible notebook pane (.rxfit): the bridge samples the
-    # pane, and the Setup viewer fills the page between the steps and the command dock.
-    assert "height:calc(var(--rx-view-h, clamp(460px,50vw,660px)) + 52px); max-height:none;" in app
+    # The GUI grows with its content; the notebook page is the only vertical scroll
+    # besides the run log and the long text preview. The Setup viewer keeps its
+    # default height; only a drag of the column's resize grip changes it.
     assert "height:var(--rx-view-h, clamp(460px,50vw,660px)) !important; max-height:none !important;" in app
-    assert ".rxapp.rxfit { height:var(--rx-fit-h) !important; padding-bottom:24px; overflow:hidden !important; }" in app
-    assert "app.classList.toggle('rxfit',fit);" in app
-    assert "var probe=new IntersectionObserver(function(entries){" in app
-    assert "app.style.setProperty('--rx-fit-h',height+'px');" in app
+    for removed in ("rxfit", "syncFitHeight", "fitPanels", "watchViewerColumn", "fitState",
+                    "samplePane", "--rx-fit-h", "IntersectionObserver",
+                    "overscroll-behavior:contain", ".rxinspector::-webkit-scrollbar"):
+        assert removed not in app, removed
     assert "app.style.setProperty('--rx-view-h',want+'px');" in app
-    assert "  syncFitHeight();\n  setInterval(syncFitHeight,500);\n  resizeColabFrame();" in app
-    # The viewer column's CSS resize grip sets its height; the viewer then follows it.
-    assert ".rxapp.rxfit .rxviewer { resize:vertical; overflow:hidden !important; min-height:352px; }" in app
-    assert "      if(col&&col.style.height){" in app
-    assert "overflow-y:auto !important; overflow-x:hidden !important;" in app
-    assert "scrollbar-gutter:auto; scrollbar-width:auto; scrollbar-color:#2563eb #dbeafe;" in app
-    assert ".rxinspector::-webkit-scrollbar { width:14px; }" in app
-    assert ".rxinspector::-webkit-scrollbar-track { background:#dbeafe; border:1px solid #bfdbfe;" in app
-    assert ".rxinspector::-webkit-scrollbar-thumb { min-height:52px; background:#2563eb;" in app
-    assert ".rxinspector::-webkit-scrollbar-thumb:hover { background:#1d4ed8; }" in app
+    assert "  syncLayout();\n  setInterval(syncLayout,600);\n  resizeColabFrame();" in app
+    assert ".rxviewer { resize:vertical; overflow:hidden !important; min-height:352px; }" in app
+    assert "    if(!col.style.height)return;" in app
+    assert "height:auto; max-height:none; overflow:visible !important;" in app
+    # The run log takes room only after a run has written to it.
+    assert ".rxlog.rxlog-idle { display:none !important; }" in app
+    assert "log.classList.toggle('rxlog-idle',!text||text.indexOf('Ready to run.')===0);" in app
+    assert "max-height:clamp(420px,70vh,880px)" in app
     assert "scrollbar-color:#9CA3AF #EEF1F4" not in app
     assert ".rxscan-pair-controls, .rxscan-add-actions {" in app
     assert "overflow-x:hidden !important; overflow-y:visible !important;" in app
     assert "border:0; border-radius:0; background:transparent; outline:none; box-shadow:none;" in app
-    assert "padding-right:7px; box-sizing:border-box;" in app
+    assert "padding-right:0; box-sizing:border-box;" in app
     assert "align-items:stretch !important;" in app
     assert ".rxinspector > * {" in app
     assert "margin-left:0 !important; margin-right:0 !important; box-sizing:border-box !important;" in app
     assert ".rxinspector > .widget-html > .widget-html-content," in app
     assert ".rxviewer .rxmolstar-embed { width:100%; margin-inline:0; border:0;" in app
-    assert "background:#fff; outline:1px solid #E0DDD4; outline-offset:-1px;" in app
+    assert "background:var(--rx-surface); outline:1px solid var(--rx-pick-line); outline-offset:-1px;" in app
     assert "box-shadow:inset 0 0 8px rgba(51,43,31,.055)" in app
     assert ".rxviewer > .widget-html, .rxviewer > .rxpick-footer {" in app
     assert ".rxpick-footer .widget-html-content, .rxpick-footer [role=\"status\"] {" in app
@@ -1461,7 +1460,7 @@ def test_colab_gui_keeps_responsive_release_layout() -> None:
     assert ".rxcenter-panel { overflow-x:clip !important; overflow-y:visible !important; }" in app
     assert ".rxcenter-panel > *, .rxcenter-panel .widget-hbox" in app
     assert ".rxcenter-panel::-webkit-scrollbar, .rxcenter-panel > *::-webkit-scrollbar" in app
-    assert "background:#fff !important" in app
+    assert "background:var(--rx-surface) !important" in app
     assert "background:linear-gradient(145deg,#f8fbff 0%,#edf5ff 100%)" not in app
     assert "0 0 0 1px rgba(37,99,235,.12),0 0 16px rgba(30,64,175,.09)" in app
     assert ".rxfold-toggle::before { content:'▶'" in app
@@ -1658,7 +1657,9 @@ def test_colab_viewer_persists_exact_atom_and_residue_context() -> None:
     assert "viewportFocusBehavior" not in app
     assert "tryCreateComponentFromExpression" not in app
     assert "lociSelects.select" not in app
-    assert "canvas.setProps" not in app
+    # The only canvas change is the theme background; Mol* keeps its own settings.
+    assert app.count("canvas.setProps(") == 1
+    assert "canvas.setProps({renderer:{backgroundColor:dark?0x1b222d:0xffffff}});" in app
     assert "managers.interactivity.setProps" not in app
     assert "_viewer_seed_picks" not in app
     assert "skipInitialClick" not in app
@@ -2745,10 +2746,8 @@ def test_colab_compact_selection_upload_viewer_and_advanced_contracts(
     assert app["example_fold"]._rx_button.description == "Hide Examples"
     assert "rxfold-open" in app["example_fold"]._rx_button._dom_classes
     assert "Click sets:" in app["last_pick_html"].value
-    assert "#E0DDD4" in app["last_pick_html"].value
-    assert "#F3F2EE" in app["last_pick_html"].value
-    assert "#332B1F" in app["last_pick_html"].value
-    assert "#B66D1D" in app["last_pick_html"].value
+    for token in ("--rx-pick-line", "--rx-pick-soft", "--rx-pick-ink", "--rx-pick-accent"):
+        assert "var(%s)" % token in app["last_pick_html"].value
     assert "rxcard" in app["depth_box"]._dom_classes
     assert set(app["_center_values"]()) == {"LIG", "MG"}
     mg_row = app["charge_rows"]["MG"]
@@ -5456,10 +5455,11 @@ def test_the_gui_keeps_one_run_path() -> None:
     assert "def _persist_run_log(out, transcript):" in app
     assert "if sub in COMPUTE: run_log_path = _persist_run_log(out, transcript)" in app
     assert "def _do_run_sync(" in app
-    assert "subprocess.Popen(cmd" in app
+    assert "subprocess.Popen(_launch_argv" in app
+    assert "_launch_argv, _launch_env = _cli_launch(cmd, _child_env)" in app
     assert "_tensor_warning_filter = ('ignore:using cupy as the tensor contraction '" in app
     assert "'PYTHONWARNINGS': ','.join(" in app
-    assert "env=_child_env" in app
+    assert "env=_launch_env" in app
     assert "asyncio.create_subprocess_exec" not in app
     assert "_UI_ASYNC_LOOP.call_soon_threadsafe(callback)" in app
 
@@ -7081,21 +7081,16 @@ def test_plot_export_installation_does_not_launch_a_render_probe() -> None:
 def test_colab_setup_uses_the_hashed_published_pdbfixer_release() -> None:
     setup = _notebook()["cells"][1]["source"]
     tree = ast.parse(setup)
-    pip_calls = [
-        node for node in ast.walk(tree)
-        if isinstance(node, ast.Call)
-        and isinstance(node.func, ast.Name)
-        and node.func.id == "pip"
-    ]
-    pdbfixer_call = next(
-        node for node in pip_calls
-        if any(
-            isinstance(arg, ast.Constant)
-            and "pdbfixer-1.12.0.tar.gz" in str(arg.value)
-            for arg in node.args
-        )
+    # One package list serves the kernel and, for ORB on a newer runtime, the
+    # separate Python 3.12 environment.
+    packages = next(
+        node.value for node in ast.walk(tree)
+        if isinstance(node, ast.Assign)
+        and any(isinstance(target, ast.Name) and target.id == "_OPENMM_PACKAGES"
+                for target in node.targets)
     )
-    args = [ast.literal_eval(arg) for arg in pdbfixer_call.args]
+    args = ["--timeout=60", "--retries=8", *ast.literal_eval(packages)]
+    assert "pip('--timeout=60', '--retries=8', *_OPENMM_PACKAGES)" in setup
     assert args[:3] == ["--timeout=60", "--retries=8", "openmm[cuda13]"]
     assert args[-1] == "ninja"
     assert args[3].startswith("https://files.pythonhosted.org/packages/")
@@ -7188,19 +7183,18 @@ def test_pip_passes_child_environment_without_mutating_parent(monkeypatch) -> No
     assert dict(os.environ) == original
 
 
-def _run_backend_install_branch(monkeypatch, backend, *, calls, failure_at=None):
-    """Run one `if backend == ...` branch of the install cell with recording stand-ins."""
+_ORB_ON_PY312 = "backend == 'orb' and sys.version_info[:2] == (3, 12)"
+
+
+def _install_branch(test):
     setup = ast.parse(_notebook()["cells"][1]["source"])
-    branch = next(
-        node for node in ast.walk(setup)
-        if isinstance(node, ast.If)
-        and isinstance(node.test, ast.Compare)
-        and isinstance(node.test.left, ast.Name)
-        and node.test.left.id == "backend"
-        and len(node.test.comparators) == 1
-        and isinstance(node.test.comparators[0], ast.Constant)
-        and node.test.comparators[0].value == backend
-    )
+    return next(node for node in ast.walk(setup)
+                if isinstance(node, ast.If) and ast.unparse(node.test) == test)
+
+
+def _run_backend_install_branch(monkeypatch, backend, *, calls, failure_at=None, test=None):
+    """Run one `if backend == ...` branch of the install cell with recording stand-ins."""
+    branch = _install_branch(test or f"backend == {backend!r}")
 
     def fake_pip(*args, **kwargs):
         calls.append(("pip", args, kwargs))
@@ -7216,7 +7210,7 @@ def test_orb_install_removes_fairchem_core(monkeypatch, capsys) -> None:
     # orb-models pins nvalchemi-toolkit-ops<0.4 while fairchem-core needs >=0.4.1, so ORB runs
     # in its own environment without fairchem-core, as MACE does.
     calls = []
-    _run_backend_install_branch(monkeypatch, "orb", calls=calls)
+    _run_backend_install_branch(monkeypatch, "orb", calls=calls, test=_ORB_ON_PY312)
     assert [call[0] for call in calls] == ["run", "pip"]
     assert calls[0][1][-5:] == ["pip", "uninstall", "-y", "-q", "fairchem-core"]
     assert calls[1] == ("pip", ("orb-models",), {})
@@ -7226,11 +7220,129 @@ def test_orb_install_removes_fairchem_core(monkeypatch, capsys) -> None:
 def test_orb_installer_failure_retains_original_error(monkeypatch, capsys) -> None:
     calls = []
     with pytest.raises(subprocess.CalledProcessError) as raised:
-        _run_backend_install_branch(monkeypatch, "orb", calls=calls, failure_at="orb-models")
+        _run_backend_install_branch(monkeypatch, "orb", calls=calls, failure_at="orb-models",
+                                    test=_ORB_ON_PY312)
     assert raised.value.output == "build diagnostic"
     assert raised.value.returncode == 1
     assert [call[0] for call in calls] == ["run", "pip"]
     assert "ORB installed" not in capsys.readouterr().out
+
+
+def _run_orb_separate_environment(monkeypatch, *, check_stdout):
+    """Run the ORB branch for a kernel newer than Python 3.12 with recording stand-ins."""
+    calls = []
+
+    def fake_run(argv, **kwargs):
+        calls.append(("run", list(argv), kwargs))
+        stdout = check_stdout if argv[1:2] == ["-c"] else ""
+        return types.SimpleNamespace(returncode=0, stdout=stdout, stderr="")
+
+    def fake_installer(command, label, check=True, env=None):
+        calls.append(("install", list(command), env))
+        return 0
+
+    monkeypatch.setattr(subprocess, "run", fake_run)
+    monkeypatch.setenv("PYTHONPATH", "/usr/local/lib/python3.13/dist-packages")
+    namespace = {
+        "subprocess": subprocess, "sys": sys, "os": os, "shutil": types.SimpleNamespace(
+            which=lambda name: "/usr/bin/" + name), "importlib": types.SimpleNamespace(
+            util=types.SimpleNamespace(find_spec=lambda name: None)), "Path": Path,
+        "pip": lambda *args, **kwargs: calls.append(("pip", args, kwargs)),
+        "_run_installer": fake_installer, "CLI_ENV_DIR": "/opt/orb-py312", "CLI_ENV_BIN": None,
+        "_debug_install": False, "_requested_version": "0.8.0",
+        "_tool_install_args": ["mlmm-toolkit[dft]==0.8.0"],
+    }
+    namespace["_OPENMM_PACKAGES"] = ["openmm[cuda13]"]
+    branch = _install_branch("backend == 'orb'")
+    exec(compile(ast.Module(body=branch.body, type_ignores=[]), str(NOTEBOOK), "exec"), namespace)
+    return calls, namespace
+
+
+def test_orb_on_a_newer_python_uses_a_separate_python_312_environment(monkeypatch, capsys) -> None:
+    # orb-models pins dm-tree 0.1.8, whose wheels stop at Python 3.12. On a newer Colab
+    # runtime only ORB gets a Python 3.12 environment; the GUI runs the CLI from there.
+    calls, namespace = _run_orb_separate_environment(monkeypatch, check_stdout="0.8.0\n")
+    assert calls[0] == ("pip", ("uv",), {})
+    installs = [call for call in calls if call[0] == "install"]
+    assert installs[0][1][-6:] == ["venv", "--quiet", "--allow-existing", "--python", "3.12", "/opt/orb-py312"]
+    tool = installs[-1]
+    assert tool[1][:6] == [sys.executable, "-m", "uv", "pip", "install", "--quiet"]
+    assert tool[1][6:8] == ["--python", "/opt/orb-py312/bin/python"]
+    assert "mlmm-toolkit[dft]==0.8.0" in tool[1]
+    for package in ['pydmf>=1.2', 'cyipopt', 'orb-models']:
+        assert package in tool[1]
+    assert "PYTHONPATH" not in tool[2]
+    uninstall = [call for call in calls if call[0] == "run" and "uninstall" in call[1]]
+    assert uninstall and uninstall[0][1][-1] == "fairchem-core"
+    assert uninstall[0][2].get("check") is False
+    assert namespace["CLI_ENV_BIN"] == "/opt/orb-py312/bin"
+    assert "Python 3.12 environment" in capsys.readouterr().out
+
+
+def test_orb_separate_environment_must_report_the_requested_version(monkeypatch) -> None:
+    with pytest.raises(RuntimeError, match="Python 3.12 environment for ORB"):
+        _run_orb_separate_environment(monkeypatch, check_stdout="0.0.1\n")
+
+
+def test_gui_runs_the_cli_from_the_orb_environment_only_when_installed() -> None:
+    app = ast.parse(_notebook()["cells"][2]["source"])
+    launch = next(node for node in app.body
+                  if isinstance(node, ast.FunctionDef) and node.name == "_cli_launch")
+    module = ast.Module(body=[launch], type_ignores=[])
+    env = {"PATH": "/usr/bin", "PYTHONPATH": "/colab/site", "OTHER": "1"}
+    namespace = {"os": os, "CLI": "mlmm", "_CLI_ENV_BIN": "/opt/orb-py312/bin"}
+    exec(compile(module, str(NOTEBOOK), "exec"), namespace)
+    argv, child = namespace["_cli_launch"](["mlmm", "opt", "-i", "a.pdb"], env)
+    assert argv == ["/opt/orb-py312/bin/mlmm", "opt", "-i", "a.pdb"]
+    assert child["PATH"].split(os.pathsep)[0] == "/opt/orb-py312/bin"
+    assert "PYTHONPATH" not in child and child["OTHER"] == "1"
+    assert env["PYTHONPATH"] == "/colab/site"
+    assert namespace["_cli_launch"](["bash", "-lc", "ls"], env) == (["bash", "-lc", "ls"], env)
+    namespace["_CLI_ENV_BIN"] = ""
+    assert namespace["_cli_launch"](["mlmm", "opt"], env) == (["mlmm", "opt"], env)
+
+
+def test_installation_reports_seconds_per_phase() -> None:
+    setup = _notebook()["cells"][1]["source"]
+    assert "print('      ✓ %s (%.0f s)' % (label, _seconds), flush=True)" in setup
+    assert "print('Install time by phase: '" in setup
+
+
+def test_notebook_does_not_pin_the_colab_runtime() -> None:
+    # Installation works on the latest runtime; ORB alone adds a Python 3.12 environment.
+    assert "runtime_attributes" not in _notebook()["metadata"].get("colab", {})
+
+
+def test_gui_follows_the_notebook_theme_with_light_and_dark_tokens() -> None:
+    app = _notebook()["cells"][2]["source"]
+    light = re.search(r"\n  (--rx-surface:#ffffff;[^\n]*)", app)
+    dark = re.search(r'\.rxapp\.rxdark, html\[theme="dark"\] \.rxapp \{\n  ([^\n]*)', app)
+    assert light and dark
+    names = lambda text: re.findall(r"(--rx-[a-z0-9-]+):", text)
+    assert names(light.group(1)) == names(dark.group(1))
+    assert "app.classList.toggle('rxdark',hostIsDark());" in app
+    # The token button rule must not take the fill from Validate/Run (white on grey was 1.12:1).
+    for style, colour in (("info", "info"), ("primary", "brand"), ("danger", "error"),
+                          ("warning", "warn"), ("success", "success")):
+        assert (".rxapp button.jupyter-button.mod-%s { background-color:var(--jp-%s-color1); }"
+                % (style, colour)) in app
+    assert "--jp-widgets-disabled-opacity:1;" in app
+    # Disabled fields keep a 3:1 edge: the field border rule above is !important.
+    assert "border-color:var(--rx-disabled-line) !important; }" in app
+    assert "if(theme==='dark'||theme==='light')return theme==='dark';" in app
+    # Mol* follows the same theme: its own dark skin and a matching canvas.
+    assert '<style id="molstar-css-dark" media="not all">' in app
+    assert "darkCss.media=dark?'all':'not all';" in app
+    assert "[[molstar.PluginConfig.Viewport.ShowXR,'auto']]" in app
+
+
+def test_results_trajectory_recomputes_bonds_and_toggles_cartoon() -> None:
+    app = _notebook()["cells"][2]["source"]
+    assert "params:{...(old.type.params||{}),dynamicBonds:true}" in app
+    assert "    await loadStructureWithPreset();\n    await enableDynamicBonds();" in app
+    assert "structure_panel_head = W.HBox(\n    [structure_panel_title, structure_panel_info, structure_cartoon]," in app
+    assert "representation=(('cartoon' if structure_cartoon.value else 'stick') if cartoon_ok else None))" in app
+    assert "if(message.type==='rx-representation'){" in app
 
 
 def test_mace_install_removes_fairchem_core_and_keeps_torch(monkeypatch, capsys) -> None:
