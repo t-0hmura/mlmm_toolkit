@@ -100,3 +100,60 @@ def test_uncoupled_extremal_root_does_not_fabricate_finite_step(optimizer, kind,
     assert optimizer.solve_rfo_secular(values, gradient, 4.0, kind=kind) is None
     with pytest.raises(ZeroDivisionError, match="zero augmented component"):
         optimizer.solve_rfo(optimizer.get_augmented_hessian(values, gradient, 4.0), kind, alpha=4.0)
+
+
+def eigen_equation_error(step, root, lam, gradient, alpha):
+    """Largest componentwise relative error of the original RFO equations."""
+    diagonal_term, rhs = lam*step, alpha*root*step
+    rows = np.abs(diagonal_term+gradient-rhs)/(np.abs(diagonal_term)+np.abs(gradient)+np.abs(rhs))
+    last = abs(gradient@step-root)/(np.sum(np.abs(gradient*step))+abs(root))
+    return max(rows.max(), last)
+
+
+@pytest.mark.parametrize("follow", [False, True])
+@pytest.mark.parametrize("kind", ["min", "max"])
+@pytest.mark.parametrize("adverse", [0, 1, 3])
+@pytest.mark.parametrize("scale,alpha", [(1e-2, 1.), (1e-6, 10.), (1e-6, 1e3), (1e-4, 1e6)])
+def test_secular_solves_coupled_spectra_without_dense_fallback(optimizer, follow, kind, adverse, scale, alpha):
+    """Adverse curvature, weak end couplings and small gradients used to need the
+    dense solver; every root now converges and agrees with the dense solution."""
+    rng = np.random.default_rng(adverse*100+int(-np.log10(scale))*10+int(np.log10(alpha)))
+    n = 60
+    for _ in range(4):
+        lam = np.sort(np.concatenate([-np.abs(rng.normal(0, .05, adverse)),
+                                      np.abs(rng.lognormal(-3, 1.5, n-adverse))]))
+        if kind == "max":
+            lam = -lam[::-1]
+        gradient = rng.normal(0, scale, n)
+        gradient[:3] *= 1e-8
+        gradient[-3:] *= 1e-8
+        previous = None
+        if follow:
+            previous = rng.normal(size=n+1)
+            previous /= np.linalg.norm(previous)
+        dense = optimizer.solve_rfo(optimizer.get_augmented_hessian(lam, gradient, alpha),
+                                    kind, prev_eigvec=previous, alpha=alpha)
+        secular = optimizer.solve_rfo_secular(lam, gradient, alpha, kind=kind, prev_eigvec=previous)
+        assert secular is not None
+        step, root = np.asarray(secular[0]), float(secular[1])
+        assert eigen_equation_error(step, root, lam, gradient, alpha) <= 1e-10
+        np.testing.assert_allclose(np.linalg.norm(secular[3]), 1.0, rtol=1e-14)
+        np.testing.assert_allclose(step, secular[3][:-1]/secular[3][-1], rtol=1e-12)
+        if eigen_equation_error(np.asarray(dense[0]), float(dense[1]), lam, gradient, alpha) <= 1e-8:
+            np.testing.assert_allclose(step, dense[0], rtol=1e-9, atol=1e-12*np.linalg.norm(dense[0]))
+        # Near-pole dense eigenvalues carry an absolute error; same root otherwise.
+        assert root == pytest.approx(float(dense[1]), rel=1e-6, abs=1e-14)
+
+
+def test_followed_secular_root_defers_repeated_and_uncoupled_roots(optimizer):
+    lam, gradient = np.array([-.3, .2, .2, .9]), np.array([.1, .05, .02, .07])
+    previous = np.array([0., 1., 0., 0., 0.])
+    assert optimizer.solve_rfo_secular(lam, gradient, 4., prev_eigvec=previous) is None
+    # The previous vector points along an uncoupled coordinate: the dense
+    # solver owns this hard case and reports it.
+    lam, gradient = np.array([-.3, .2, .9]), np.array([.1, 0., .07])
+    previous = np.array([0., 1., 0., 0.])
+    assert optimizer.solve_rfo_secular(lam, gradient, 4., prev_eigvec=previous) is None
+    with pytest.raises(ZeroDivisionError, match="zero augmented component"):
+        optimizer.solve_rfo(optimizer.get_augmented_hessian(lam, gradient, 4.), "min",
+                            prev_eigvec=previous, alpha=4.)

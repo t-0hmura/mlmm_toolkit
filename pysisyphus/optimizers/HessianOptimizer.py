@@ -110,6 +110,167 @@ def _take_update_eigensystem(optimizer, H):
     return eigvals, eigvecs
 
 
+_SECULAR_EPS = np.finfo(np.float64).eps
+
+
+def _lowest_secular_root(origin, weight, delta, weights, max_iter):
+    """Return ``tau < 0`` such that ``origin + tau`` is the lowest RFO root.
+
+    The root solves ``t + origin - weight/t - sum(weights/(t - delta)) = 0``
+    with ``weight > 0`` at the lowest coupled pole and ``delta > 0`` for the
+    others. The nearest pole stays exact and the remaining sum is replaced by
+    its tangent (fixed-weight secular iteration, as in LAPACK dlaed4). That
+    sum is concave below its poles, so the iterates decrease monotonically
+    towards the root. Working with ``tau`` keeps the distance to the pole
+    accurate when the root and the pole agree in all leading digits.
+    Returns ``None`` if the iteration does not settle within ``max_iter``.
+    """
+    tau = 0.0
+    for _ in range(max_iter):
+        q = tau - delta
+        terms = weights / q
+        rest = float(terms.sum())
+        if tau < 0.0:
+            value = origin + tau - weight / tau - rest
+            scale = abs(origin) + abs(tau) - weight / tau - rest
+            if abs(value) <= 8.0 * _SECULAR_EPS * scale:
+                return tau
+        curvature = float((terms / q).sum())
+        a = 1.0 + curvature
+        b = origin - rest - curvature * tau
+        root = sqrt(b * b + 4.0 * a * weight)
+        new = -(b + root) / (2.0 * a) if b >= 0.0 else -2.0 * weight / (root - b)
+        if not (np.isfinite(new) and new < 0.0):
+            return None
+        if tau < 0.0 and tau - new <= 2.0 * _SECULAR_EPS * -tau:
+            return min(tau, new)
+        tau = new
+    return None
+
+
+def _interior_secular_roots(poles, weights, max_iter, rows=512):
+    """Return the roots between consecutive sorted, coupled poles.
+
+    Each root is ``poles[origin] + tau`` with the nearer pole as origin. Both
+    neighbouring poles keep their own rational term, fitted to the value and
+    slope of the two partial sums (Gragg's fixed-weight scheme); bisection
+    guards the bracket. Returns ``None`` if any root does not settle.
+    """
+    m = poles.size
+    origins = np.empty(max(m - 1, 0), dtype=int)
+    taus = np.empty(max(m - 1, 0))
+    for start in range(0, m - 1, rows):
+        j = np.arange(start, min(start + rows, m - 1))
+        k = np.arange(j.size)
+        half = (poles[j + 1] - poles[j]) / 2.0
+        delta = poles[None, :] - poles[j, None]
+        value = poles[j] + half - (weights / (half[:, None] - delta)).sum(axis=1)
+        left = value >= 0.0
+        origin = np.where(left, j, j + 1)
+        delta = poles[None, :] - poles[origin, None]
+        a, b = delta[k, j], delta[k, j + 1]
+        lo = np.where(left, 0.0, -half)
+        hi = np.where(left, half, 0.0)
+        tau = np.where(left, half, -half)
+        lower = np.arange(m)[None, :] <= j[:, None]
+        done = np.zeros(j.size, dtype=bool)
+        for _ in range(max_iter):
+            q = tau[:, None] - delta
+            terms = weights / q
+            x = poles[origin] + tau
+            value = x - terms.sum(axis=1)
+            scale = np.abs(x) + np.abs(terms).sum(axis=1)
+            done |= np.abs(value) <= 8.0 * _SECULAR_EPS * scale
+            if done.all():
+                break
+            lo = np.where(value < 0.0, tau, lo)
+            hi = np.where(value > 0.0, tau, hi)
+            curvature = terms / q
+            w_lo = (tau - a) ** 2 * np.where(lower, curvature, 0.0).sum(axis=1)
+            w_hi = (tau - b) ** 2 * (np.where(lower, 0.0, curvature).sum(axis=1) + 1.0)
+            c = value + w_lo / (tau - a) + w_hi / (tau - b)
+            linear = -(c * (a + b) + w_lo + w_hi)
+            constant = c * a * b + w_lo * b + w_hi * a
+            root = np.sqrt(np.maximum(linear * linear - 4.0 * c * constant, 0.0))
+            q2 = -0.5 * (linear + np.where(linear >= 0.0, root, -root))
+            with np.errstate(divide="ignore", invalid="ignore"):
+                first = np.where(c != 0.0, q2 / c, np.nan)
+                second = np.where(q2 != 0.0, constant / q2, np.nan)
+            inside_first = (first > lo) & (first < hi)
+            inside_second = (second > lo) & (second < hi)
+            new = np.where(
+                inside_second, second,
+                np.where(inside_first, first, (lo + hi) / 2.0),
+            )
+            settled = (np.abs(new - tau) <= 2.0 * _SECULAR_EPS * np.abs(tau)) | (
+                hi - lo <= 2.0 * _SECULAR_EPS * np.maximum(np.abs(lo), np.abs(hi))
+            )
+            tau = np.where(done, tau, new)
+            done |= settled
+        else:
+            if not done.all():
+                return None
+        origins[j], taus[j] = origin, tau
+    return origins, taus
+
+
+def _followed_secular_root(poles, weights, gradient, alpha, coupled, previous,
+                           max_iter, rows=512):
+    """Select the root whose back-mapped eigenvector overlaps most with ``previous``.
+
+    Coupled poles give one root between each neighbouring pair and one beyond
+    each end. An uncoupled pole is itself an eigenvalue with a unit
+    eigenvector. Returns ``(mu, alpha*(mu - lam/alpha))``, the differences
+    taken relative to the root's nearer pole, or ``None`` when the dense
+    solver must decide (repeated poles, an uncoupled root, no convergence).
+    """
+    n = poles.size
+    if previous.shape != (n + 1,) or not np.isfinite(previous).all():
+        return None
+    if not coupled.any() or np.unique(poles).size != n:
+        return None
+    index = np.flatnonzero(coupled)
+    index = index[np.argsort(poles[index])]
+    sorted_poles, sorted_weights = poles[index], weights[index]
+    m = index.size
+    low = _lowest_secular_root(
+        sorted_poles[0], sorted_weights[0], sorted_poles[1:] - sorted_poles[0],
+        sorted_weights[1:], max_iter,
+    )
+    # The highest root is the lowest root of the mirrored poles.
+    high = _lowest_secular_root(
+        -sorted_poles[-1], sorted_weights[-1], sorted_poles[-1] - sorted_poles[:-1],
+        sorted_weights[:-1], max_iter,
+    )
+    inner = _interior_secular_roots(sorted_poles, sorted_weights, max_iter)
+    if low is None or high is None or inner is None:
+        return None
+    origins = np.concatenate(([0], inner[0], [m - 1]))
+    taus = np.concatenate(([low], inner[1], [-high]))
+    roots = sorted_poles[origins] + taus
+    # Overlaps with the normalized eigenvectors [step; 1] that solve_rfo
+    # compares after mapping back to the original coordinates.
+    overlaps = np.empty(m + 1)
+    for start in range(0, m + 1, rows):
+        k = slice(start, start + rows)
+        differences = taus[k, None] - (
+            sorted_poles[None, :] - sorted_poles[origins[k], None]
+        )
+        steps = gradient[index] / (alpha * differences)
+        overlaps[k] = (steps @ previous[index] + previous[-1]) / np.sqrt(
+            (steps * steps).sum(axis=1) + 1.0
+        )
+    uncoupled = np.flatnonzero(~coupled)
+    values = np.concatenate((roots, poles[uncoupled]))
+    overlaps = np.concatenate((overlaps, previous[uncoupled]))
+    order = np.argsort(values, kind="stable")
+    selected = int(order[np.argmax(np.abs(overlaps[order]))])
+    if selected > m:
+        return None
+    origin = sorted_poles[origins[selected]]
+    return float(roots[selected]), alpha * (taus[selected] - (poles - origin))
+
+
 class HessianOptimizer(Optimizer):
     supports_max_atom_trust = False
     rfo_dict = {
@@ -1113,15 +1274,17 @@ class HessianOptimizer(Optimizer):
         return step, eigval, nu.clone() if xp is torch else nu, step_nu
 
     def solve_rfo_secular(self, eigvals, gradient, alpha=1.0, kind="min",
-                          prev_eigvec=None, max_iter=50, tol=1e-12):
+                          prev_eigvec=None, max_iter=50):
         """Solve the RFO eigenvalue problem via the secular equation.
 
-        The augmented Hessian has arrowhead structure, so its eigenvalue
-        problem reduces to: f(mu) = sum g_i^2/(alpha*mu - lam_i) - mu = 0,
-        solvable in O(N) instead of O(N^3).
+        The augmented Hessian has arrowhead structure, so its eigenvalues mu
+        solve f(mu) = sum g_i^2/(alpha*mu - lam_i) - mu = 0. The extremal
+        root costs O(N) per iteration. With ``prev_eigvec`` all N+1 roots are
+        found (O(N^2)) and the root with the largest overlap is followed, as
+        in solve_rfo.
 
-        Returns (step, eigval, nu, eigvec) on success, None on failure.
-        The tolerance is relative to the terms in the scalar equation.
+        Returns (step, eigval, nu, eigvec) on success, None when the dense
+        solver must decide.
         """
         is_torch = isinstance(eigvals, torch.Tensor)
 
@@ -1135,17 +1298,19 @@ class HessianOptimizer(Optimizer):
             raise ValueError("RFO alpha must be finite and positive.")
         if not (np.isfinite(lam).all() and np.isfinite(g).all()):
             raise ValueError("RFO eigenvalues and gradient must be finite.")
-        # An extremal root alone cannot establish maximum overlap with every
-        # other root. Let the dense solver perform the requested root following.
-        if prev_eigvec is not None:
+        if kind not in self.rfo_dict:
             return None
 
         n = len(lam)
-        g2 = g ** 2
-        nz = g2 > 0.0
+        # Same diagonal and squared coupling as get_augmented_hessian.
+        poles = lam / alpha
+        weights = g ** 2 / alpha
+        nz = weights > 0.0
         if np.any((g != 0.0) & ~nz):
             return None
         if not nz.any():
+            if prev_eigvec is not None:
+                return None
             adverse_root = (lam < 0.0).any() if kind == "min" else (lam > 0.0).any()
             if adverse_root:
                 return None
@@ -1157,69 +1322,37 @@ class HessianOptimizer(Optimizer):
                 eigvec[-1] = 1.0
             return step, 0.0, 1.0, eigvec
 
-        g2_nz, lam_nz = g2[nz], lam[nz]
-
-        def f_df(mu):
-            d = alpha * mu - lam_nz
-            return float(np.sum(g2_nz / d) - mu), float(-alpha * np.sum(g2_nz / d**2) - 1.0)
-
         _, verbose = self.rfo_dict[kind]
-
-        # Bracket the root
-        if kind == "min":
-            pole = float(lam.min() / alpha)
-            mu = pole - max(float(np.sqrt(g2_nz.sum())) / alpha, 1.0)
-            for _ in range(20):
-                if f_df(mu)[0] > 0: break
-                mu = pole - 2.0 * (pole - mu)
-            else:
-                return None
-            lo, hi = mu, pole - 1e-15 * max(abs(pole), 1.0)
-        elif kind == "max":
-            pole = float(lam.max() / alpha)
-            mu = pole + max(float(np.sqrt(g2_nz.sum())) / alpha, 1.0)
-            for _ in range(20):
-                if f_df(mu)[0] < 0: break
-                mu = pole + 2.0 * (mu - pole)
-            else:
-                return None
-            lo, hi = pole + 1e-15 * max(abs(pole), 1.0), mu
-        else:
-            return None
-
-        # The pole offset can exclude a weakly coupled root. In that case,
-        # leave it to the symmetric solver rather than search a false bracket.
-        f_lo, f_hi = f_df(lo)[0], f_df(hi)[0]
-        if not (np.isfinite(f_lo) and np.isfinite(f_hi)
-                and f_lo >= 0.0 and f_hi <= 0.0):
-            return None
-
-        # Newton-Raphson with bisection safeguard
-        mu_cur = (lo + hi) / 2.0
-        for _ in range(max_iter):
-            fval, dfval = f_df(mu_cur)
-            equation_scale = max(
-                abs(mu_cur), float(np.sum(np.abs(g2_nz / (alpha * mu_cur - lam_nz))))
+        if prev_eigvec is None:
+            # Mirror the poles so that the requested root is the lowest one.
+            sign = 1.0 if kind == "min" else -1.0
+            mirrored = sign * poles
+            origin = float(mirrored[nz].min())
+            at_origin = nz & (mirrored == origin)
+            others = nz & (mirrored > origin)
+            tau = _lowest_secular_root(
+                origin, float(weights[at_origin].sum()),
+                mirrored[others] - origin, weights[others], max_iter,
             )
-            if (np.isfinite(fval) and np.isfinite(equation_scale)
-                    and abs(fval) <= tol * equation_scale):
-                break
-            mu_new = mu_cur - fval / dfval if abs(dfval) > 1e-30 else (lo + hi) / 2.0
-            if mu_new <= lo or mu_new >= hi:
-                mu_new = (lo + hi) / 2.0
-            f_new = f_df(mu_new)[0]
-            if f_new > 0: lo = mu_new
-            else: hi = mu_new
-            mu_cur = mu_new
+            if tau is None:
+                self.log(f"Secular equation did not converge in {max_iter} iters.")
+                return None
+            # An uncoupled pole beyond the coupled root is the extremal root;
+            # its eigenvector has no augmented component.
+            if np.any(mirrored[~nz] - origin <= tau):
+                return None
+            mu = sign * (origin + tau)
+            denom = sign * alpha * (tau - (mirrored - origin))
         else:
-            self.log(f"Secular equation did not converge in {max_iter} iters.")
-            return None
+            followed = _followed_secular_root(
+                poles, weights, g, alpha, nz, _np(prev_eigvec).reshape(-1), max_iter,
+            )
+            if followed is None:
+                return None
+            mu, denom = followed
 
-        self.log(f"\teigenvalue_{verbose}={mu_cur:.8e} (secular)")
-        self.log(f"\tnu_{verbose}={1.0:.8e}")
-
-        # Compute step: s_i = g_i / (alpha * mu - lam_i)
-        denom = alpha * mu_cur - lam
+        # Step: s_i = g_i / (alpha*mu - lam_i), with mu - lam_i/alpha taken
+        # relative to the nearest pole.
         step_np = np.divide(g, denom, out=np.zeros_like(g), where=nz)
         if not np.isfinite(step_np).all():
             return None
@@ -1227,12 +1360,15 @@ class HessianOptimizer(Optimizer):
         # Eigenvector for mode tracking
         eigvec_np = np.append(step_np, 1.0)
         eigvec_np /= np.linalg.norm(eigvec_np)
+        nu = float(eigvec_np[-1])
+        self.log(f"\teigenvalue_{verbose}={mu:.8e} (secular)")
+        self.log(f"\tnu_{verbose}={nu:.8e}")
 
         if is_torch:
             step_np = torch.tensor(step_np, device=eigvals.device, dtype=eigvals.dtype)
             eigvec_np = torch.tensor(eigvec_np, device=eigvals.device, dtype=eigvals.dtype)
 
-        return step_np, mu_cur, 1.0, eigvec_np
+        return step_np, mu, nu, eigvec_np
 
     def filter_small_eigvals(self, eigvals, eigvecs, mask=False, *, own_eigvecs=False):
         # xp.abs handles both backends (torch.abs / np.abs share name + semantics).
