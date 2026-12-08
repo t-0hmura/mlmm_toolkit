@@ -520,6 +520,10 @@ class _MLBackend(abc.ABC):
         """Optional device predictor for batched displacement forces."""
         return None
 
+    def _fd_batch_fixed_size(self) -> bool:
+        """Whether every displacement batch must hold the same number of structures."""
+        return False
+
     def hessian_fd(
         self,
         atoms: Atoms,
@@ -556,7 +560,7 @@ class _MLBackend(abc.ABC):
         if predict_batch is not None:
             for start, completed, columns in batched_fd_columns(
                 coord0, active_dof_idx, eps_ang, device, dtype, predict_batch,
-                deterministic_budget=budget,
+                deterministic_budget=budget, fixed_batch=self._fd_batch_fixed_size(),
             ):
                 H[:, active_dof_idx[start:completed]] = columns.T
                 del columns
@@ -762,6 +766,15 @@ class _UMABackend(_MLBackend):
             self._uma_radius = None
 
     @property
+    def _compiled(self) -> bool:
+        """Whether predictions run through torch.compile (FAIR-Chem may fall back)."""
+        settings = getattr(self.predictor, "inference_settings", None)
+        return bool(getattr(settings, "compile", False)) and not bool(getattr(settings, "nitro", False))
+
+    def _fd_batch_fixed_size(self) -> bool:
+        return self._compiled
+
+    @property
     def supports_analytical_hessian(self) -> bool:
         # ParallelMLIPPredictUnit (workers>1) exposes no `.model` for autograd, so
         # analytical Hessians require the in-process predictor (workers=1).
@@ -813,6 +826,12 @@ class _UMABackend(_MLBackend):
         # the execution device.
         # First-call mismatch analysis: https://github.com/t-0hmura/pdb2reaction/pull/298
         batch = self._data_list_collater([data], otf_graph=True)
+        if self._compiled:
+            # A compiled model compiles again whenever the grad mode changes.
+            # No compiled route differentiates the returned batch (analytical
+            # Hessians are never compiled), so every call runs under no_grad,
+            # like the finite-difference forces.
+            need_grad = False
         pos = batch.pos.detach().clone()
         pos.requires_grad_(need_grad)
         batch.pos = pos
@@ -1110,10 +1129,14 @@ class _OrbBackend(_ASEMLBackend):
         self._model_charge = model_charge
         self._model_mult = model_mult
         self._orb_precision = precision
+        self._compiled = bool(compile_model)
 
     @property
     def supports_analytical_hessian(self) -> bool:
         return hasattr(self._model_obj, "predict")
+
+    def _fd_batch_fixed_size(self) -> bool:
+        return self._compiled
 
     def _fd_force_batch(self, atoms: Atoms) -> Optional[ForceBatch]:
         predict = orb_force_batch(self._ase_calc, self._model_obj)
