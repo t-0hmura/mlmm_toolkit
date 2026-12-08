@@ -101,8 +101,14 @@ def test_device_selection(monkeypatch):
     assert _device_loop.device_for(H) is None
     if torch.cuda.is_available():
         monkeypatch.setenv("PYSIS_IRC_DEVICE_LOOP", "auto")
+        # Small Hessians stay on the host loops unless forced.
+        assert _device_loop.device_for(H.cuda()) is None
+        monkeypatch.setattr(_device_loop, "AUTO_MIN_DOFS", 3)
         assert _device_loop.device_for(H.cuda()).type == "cuda"
         assert _device_loop.device_for(H.cuda(), H) is None
+        monkeypatch.setenv("PYSIS_IRC_DEVICE_LOOP", "1")
+        monkeypatch.setattr(_device_loop, "AUTO_MIN_DOFS", 3000)
+        assert _device_loop.device_for(H.cuda()).type == "cuda"
 
 
 @pytest.mark.parametrize("device", DEVICES)

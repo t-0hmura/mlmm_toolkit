@@ -15,9 +15,13 @@ In the corrector, two DWI snapshots that share one dense base Hessian (the
 tracked snapshots of the mlmm IRC) are applied with one two-column product,
 which reads the dense matrix once instead of twice.
 
+Each device microstep launches a few dozen small kernels. Below
+``AUTO_MIN_DOFS`` rows the product is shorter than those launches, and the
+host loops stay faster.
+
 ``PYSIS_IRC_DEVICE_LOOP`` selects the loops: ``auto`` (default) on a float64
-CUDA Hessian, ``1`` on any float64 torch Hessian (used by the tests on CPU),
-``0`` never.
+CUDA Hessian with at least ``AUTO_MIN_DOFS`` rows, ``1`` on any float64 torch
+Hessian (also on the CPU, used by the tests), ``0`` never.
 """
 
 import math
@@ -30,6 +34,7 @@ from pysisyphus.irc import _irc_profile as _prof
 
 _FIRST_CHUNK = 32
 _MAX_CHUNK = 256
+AUTO_MIN_DOFS = 3000
 
 
 def _mode():
@@ -66,7 +71,9 @@ def device_for(*hessians):
     device = tensors[0].device
     if any(t.device != device or t.dtype != torch.float64 for t in tensors):
         return None
-    if device.type == "cuda" or (mode == "on" and device.type == "cpu"):
+    if mode == "on" and device.type in ("cuda", "cpu"):
+        return device
+    if device.type == "cuda" and tensors[0].shape[0] >= AUTO_MIN_DOFS:
         return device
     return None
 
