@@ -665,6 +665,7 @@ def _dump_terminal_hessian(path, geom, calc_kwargs: Dict[str, Any]) -> Optional[
 
 
 from mlmm.core.calc_eval import calc_energy as _calc_energy  # noqa: E402
+from mlmm.core.flatten_line_search import extend_along_mode as _extend_along_mode  # noqa: E402
 
 
 def _omega2_to_freqs_cm(omega2: torch.Tensor) -> np.ndarray:
@@ -1407,9 +1408,15 @@ def _flatten_once_with_modes_for_geom(
     reference_mode: Optional[np.ndarray] = None,
     *,
     active_atoms: Optional[Sequence[int]] = None,
+    line_search: bool = False,
+    line_search_max_amp_ang: float = HESSIAN_DIMER_KW["flatten_line_search_max_amp_ang"],
 ) -> bool:
     """
     Flatten extra imaginary modes for a geometry (single pass).
+
+    With ``line_search`` the displacement chosen by the +/- probe is extended
+    while the energy keeps decreasing, up to ``line_search_max_amp_ang``
+    (the CLI passes ``hessian_dimer.flatten_line_search``, on by default).
     """
     neg_idx_all = np.where(freqs_cm < -abs(neg_freq_thresh_cm))[0]
     if len(neg_idx_all) <= 1:
@@ -1451,6 +1458,7 @@ def _flatten_once_with_modes_for_geom(
 
     amp_bohr = float(flatten_amp_ang) / BOHR2ANG
     energy_ref = _calc_energy(geom, calc_kwargs)
+    ls_calc = None
 
     for idx in targets:
         mode_mw = _expand_mw_mode(modes[idx], len(masses_amu), active_atoms)
@@ -1482,6 +1490,35 @@ def _flatten_once_with_modes_for_geom(
             f"E_disp={energy_keep:.8f} Ha "
             f"ΔE={energy_keep - energy_ref:+.8f} Ha"
         )
+        if line_search:
+            signed_dir = (v_cart if use_plus else -v_cart).reshape(-1)
+            if ls_calc is None:
+                # One energy-only calculator serves every line-search point.
+                ls_kwargs = dict(calc_kwargs or {})
+                ls_kwargs["out_hess_torch"] = False
+                ls_calc = mlmm(**ls_kwargs)
+
+            def _energy_at(coords_flat: np.ndarray) -> float:
+                _set_cartesian_flatten_coords(geom, coords_flat)
+                return _calc_energy(geom, calc_kwargs, calc=ls_calc)
+
+            best_amp, energy_best, trials = _extend_along_mode(
+                ref.reshape(-1), signed_dir, float(flatten_amp_ang), energy_keep,
+                _energy_at, max_amp_ang=float(line_search_max_amp_ang),
+            )
+            _set_cartesian_flatten_coords(
+                geom, ref.reshape(-1) + (best_amp / BOHR2ANG) * signed_dir
+            )
+            trial_txt = ", ".join(
+                f"{a:.2f}:{e - energy_ref:+.8f}" for a, e in trials
+            )
+            click.echo(
+                f"[Flatten] line search mode={idx}: amp={best_amp:.2f} Å "
+                f"ΔE={energy_best - energy_ref:+.8f} Ha (trials {trial_txt})"
+            )
+
+    if ls_calc is not None:
+        del ls_calc
 
     if torch.cuda.is_available():
         torch.cuda.empty_cache()
@@ -5220,6 +5257,14 @@ def cli(
                             main_root,
                             reference_mode=flatten_reference_mode,
                             active_atoms=rigid_projection_info.get("active_atoms"),
+                            line_search=bool(simple_cfg.get(
+                                "flatten_line_search",
+                                HESSIAN_DIMER_KW["flatten_line_search"],
+                            )),
+                            line_search_max_amp_ang=float(simple_cfg.get(
+                                "flatten_line_search_max_amp_ang",
+                                HESSIAN_DIMER_KW["flatten_line_search_max_amp_ang"],
+                            )),
                         )
                         if not did_flatten:
                             _flatten_skip_reason = (

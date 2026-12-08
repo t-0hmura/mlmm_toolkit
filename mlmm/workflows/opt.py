@@ -190,6 +190,8 @@ H_EVAA_2_AU = EV2AU / (ANG2BOHR * ANG2BOHR)  # (eV/Å^2) → (Hartree/Bohr^2)
 # Flatten-loop constants (sourced from defaults.py)
 OPT_FLATTEN_AMP_ANG = HESSIAN_DIMER_KW["flatten_amp_ang"]
 OPT_FLATTEN_MAX_ITER = HESSIAN_DIMER_KW["flatten_max_iter"]
+OPT_FLATTEN_LINE_SEARCH = HESSIAN_DIMER_KW["flatten_line_search"]
+OPT_FLATTEN_LINE_SEARCH_MAX_AMP_ANG = HESSIAN_DIMER_KW["flatten_line_search_max_amp_ang"]
 # Guard: a structure near a stationary point has at most a handful of
 # spurious imaginary modes. Many (e.g. 100+ on a debug-capped, unconverged
 # input) means the flatten loop is being applied off its design regime and
@@ -470,6 +472,7 @@ def _maybe_convert_outputs_to_pdb(
 # load-bearing part of this helper. Lives in mlmm.core.calc_eval so the
 # tsopt module can reuse the same implementation without re-duplicating it.
 from mlmm.core.calc_eval import calc_energy as _calc_energy  # noqa: E402
+from mlmm.core.flatten_line_search import extend_along_mode as _extend_along_mode  # noqa: E402
 
 
 def _set_cartesian_flatten_coords(geom, cart_coords: np.ndarray) -> None:
@@ -495,9 +498,15 @@ def _flatten_all_imag_modes_for_geom(
     flatten_amp_ang: float,
     calculator=None,
     *, active_atoms: Optional[Sequence[int]] = None,
+    line_search: bool = False,
+    line_search_max_amp_ang: float = OPT_FLATTEN_LINE_SEARCH_MAX_AMP_ANG,
 ) -> bool:
     """
     Flatten all imaginary modes for a geometry in a single pass.
+
+    With ``line_search`` the displacement chosen by the +/- probe is extended
+    while the energy keeps decreasing, up to ``line_search_max_amp_ang``
+    (the CLI passes ``OPT_FLATTEN_LINE_SEARCH``, on by default).
     """
     neg_idx_all = np.where(freqs_cm < -abs(neg_freq_thresh_cm))[0]
     if len(neg_idx_all) == 0:
@@ -555,6 +564,25 @@ def _flatten_all_imag_modes_for_geom(
             f"[Flatten] mode={idx} freq={freqs_cm[idx]:+.2f} cm^-1 "
             f"E_disp={E_keep:.8f} Ha \u0394E={delta_e:+.8f} Ha"
         )
+        if line_search:
+            signed_dir = (v_cart if use_plus else -v_cart).reshape(-1)
+
+            def _energy_at(coords_flat: np.ndarray) -> float:
+                _set_cartesian_flatten_coords(geom, coords_flat)
+                return _calc_energy(geom, calc_kwargs, calc=calculator)
+
+            best_amp, E_best, trials = _extend_along_mode(
+                ref.reshape(-1), signed_dir, float(flatten_amp_ang), E_keep, _energy_at,
+                max_amp_ang=float(line_search_max_amp_ang),
+            )
+            _set_cartesian_flatten_coords(
+                geom, ref.reshape(-1) + (best_amp / BOHR2ANG) * signed_dir
+            )
+            trial_txt = ", ".join(f"{a:.2f}:{e - E_ref:+.8f}" for a, e in trials)
+            click.echo(
+                f"[Flatten] line search mode={idx}: amp={best_amp:.2f} \u00c5 "
+                f"\u0394E={E_best - E_ref:+.8f} Ha (trials {trial_txt})"
+            )
 
     if torch.cuda.is_available():
         torch.cuda.empty_cache()
@@ -2362,6 +2390,8 @@ def cli(
                     OPT_FLATTEN_AMP_ANG,
                     calculator=active_calc,
                     active_atoms=rigid_projection_info.get("active_atoms"),
+                    line_search=bool(OPT_FLATTEN_LINE_SEARCH),
+                    line_search_max_amp_ang=float(OPT_FLATTEN_LINE_SEARCH_MAX_AMP_ANG),
                 )
                 if not did_flatten:
                     click.echo("[flatten] No eligible imaginary modes to flatten; stopping.")

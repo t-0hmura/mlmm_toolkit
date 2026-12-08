@@ -152,7 +152,12 @@ def test_microiteration_reuses_high_hessian_through_signed_flatten(tmp_path, mon
     ref = tmp_path / "reference.npy"
     np.save(ref, primary)
     config = tmp_path / "cpu.yaml"
-    config.write_text("calc:\n  ml_device: cpu\n  use_bfactor_layers: false\n")
+    # The toy surface is built for the fixed 0.1 Å kick and falls without bound
+    # beyond it, so this cache test keeps the fixed-amplitude flatten.
+    config.write_text(
+        "calc:\n  ml_device: cpu\n  use_bfactor_layers: false\n"
+        "hessian_dimer:\n  flatten_line_search: false\n"
+    )
     def run_ts(label):
         calls.clear()
         evaluations.clear()

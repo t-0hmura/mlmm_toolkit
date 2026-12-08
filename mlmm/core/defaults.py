@@ -504,6 +504,12 @@ HESSIAN_DIMER_KW: Dict[str, Any] = {
     "flatten_sep_cutoff": 0.0,
     "flatten_k": 10,
     "flatten_loop_bofill": False,
+    # After the +/- flatten_amp_ang probe, extend each flatten displacement in
+    # 0.1 Å steps while the energy keeps decreasing, up to
+    # flatten_line_search_max_amp_ang (opt, and tsopt with RS-P-RFO, RS-I-RFO
+    # or TRIM; the Dimer path keeps the fixed amplitude).
+    "flatten_line_search": True,
+    "flatten_line_search_max_amp_ang": 0.5,
     "mem": 100000,
     "device": "auto",
     "root": 0,
