@@ -93,6 +93,7 @@ def read(filename, *args, **kwargs):
 import parmed as pmd
 from hessian_ff import ForceFieldTorch, load_coords, load_system
 from hessian_ff.analytical_hessian import build_analytical_hessian
+from hessian_ff.frozen_split import FrozenSplit
 
 from mlmm.core.defaults import DEFAULT_ORB_MODEL, DEFAULT_UMA_MODEL  # noqa: E402
 from mlmm.io.pdb_indexing import resolve_mlmm_atoms
@@ -1924,6 +1925,11 @@ _HESSIAN_FF_CACHE_LOCK = threading.Lock()
 
 def _shared_hessian_ff(parm7: str) -> Tuple[Any, Any]:
     """Return the (system, force field) of ``parm7``, loading it once per content."""
+    return _shared_hessian_ff_keyed(parm7)[1:]
+
+
+def _shared_hessian_ff_keyed(parm7: str) -> Tuple[str, Any, Any]:
+    """Return ``(content key, system, force field)`` of ``parm7``; see ``_shared_hessian_ff``."""
     with open(parm7, "rb") as fh:
         data = fh.read()
     # Every MLMMCore writes its own copy of the topology, and ParmEd stamps the
@@ -1940,6 +1946,28 @@ def _shared_hessian_ff(parm7: str) -> Tuple[Any, Any]:
             while len(_HESSIAN_FF_CACHE) > _HESSIAN_FF_CACHE_SIZE:
                 _HESSIAN_FF_CACHE.popitem(last=False)
         _HESSIAN_FF_CACHE.move_to_end(key)
+        return (key,) + tuple(hit)
+
+
+# Active-term splits (hessian_ff.frozen_split) keyed by the topology content and
+# the frozen atoms, shared like the loaded systems: for an enzyme model of 11,378
+# atoms with 8,688 frozen, the active pair list holds 27.0 M of the 64.7 M pairs.
+_FROZEN_SPLIT_CACHE: "OrderedDict[Tuple[str, Tuple[int, ...]], Any]" = OrderedDict()
+_FROZEN_SPLIT_CACHE_SIZE = 2
+_FROZEN_SPLIT_CACHE_LOCK = threading.Lock()
+
+
+def _shared_frozen_split(key: str, system: Any, frozen: Tuple[int, ...]) -> Any:
+    """Return the FrozenSplit of ``system`` for ``frozen``, building it once."""
+    cache_key = (key, frozen)
+    with _FROZEN_SPLIT_CACHE_LOCK:
+        hit = _FROZEN_SPLIT_CACHE.get(cache_key)
+        if hit is None:
+            hit = FrozenSplit(system, frozen)
+            _FROZEN_SPLIT_CACHE[cache_key] = hit
+            while len(_FROZEN_SPLIT_CACHE) > _FROZEN_SPLIT_CACHE_SIZE:
+                _FROZEN_SPLIT_CACHE.popitem(last=False)
+        _FROZEN_SPLIT_CACHE.move_to_end(cache_key)
         return hit
 
 
@@ -1970,6 +1998,7 @@ class hessianffCalculator(Calculator):
         device: str = "auto",
         cuda_idx: int = 0,
         threads: int = 16,
+        frozen_atoms: Optional[Sequence[int]] = None,
         **kwargs,
     ):
         super().__init__(**kwargs)
@@ -1987,8 +2016,14 @@ class hessianffCalculator(Calculator):
         if self.threads > 0 and torch.get_num_threads() != self.threads:
             torch.set_num_threads(self.threads)
 
-        self.system, self.ff = _shared_hessian_ff(parm7)
+        key, self.system, self.ff = _shared_hessian_ff_keyed(parm7)
         self.natom = int(self.system.natom)
+        # Atoms that never move (the frozen layer): terms among them are added as
+        # a constant instead of being evaluated every call (hessian_ff.frozen_split).
+        frozen = tuple(sorted({int(i) for i in (frozen_atoms or ()) if 0 <= int(i) < self.natom}))
+        self._frozen_split = None
+        if 0 < len(frozen) < self.natom and bool(getattr(self.ff.nonbonded, "cpu_fast_kernel", False)):
+            self._frozen_split = _shared_frozen_split(key, self.system, frozen)
         self._coords_dtype = torch.float64
         self._coords_device = torch.device("cpu")
         self._coord_buf = torch.empty((self.natom, 3), dtype=self._coords_dtype, device=self._coords_device)
@@ -2007,14 +2042,23 @@ class hessianffCalculator(Calculator):
         self._coord_buf.copy_(torch.as_tensor(arr, dtype=self._coords_dtype, device=self._coords_device))
         return self._coord_buf
 
+    def _full_energy_force(self, xyz: torch.Tensor) -> Tuple[torch.Tensor, torch.Tensor]:
+        out, force = self.ff.energy_force(xyz, force_calc_mode="Analytical")
+        return out["E_total"], force
+
     def _energy_forces_from_positions(self, positions_ang: np.ndarray) -> Tuple[float, np.ndarray]:
         xyz = self._positions_to_tensor(positions_ang)
-        out, force = self.ff.energy_force(xyz, force_calc_mode="Analytical")
-        energy_ev = float(out["E_total"].detach().cpu()) * KCALMOL2EV
+        if self._frozen_split is not None:
+            energy, force = self._frozen_split.energy_force(xyz, self._full_energy_force)
+        else:
+            energy, force = self._full_energy_force(xyz)
+        energy_ev = float(energy.detach().cpu()) * KCALMOL2EV
         forces_ev = force.detach().cpu().numpy().astype(np.float64, copy=False) * KCALMOL2EV
         return energy_ev, forces_ev
 
     def _energy_from_positions(self, positions_ang: np.ndarray) -> float:
+        if self._frozen_split is not None:
+            return self._energy_forces_from_positions(positions_ang)[0]
         xyz = self._positions_to_tensor(positions_ang)
         out = self.ff(xyz)
         return float(out["E_total"].detach().cpu()) * KCALMOL2EV
@@ -2794,7 +2838,8 @@ class MLMMCore:
         elif self.mm_backend == "hessian_ff":
             self.calc_real_low = hessianffCalculator(
                 parm7=self.real_parm7, rst7=None,
-                device=mm_device, cuda_idx=mm_cuda_idx, threads=mm_threads
+                device=mm_device, cuda_idx=mm_cuda_idx, threads=mm_threads,
+                frozen_atoms=self.freeze_atoms,
             )
             self.calc_model_low = hessianffCalculator(
                 parm7=self.model_parm7, rst7=None,
