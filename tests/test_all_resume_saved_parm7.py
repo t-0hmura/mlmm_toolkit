@@ -1,6 +1,6 @@
 """``all --resume-segment`` continues with the parm7 the completed MEP saved.
 
-A rebuilt parm7 need not reproduce its AM1-BCC charges bit for bit, so the
+A rebuilt parm7 need not reproduce its ligand charges bit for bit, so the
 resume no longer rebuilds and compares it. The resume still refuses a changed
 input, a different ``--parm`` and a saved parm7 that no longer matches the
 recorded hash.

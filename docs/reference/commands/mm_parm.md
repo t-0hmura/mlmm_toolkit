@@ -43,5 +43,8 @@ Options:
                                   (--add-h).  [default: 7.0]
   --ff-set [ff19SB|ff14SB]        Amber force-field preset for proteins, water,
                                   and ions.  [default: ff19SB]
+  --charge-method [abcg2|bcc]     Partial charges for residues parameterized
+                                  with antechamber: abcg2 (ABCG2) or bcc
+                                  (AM1-BCC).  [default: abcg2]
   -h, --help                      Show this message and exit.
 ```

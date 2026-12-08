@@ -6465,7 +6465,7 @@ def cli(
         _echo_detail(f"[all] parm7 (--parm override) → {real_parm7_path}")
     elif resuming:
         # Reuse the parm7 the completed MEP was computed with instead of
-        # rebuilding it: a rebuilt parm7 need not reproduce its AM1-BCC charges
+        # rebuilding it: a rebuilt parm7 need not reproduce its ligand charges
         # bit for bit. Inputs and mm-parm options are checked through the
         # resume identity; the saved file is checked against its recorded hash.
         real_parm7_path = (

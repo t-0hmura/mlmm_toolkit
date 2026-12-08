@@ -695,6 +695,7 @@ _SUBCOMMAND_PRIMARY_HELP_OPTIONS: dict[str, frozenset[str]] = {
             "--ligand-charge",
             "--ligand-mult",
             "--ff-set",
+            "--charge-method",
             "--help-advanced",
         }
     ),

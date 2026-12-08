@@ -707,9 +707,34 @@ def extract_first_residue_pdb(src_pdb: Path, resname: str, dst_pdb: Path) -> boo
     return True
 
 
-def antechamber_parametrize(resname: str, res_charge: int, res_mult: int, workdir: Path) -> Tuple[Path, Path]:
+# antechamber -c values offered for residues that tleap does not know.
+# ABCG2 (He et al., J. Chem. Phys. 2020, 153, 114502) is the default;
+# AM1-BCC is used only when requested.
+CHARGE_METHOD_LABELS: Dict[str, str] = {"abcg2": "ABCG2", "bcc": "AM1-BCC"}
+DEFAULT_CHARGE_METHOD = "abcg2"
+
+
+def _antechamber_charge_flag(charge_method: str) -> str:
+    """Return the antechamber ``-c`` value for ``charge_method``."""
+    key = str(charge_method).strip().lower()
+    if key not in CHARGE_METHOD_LABELS:
+        raise ValueError(
+            f"Unknown charge method {charge_method!r}; choose from "
+            f"{', '.join(CHARGE_METHOD_LABELS)}."
+        )
+    return key
+
+
+def antechamber_parametrize(
+    resname: str,
+    res_charge: int,
+    res_mult: int,
+    workdir: Path,
+    charge_method: str = DEFAULT_CHARGE_METHOD,
+) -> Tuple[Path, Path]:
     """
-    Run antechamber (GAFF2 + AM1-BCC) and parmchk2 to generate mol2/frcmod.
+    Run antechamber (GAFF2 + ``charge_method`` charges, ABCG2 by default) and
+    parmchk2 to generate mol2/frcmod.
     Input: {resname}.pdb → Output: {resname}.mol2, {resname}.frcmod (paths returned).
     """
     pdb = workdir / f"{resname}.pdb"
@@ -762,7 +787,7 @@ def antechamber_parametrize(resname: str, res_charge: int, res_mult: int, workdi
         "-at",
         "gaff2",
         "-c",
-        "bcc",
+        _antechamber_charge_flag(charge_method),
         "-nc",
         str(res_charge),
         "-m",
@@ -779,7 +804,10 @@ def antechamber_parametrize(resname: str, res_charge: int, res_mult: int, workdi
     rc2 = run(cmd2, cwd=workdir, logfile=workdir / f"{resname}.parmchk2.log")
     if rc2 != 0 or not frcmod.exists():
         raise RuntimeError(f"[{resname}] parmchk2 failed (see log).")
-    click.echo(f"[mm-parm] Built GAFF2 parameter for [{resname}] (charge={res_charge}, mult={res_mult}).")
+    click.echo(
+        f"[mm-parm] Built GAFF2 parameter for [{resname}] (charge={res_charge}, mult={res_mult}, "
+        f"charges={CHARGE_METHOD_LABELS[_antechamber_charge_flag(charge_method)]})."
+    )
     return mol2, frcmod
 
 
@@ -859,6 +887,7 @@ def ambertools_route(
     auto_disulfide: bool = True,
     *,
     pdb_output: Optional[Path] = None,
+    charge_method: str = DEFAULT_CHARGE_METHOD,
 ) -> Tuple[Path, Path]:
     """
     AmberTools route:
@@ -866,7 +895,8 @@ def ambertools_route(
       - Use the input PDB as-is (copied to fixed.pdb). Optionally insert TERs.
       - Detect candidate S–S bonds by SG–SG geometry.
       - First, run LEaP without extra parameters. If unknown residues are reported,
-        parameterize them with antechamber+parmchk2 (GAFF2/AM1‑BCC).
+        parameterize them with antechamber+parmchk2 (GAFF2 with
+        ``charge_method`` charges: ABCG2 by default, AM1-BCC with ``bcc``).
       - Residues listed in ``AMINO_ACIDS`` that remain unknown to LEaP are not treated
         automatically; the build aborts with an explanatory message.
       - Load parameters and re-run LEaP. LEaP writes complex.parm7/complex.inpcrd/
@@ -941,7 +971,7 @@ def ambertools_route(
 
         # Explicit ligand-charge mappings take highest priority and force GAFF2 parameterization.
         if rn_key in ligand_charge:
-            mol2, frcmod = antechamber_parametrize(rn, charge, mult, tmpdir)
+            mol2, frcmod = antechamber_parametrize(rn, charge, mult, tmpdir, charge_method)
             lig_defs.append((rn, mol2, frcmod))
             continue
 
@@ -959,7 +989,7 @@ def ambertools_route(
                 "For electrostatic embedding or the default MM backend, use 3-point water such as OPC3."
             )
 
-        mol2, frcmod = antechamber_parametrize(rn, charge, mult, tmpdir)
+        mol2, frcmod = antechamber_parametrize(rn, charge, mult, tmpdir, charge_method)
         lig_defs.append((rn, mol2, frcmod))
 
     # A --ligand-charge/--ligand-mult entry for a residue tleap already knows is
@@ -1069,6 +1099,7 @@ class Args:
     ph: float
     ff_set: str  # "ff19SB" or "ff14SB"
     out_prefix_given: bool  # whether user explicitly provided --out-prefix
+    charge_method: str = DEFAULT_CHARGE_METHOD  # "abcg2" or "bcc" (antechamber -c)
 
 
 def run_pipeline(args: Args) -> None:
@@ -1139,7 +1170,10 @@ def run_pipeline(args: Args) -> None:
             click.echo("[mm-parm] Hydrogens added (PDBFixer).")
 
         try:
-            click.echo("[mm-parm] AmberTools detected. Using tleap + GAFF2 (AM1-BCC).")
+            click.echo(
+                "[mm-parm] AmberTools detected. Using tleap + GAFF2 "
+                f"({CHARGE_METHOD_LABELS[_antechamber_charge_flag(args.charge_method)]})."
+            )
             click.echo(
                 f"[mm-parm] FF set: {args.ff_set} | add_ter: {args.add_ter} | "
                 f"add_h: {args.add_h} (pH={args.ph:.2f})"
@@ -1155,6 +1189,7 @@ def run_pipeline(args: Args) -> None:
                 add_ter=args.add_ter,
                 auto_disulfide=args.auto_disulfide,
                 pdb_output=final_pdb_out,
+                charge_method=args.charge_method,
             )
         except Exception as e:
             # Fallback export of H-added PDB on failure
@@ -1295,6 +1330,13 @@ def run_pipeline(args: Args) -> None:
     default="ff19SB", show_default=True,
     help="Amber force-field preset for proteins, water, and ions.",
 )
+@click.option(
+    "--charge-method",
+    type=click.Choice(list(CHARGE_METHOD_LABELS), case_sensitive=False),
+    default=DEFAULT_CHARGE_METHOD, show_default=True,
+    help="Partial charges for residues parameterized with antechamber: "
+         "abcg2 (ABCG2) or bcc (AM1-BCC).",
+)
 def cli(
     pdb: Path,
     out_prefix: Optional[str],
@@ -1306,6 +1348,7 @@ def cli(
     add_h: bool,
     ph: float,
     ff_set: str,
+    charge_method: str,
 ) -> None:
     """Click entry point that mirrors the documented CLI."""
     time_start = time.perf_counter()
@@ -1321,6 +1364,7 @@ def cli(
         ph=ph,
         ff_set=ff_set,
         out_prefix_given=(out_prefix is not None),
+        charge_method=_antechamber_charge_flag(charge_method),
     )
     run_pipeline(args)
     from mlmm.core.output import emit

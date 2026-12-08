@@ -135,7 +135,7 @@ Options:
   --deterministic / --no-deterministic
                                   Make repeated runs on the same software
                                   versions and hardware give identical results
-                                  (PyTorch deterministic algorithms; AM1-BCC
+                                  (PyTorch deterministic algorithms; antechamber
                                   ligand charges are not covered, so reuse one
                                   parm7). Slower; raises an error on unsupported
                                   ops; custom calculators (--calc-file) and
