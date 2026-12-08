@@ -30,7 +30,7 @@ mlmm mm-parm -i complex.pdb --ligand-charge 'GPP:-3,SAM:1' \
 ```
 
 Each residue that tleap does not know is parameterized with
-`antechamber -at gaff2 -c bcc` and `parmchk2`, using its charge from `-l` (0
+`antechamber -at gaff2 -c abcg2` (`-c bcc` with `--charge-method bcc`) and `parmchk2`, using its charge from `-l` (0
 if not given) and its multiplicity from `--ligand-mult` (1 if not given).
 `--ff-set` is `ff19SB` (default, OPC3 water) or `ff14SB` (TIP3P water).
 `--keep-temp` keeps the working directory `parm7build_*`, with the `.frcmod`
@@ -62,7 +62,7 @@ and the tleap logs.
   otherwise the PDB goes to tleap as it is.
 - The `parm7` holds no layers. Downstream commands read the ML, Movable-MM,
   and Frozen-MM layers from the PDB B-factors written by `define-layer`.
-- Charge and hydrogens must agree. AM1-BCC runs `sqm`, which needs a
+- Charge and hydrogens must agree. ABCG2 and AM1-BCC run `sqm`, which needs a
   closed-shell electron count at multiplicity 1. `mm-parm` and `all` check
   this before antechamber and stop with
   `[<RES>] electron-count check failed before antechamber`, naming the residue.

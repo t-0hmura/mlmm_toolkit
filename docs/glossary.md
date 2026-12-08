@@ -25,12 +25,13 @@ Each abbreviation, method name, and unit used in the docs is defined here in one
 | **rst7** | Amber Restart File | A file containing atomic coordinates (and optionally velocities and box dimensions) for an Amber system. Also called .inpcrd. |
 | **AmberTools** | — | A free suite of tools for molecular dynamics preparation, including tleap, antechamber, and parmchk2. Required by `mlmm mm-parm`. |
 | **tleap** | — | An AmberTools program that builds Amber topology/coordinate files from PDB structures and force field libraries. |
-| **antechamber** | — | An AmberTools program that assigns GAFF2 atom types and AM1-BCC partial charges to small molecules. |
+| **antechamber** | — | An AmberTools program that assigns GAFF2 atom types and partial charges (ABCG2 or AM1-BCC) to small molecules. |
 | **parmchk2** | — | An AmberTools program that checks and supplies missing force field parameters for GAFF2 typing. |
 | **GAFF2** | General Amber Force Field 2 | A general-purpose force field for small organic molecules, used to parameterize non-standard residues (substrates, cofactors). |
 | **ff19SB** | — | An Amber protein force field used for standard amino acid residues. The default in mlmm-toolkit. |
 | **ff14SB** | — | An Amber protein force field (2014 version). Selectable with `--ff-set ff14SB`. |
 | **AM1-BCC** | — | A charge model that combines AM1 (semi-empirical) Mulliken charges with bond charge corrections (BCC) to approximate HF/6-31G* RESP charges. |
+| **ABCG2** | — | A charge model that refits the AM1-BCC bond charge corrections for GAFF2 ([He et al., 2020](https://doi.org/10.1063/5.0019056)). The default ligand charges of `mm-parm`. |
 
 ## Reaction Path & Optimization
 

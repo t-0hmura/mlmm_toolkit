@@ -25,12 +25,13 @@
 | **rst7（inpcrd）** | Amber Restart / Initial Coordinates | Amber の座標ファイル。原子の 3D 座標を格納。 |
 | **AmberTools** | — | Amber のオープンソースツール群。tleap（トポロジー構築）、antechamber（リガンドパラメータ化）、parmchk2（不足パラメータ補完）を含む。`mlmm mm-parm` に必要。 |
 | **tleap** | — | AmberTools のトポロジー構築プログラム。PDB から parm7/rst7 を生成。 |
-| **antechamber** | — | AmberTools のプログラム。小分子に GAFF2 原子型と AM1-BCC 部分電荷を割り当てる。 |
+| **antechamber** | — | AmberTools のプログラム。小分子に GAFF2 原子型と部分電荷（ABCG2 か AM1-BCC）を割り当てる。 |
 | **parmchk2** | — | AmberTools のプログラム。GAFF2 型付けで不足する力場パラメータをチェック・補完する。 |
 | **GAFF2** | General Amber Force Field 2 | 有機小分子向けの汎用 Amber 力場。リガンド（基質、補因子）のパラメータ化に使用。 |
 | **ff19SB** | — | タンパク質向け Amber 力場（2019 年版）。mlmm のデフォルト。 |
 | **ff14SB** | — | タンパク質向け Amber 力場（2014 年版）。`--ff-set ff14SB` で選択可能。 |
 | **AM1-BCC** | AM1 Bond Charge Corrections | 半経験的 AM1 法に基づく部分電荷割り当て方法。antechamber で使用。HF/6-31G* RESP 電荷を近似。 |
+| **ABCG2** | — | AM1-BCC の結合電荷補正を GAFF2 向けに合わせ直した電荷モデル（[He ら, 2020](https://doi.org/10.1063/5.0019056)）。`mm-parm` の配位子の電荷のデフォルト。 |
 
 ## 反応経路・最適化
 

@@ -64,7 +64,7 @@ separate `--water` flag**, and there is **no `--force-field` flag**
 | Symptom | Cause / fix |
 |---|---|
 | `tleap: command not found` | AmberTools not installed; or `<amber_install>/amber.sh` not sourced. |
-| `Unknown residue: GPP` | A non-standard ligand: `mm-parm` auto-runs `antechamber` + `parmchk2` to derive GAFF2 parameters (AM1-BCC charges; there is no flag to pass a pre-built `.frcmod`), with its formal charge from `--ligand-charge` (e.g. `-l 'GPP:-3'`; 0 if not given). |
+| `Unknown residue: GPP` | A non-standard ligand: `mm-parm` auto-runs `antechamber` + `parmchk2` to derive GAFF2 parameters (ABCG2 charges by default, AM1-BCC with `--charge-method bcc`; there is no flag to pass a pre-built `.frcmod`), with its formal charge from `--ligand-charge` (e.g. `-l 'GPP:-3'`; 0 if not given). |
 | `parm7` written but `mm-parm` reports charge mismatch | Check [Charge and multiplicity](../mlmm-model-setup/SKILL.md#charge-and-multiplicity) — the `-l` mapping must agree with the protonation states in the PDB. |
 
 ## What AmberTools is **not** used for
