@@ -13,6 +13,8 @@ site's verified syntax.
 The recipe below is **placeholder-driven** — fill in
 `<N_NODES>`, `<NCPU>`, `<NGPU>`, `<MEM>`, `<HH:MM:SS>`, `<YOUR_QUEUE>`,
 `<YOUR_ENV>`, `<CUDA_MODULE>`, `<TASK_LIST_FILE>` from [`mlmm-install/backends.md`](../mlmm-install/backends.md#probe-the-compute-environment).
+Use only the date and a sequence letter for the job name in either scheduler
+(e.g. `j1122a`), following the site's job-naming rules.
 
 ## Files involved
 
@@ -30,7 +32,7 @@ _failed.<PBS_JOBID>.txt     # tasks whose run.sh failed or is missing
 
 ```bash
 #!/usr/bin/env bash
-#PBS -N mlmm_dispatch
+#PBS -N <DATE_SEQUENCE>
 #PBS -q <YOUR_QUEUE>
 #PBS -l select=<N_NODES>:ncpus=<NCPU>:ngpus=<NGPU>:mem=<MEM>gb,walltime=<HH:MM:SS>
 #PBS -j oe
@@ -191,7 +193,7 @@ The SLURM equivalent is an array job; the scheduler tracks task identity, so
 no flock counter is needed. The skeleton:
 
 ```bash
-#SBATCH --job-name=mlmm_array
+#SBATCH --job-name=<DATE_SEQUENCE>
 #SBATCH --array=1-<N_TASKS>%<MAX_CONCURRENT>
 #SBATCH ...
 
