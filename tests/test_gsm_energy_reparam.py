@@ -16,6 +16,7 @@ def string_fixture(points, param="energy", fully_grown=True, climbing=(2,)):
         fully_grown=fully_grown,
         images=[SimpleNamespace(coords=p.copy()) for p in points],
         get_climbing_indices=lambda: climbing, log=lambda *_: None,
+        _reparam_climbing_indices=lambda: climbing,
         get_cur_param_density=lambda kind=None: weighted if kind == "energy" else density,
     )
     obj.spline = GrowingString.spline.__get__(obj)

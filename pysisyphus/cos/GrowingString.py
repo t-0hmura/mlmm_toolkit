@@ -305,6 +305,18 @@ class GrowingString(GrowingChainOfStates):
         )
         return tcks, us
 
+    def _reparam_climbing_indices(self):
+        """Climbing indices from the energies of the last force evaluation.
+
+        Reparametrization follows the optimizer step, so the images carry no
+        energies yet. Locating the HEI from fresh energies would cost one energy
+        evaluation per image whose result is discarded once the images move.
+        """
+        energies = self.all_energies[-1] if self.all_energies else None
+        if energies is None or len(energies) != len(self.images):
+            return self.get_climbing_indices()
+        return self.get_climbing_indices(energies=energies)
+
     def reparam_cart(self, desired_param_density):
         if self.param == "energy" and self.fully_grown:
             old = self.coords.reshape(len(self.images), -1).copy()
@@ -312,7 +324,9 @@ class GrowingString(GrowingChainOfStates):
             if density is None:
                 density = self.get_cur_param_density()
             target = np.array(desired_param_density, dtype=float, copy=True)
-            anchors = sorted(set([0, len(old) - 1] + list(self.get_climbing_indices())))
+            anchors = sorted(
+                set([0, len(old) - 1] + list(self._reparam_climbing_indices()))
+            )
             target = np.interp(target, target[anchors], density[anchors])
             lengths = np.linalg.norm(np.diff(old, axis=0), axis=1)
             if np.any(lengths <= 0):
@@ -346,7 +360,7 @@ class GrowingString(GrowingChainOfStates):
             new_points[:, varying] = fitted
         # With a climbing image we ignore the just splined coordinates for the CI
         # and restore its original coordinates.
-        for index in self.get_climbing_indices():
+        for index in self._reparam_climbing_indices():
             new_points[index] = self.images[index].coords
             self.log(f"Skipped reparametrization of climbing image with index {index}")
         self.coords = new_points.flatten()
@@ -354,7 +368,7 @@ class GrowingString(GrowingChainOfStates):
         # succeeded because it can't fail ;)
 
     def reparam_dlc(self, desired_param_density, thresh=1e-3):
-        climbing_indices = self.get_climbing_indices()
+        climbing_indices = self._reparam_climbing_indices()
         # Reparametrization will take place along the tangent between two
         # images. The index of the tangent image depends on wether the image
         # is above or below the desired param_density on the normalized arc.
