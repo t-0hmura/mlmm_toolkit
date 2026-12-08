@@ -1,12 +1,13 @@
 """Opt-in counters for the EulerPC predictor and corrector.
 
 Set ``PYSIS_IRC_PROFILE=1`` to print one ``[irc-prof]`` line per IRC step
-with, for the predictor (``pred``) and the corrector (``corr``), the accepted
-microsteps, the dense passes over the Hessian (``passes``; one per
-Hessian-vector or batched product), the wall time, and, for the host loops,
-the synchronized time of the host-to-device copy (``h2d``), the product
-(``mv``) and the device-to-host copy (``d2h``). Unset, every hook is a no-op
-and nothing is synchronized.
+with, for the predictor (``pred``) and the corrector (``corr``), the
+microsteps, the Hessian-vector products (``passes``), the integrations done
+by the opt-in Krylov path (``krylov``) and those it handed back to the exact
+loop (``fallbacks``), the wall time, and the
+synchronized time of the host-to-device copy (``h2d``), the product (``mv``)
+and the device-to-host copy (``d2h``) of the exact loops. Unset, every hook
+is a no-op and nothing is synchronized.
 """
 
 import os
@@ -28,7 +29,7 @@ _TIMERS = ("h2d", "mv", "d2h", "wall")
 def _zero():
     stats = {}
     for part in _PARTS:
-        stats[part] = dict.fromkeys(("microsteps", "passes", "chunks"), 0)
+        stats[part] = dict.fromkeys(("microsteps", "passes", "krylov", "fallbacks"), 0)
         stats[part].update(dict.fromkeys(_TIMERS, 0.0))
     stats["corr"]["levels"] = 0
     return stats

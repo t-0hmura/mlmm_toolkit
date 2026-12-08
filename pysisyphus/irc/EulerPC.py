@@ -22,7 +22,7 @@ import numpy as np
 
 from pysisyphus._array import active_square
 from pysisyphus.helpers_pure import rms
-from pysisyphus.irc import _device_loop, _irc_profile as _prof
+from pysisyphus.irc import _irc_profile as _prof, _krylov
 from pysisyphus.irc.DWI import DWI
 from pysisyphus.irc.IRC import IRC
 from pysisyphus.optimizers.hessian_updates import (
@@ -213,14 +213,18 @@ class EulerPC(IRC):
             f"for up to {self.max_pred_steps} steps\n     #  |step|  d|step|"
         )
         pred_t0 = time.perf_counter()
-        euler_mw_coords, exhausted, i = self._euler_predictor(
-            init_mw_coords,
-            mw_grad_full,
-            mw_grad_act,
-            euler_step_length,
-            get_integration_length,
-            taylor_gradient,
-        )
+        predicted = None
+        if _krylov.enabled():
+            predicted = _krylov.predictor(self, init_mw_coords, mw_grad_full, euler_step_length)
+        if predicted is None:
+            predicted = self._euler_predictor(
+                init_mw_coords,
+                mw_grad_full,
+                euler_step_length,
+                get_integration_length,
+                taylor_gradient,
+            )
+        euler_mw_coords, exhausted, i = predicted
         _prof.add_wall("pred", time.perf_counter() - pred_t0)
         if exhausted:
             # The final permitted microstep is applied at the end of the loop,
@@ -293,82 +297,33 @@ class EulerPC(IRC):
         self,
         init_mw_coords,
         mw_grad_full,
-        mw_grad_act,
         euler_step_length,
         get_integration_length,
         taylor_gradient,
+        log=None,
     ):
         """Euler-integrate the predictor on the local quadratic surface.
 
         Returns the final coordinates, whether the microstep budget ran out
         before the requested length, and the index of the last microstep.
         """
+        log = self.log if log is None else log
         # These variables will hold the coordinates and gradients along
         # the Euler integration and will be updated frequently.
-        euler_mw_coords = self.mw_coords.copy()
+        euler_mw_coords = init_mw_coords.copy()
         euler_mw_grad   = mw_grad_full.copy()
         prev_cur_length = 0.0
-        start = 0
-        device = _device_loop.device_for(self.mw_hessian)
-        if device is not None:
-            loop = _device_loop.PredictorLoop(
-                self.mw_hessian,
-                self._act_dofs,
-                init_mw_coords,
-                mw_grad_full,
-                mw_grad_act,
-                self._m_sqrt,
-                euler_step_length,
-            )
-            rate = None
-            length = 0.0
-            handoff = False
-            while start < self.max_pred_steps and not handoff:
-                n = _device_loop.next_chunk(
-                    start, self.max_pred_steps, length, self.step_length, rate
-                )
-                lengths, grad_norms = loop.advance(n)
-                for j in range(n):
-                    i = start + j
-                    cur_length = lengths[j]
-                    grad_norm = grad_norms[j]
-                    if cur_length < self.step_length and (
-                        not np.isfinite(grad_norm) or grad_norm == 0.0
-                    ):
-                        # The fallback direction below is rare; continue on the host.
-                        euler_mw_coords, euler_mw_grad = loop.state(j, first=start == 0)
-                        handoff = True
-                        break
-                    if i % 50 == 0:
-                        diff = cur_length - prev_cur_length
-                        self.log(f"\t{i:03d}: {cur_length:.4f} Δ={diff:.4f}")
-                        prev_cur_length = cur_length
-                    if cur_length >= self.step_length:
-                        self.log(
-                            "Predictor-Euler integration converged with "
-                            f"Δs={cur_length:.4f} (desired Δs={self.step_length:.4f}) "
-                            f"after {i+1} steps!"
-                        )
-                        _prof.count("pred", "microsteps", i + 1)
-                        return loop.coords_at(j), False, i
-                start = i if handoff else start + n
-                if n > 1:
-                    rate = (lengths[-1] - lengths[0]) / (n - 1)
-                length = lengths[-1] + (rate or 0.0)
-            if not handoff:
-                _prof.count("pred", "microsteps", self.max_pred_steps)
-                return loop.final_coords(), True, self.max_pred_steps - 1
-        for i in range(start, self.max_pred_steps):
+        for i in range(self.max_pred_steps):
             # Calculate step length in non-mass-weighted coordinates
             cur_length = get_integration_length(euler_mw_coords)
             if i % 50 == 0:
                 diff = cur_length - prev_cur_length
-                self.log(f"\t{i:03d}: {cur_length:.4f} Δ={diff:.4f}")
+                log(f"\t{i:03d}: {cur_length:.4f} Δ={diff:.4f}")
                 prev_cur_length = cur_length
 
             # Check if we achieved the desired step length.
             if cur_length >= self.step_length:
-                self.log(
+                log(
                     "Predictor-Euler integration converged with "
                     f"Δs={cur_length:.4f} (desired Δs={self.step_length:.4f}) "
                     f"after {i+1} steps!"
@@ -377,7 +332,7 @@ class EulerPC(IRC):
                 return euler_mw_coords, False, i
             grad_norm = np.linalg.norm(euler_mw_grad)
             if not np.isfinite(grad_norm) or grad_norm == 0.0:
-                self.log("Gradient norm is zero/NaN; using transition vector direction.")
+                log("Gradient norm is zero/NaN; using transition vector direction.")
                 direction = getattr(self, "mw_transition_vector", euler_mw_grad)
                 dir_norm = np.linalg.norm(direction)
                 if not np.isfinite(dir_norm) or dir_norm == 0.0:
@@ -394,18 +349,35 @@ class EulerPC(IRC):
 
     def corrector_step(self, init_mw_coords, step_length, dwi):
         self.log("Corrector step using mBS integration (active dofs)")
-
+        if _krylov.enabled():
+            corrected = _krylov.corrector(self, init_mw_coords, step_length, dwi)
+            if corrected is not None:
+                return corrected
         get_integration_length = self.get_integration_length_func(init_mw_coords)
+        corrected, oscillation = self._mbs(
+            init_mw_coords, step_length, dwi, get_integration_length, self.log
+        )
+        if oscillation:
+            self._warn_oscillation(oscillation)
+        return corrected
+
+    def _warn_oscillation(self, msg):
+        if not getattr(self, "_oscillation_warning_shown", False):
+            print(f"WARNING: {msg}")
+            self._oscillation_warning_shown = True
+
+    def _mbs(self, init_mw_coords, step_length, dwi, get_integration_length, log, n_dof=None):
+        """Modified Bulirsch-Stoer integration on the DWI surface.
+
+        Returns the corrected coordinates and, when the path reversed, the
+        oscillation message (already logged). ``n_dof`` is the number of
+        coordinates behind ``init_mw_coords`` when it is a projection; the
+        Richardson RMS error is taken over them.
+        """
         # A q-space microstep advances the unweighted path by a
         # mass-dependent amount. Bound by the heaviest active component,
         # then fail closed if the target still cannot be reached.
         m_sqrt_active = self._m_sqrt[self._act_dofs]
-        device = _device_loop.device_for(*dwi.hessians)
-        loop = (
-            None
-            if device is None
-            else _device_loop.CorrectorLoop(dwi, init_mw_coords, m_sqrt_active, device)
-        )
 
         errors = list()
         richardson = dict()
@@ -417,15 +389,10 @@ class EulerPC(IRC):
                 100,
                 int(np.ceil(3.0 * np.max(m_sqrt_active) * (points - 1))),
             )
-            if loop is None:
-                cur_coords, status = self._corrector_level_host(
-                    init_mw_coords, step_length, dwi, k, points, corr_step_length,
-                    max_euler_steps, get_integration_length,
-                )
-            else:
-                cur_coords, status = self._corrector_level_device(
-                    loop, step_length, k, points, corr_step_length, max_euler_steps,
-                )
+            cur_coords, status = self._corrector_level_host(
+                init_mw_coords, step_length, dwi, k, points, corr_step_length,
+                max_euler_steps, get_integration_length, log,
+            )
             if status == "oscillated":
                 # A reversal on the interpolated DWI surface is not a PES
                 # failure; end only the corrector and keep the last point.
@@ -434,13 +401,8 @@ class EulerPC(IRC):
                     f"{k} ({points} points); keeping the last "
                     "non-oscillating point for this IRC step."
                 )
-                if not getattr(
-                    self, "_oscillation_warning_shown", False
-                ):
-                    print(f"WARNING: {msg}")
-                    self._oscillation_warning_shown = True
-                self.log(f"\t{msg}")
-                return cur_coords
+                log(f"\t{msg}")
+                return cur_coords, msg
             if status != "reached":
                 raise RuntimeError(
                     "Corrector integration exhausted its mass-aware step "
@@ -459,24 +421,26 @@ class EulerPC(IRC):
                 # Error estimate according to Numerical Recipes Eq. (17.3.9).
                 # We compare the last two entries/columns in the current row.
                 # RMS error
-                error = np.sqrt(
-                    np.mean((richardson[(k, k)] - richardson[(k, k - 1)]) ** 2)
-                )
+                squares = (richardson[(k, k)] - richardson[(k, k - 1)]) ** 2
+                if n_dof is None:
+                    error = np.sqrt(np.mean(squares))
+                else:
+                    error = np.sqrt(np.sum(squares) / n_dof)
                 errors.append(error)
                 if error <= 1e-5:
-                    self.log(f"mBS integration converged (error={error:.4e})!")
+                    log(f"mBS integration converged (error={error:.4e})!")
                     break
         else:
             raise Exception("Richardson did not converge!")
 
-        self.log(
+        log(
             f"Returning corrected mass-weighted coordinates from richardson[({k},{k})]"
         )
-        return richardson[(k, k)]
+        return richardson[(k, k)], None
 
     def _corrector_level_host(
         self, init_mw_coords, step_length, dwi, k, points, corr_step_length,
-        max_euler_steps, get_integration_length,
+        max_euler_steps, get_integration_length, log,
     ):
         """One mBS level on the host; returns the end point and how it ended."""
         cur_coords = init_mw_coords.copy()
@@ -486,7 +450,7 @@ class EulerPC(IRC):
         for _euler_step in range(max_euler_steps):
             k_coords.append(cur_coords.copy())
             if abs(step_length - cur_length) < 0.5 * corr_step_length:
-                self.log(
+                log(
                     f"\tk={k:02d} points={points: >4d} "
                     f"step_length={corr_step_length:.4f} Δs={cur_length:.4f}"
                 )
@@ -518,39 +482,3 @@ class EulerPC(IRC):
                     return k_coords[-1].copy(), "oscillated"
         _prof.count("corr", "microsteps", max_euler_steps)
         return cur_coords, "exhausted"
-
-    def _corrector_level_device(
-        self, loop, step_length, k, points, corr_step_length, max_euler_steps,
-    ):
-        """The host level's decisions, replayed on per-chunk device scalars."""
-        loop.start_level()
-        done = 0
-        rate = None
-        length = 0.0
-        while done < max_euler_steps:
-            n = _device_loop.next_chunk(done, max_euler_steps, length, step_length, rate)
-            lengths, grad_norms, osc_norms = loop.advance(n, corr_step_length)
-            for j in range(n):
-                cur_length = lengths[j]
-                if abs(step_length - cur_length) < 0.5 * corr_step_length:
-                    self.log(
-                        f"\tk={k:02d} points={points: >4d} "
-                        f"step_length={corr_step_length:.4f} Δs={cur_length:.4f}"
-                    )
-                    _prof.count("corr", "microsteps", done + j)
-                    return loop.coords_at(j), "reached"
-                grad_norm = grad_norms[j]
-                if not np.isfinite(grad_norm) or grad_norm < 1e-10:
-                    raise RuntimeError(
-                        "Corrector integration encountered a zero or "
-                        f"non-finite gradient at level {k}."
-                    )
-                if osc_norms[j] <= corr_step_length:
-                    _prof.count("corr", "microsteps", done + j + 1)
-                    return loop.coords_at(j), "oscillated"
-            done += n
-            if n > 1:
-                rate = (lengths[-1] - lengths[0]) / (n - 1)
-            length = lengths[-1] + (rate or 0.0)
-        _prof.count("corr", "microsteps", max_euler_steps)
-        return None, "exhausted"
