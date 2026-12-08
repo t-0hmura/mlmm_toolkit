@@ -1,6 +1,6 @@
 """Whether UMA and ORB run their model through torch.compile (``--compile``).
 
-Automatic compilation is on for UMA and ORB except in single-point runs.
+Compilation is off unless ``--compile`` or ``calc.compile_model: true`` asks for it.
 The analytical Hessian and single-worker UMA tf32 use their uncompiled paths.
 """
 
@@ -113,14 +113,14 @@ def resolve_compile(
 
 
 def apply_compile_option(
-    calc_cfg: MutableMapping[str, Any], cli_value: Optional[bool], *, auto: bool = True
+    calc_cfg: MutableMapping[str, Any], cli_value: Optional[bool], *, auto: bool = False
 ) -> None:
     """Resolve ``calc.compile_model`` from ``--compile/--no-compile`` and the config.
 
     Call once the backend is known. A CLI value and a config value that are
     both given and differ are a usage error; a single given value wins.
-    With neither given, keep an internal "auto" request for supported backends.
-    Single-point runs resolve an unset request to False.
+    With neither given, an unset request resolves to False; ``auto=True`` keeps
+    an internal "auto" request for supported backends instead.
     """
     config_value = calc_cfg.get("compile_model")
     if config_value is not None and not isinstance(config_value, bool):

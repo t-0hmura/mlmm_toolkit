@@ -43,7 +43,7 @@ Options:
   --compile / --no-compile        Compile the UMA or ORB model with
                                   torch.compile. The first call is slower.
                                   Analytical Hessians use an uncompiled model.
-                                  [default: (on for UMA and ORB)]
+                                  [default: (off)]
   --out-json / --no-out-json      Write result.json next to the first output.
                                   [default: no-out-json]
   -h, --help                      Show this message and exit.

@@ -146,7 +146,7 @@ set separately.
 
 On a GPU, UMA and supported ORB versions evaluate finite-difference displacements in batches. The batch size depends on free GPU memory. With `--deterministic`, the budget is 80% of total GPU memory minus the memory already reserved by the process before the Hessian. If a batch runs out of memory, its size is reduced and `--deterministic` warns that the Hessian columns may be grouped differently between runs. CPU runs, multi-worker UMA, UMA `tf32`, and single-atom UMA runs evaluate displacements one at a time.
 
-Calculation commands other than `sp` compile UMA and ORB models by default. The first evaluation takes longer and subsequent ones run faster. Use `--no-compile` to disable it. Analytical Hessians and single-worker UMA `tf32` use uncompiled models. On a CPU without a C++ compiler, the command warns and continues in automatic mode. An explicit `--compile` stops with setup instructions.
+UMA and ORB models are compiled only with `--compile` or `calc.compile_model: true`. With compilation, the first evaluation takes longer and subsequent ones run faster. Analytical Hessians and single-worker UMA `tf32` use uncompiled models. On a CPU without a C++ compiler, `--compile` stops with setup instructions.
 
 ## Electrostatic embedding
 
