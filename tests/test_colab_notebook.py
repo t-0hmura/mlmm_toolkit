@@ -5882,7 +5882,7 @@ def test_results_replaces_trajectory_with_exact_stationary_model_set(
     assert '"xTickStep":5' in medium
     assert '"xTickStep":10' in many
     assert "showticklabels:true,ticks:'',ticklen:0,tickfont:{size:14}" in profile
-    assert "font:{size:18,color:'#253047'}" in profile
+    assert "font:{size:18,color:pal.title}" in profile
     assert "const below=/(?:endpoint|scan (?:start|end)|← forward|backward →)$/i.test" in profile
     assert "yshift:below?-18:16,yanchor:below?'top':'bottom'" in profile
     scan_profile = html.unescape(app["_energy_plot_document"](
@@ -7847,3 +7847,59 @@ def test_colab_native_extraction_commits_model_and_recovers_from_failure(
     assert "&lt;bad input&gt;" in app["extract_msg"].value
     app["b_revert"].click()
     assert app["S"]["model_pdb"] is None
+
+
+def test_energy_diagrams_follow_the_gui_theme(monkeypatch, tmp_path: Path) -> None:
+    app, _ = _execute_app(monkeypatch, tmp_path)
+    profile = app["_energy_plot_document"](
+        [0.0, 10.0, 5.0], {"x": "Path image", "start": "R", "end": "P", "extrema": True}, 17)
+    # The Plotly profile takes every colour from the palette of the GUI theme.
+    for token in ("paper_bgcolor:pal.paper,plot_bgcolor:pal.plot", "line:{color:pal.trace,",
+                  "html.rxdark,html.rxdark body,html.rxdark #energy-plot{background:#1b222d}",
+                  "if(app&&app.classList.contains('rxdark'))return true;",
+                  "setInterval(()=>applyTheme(hostDark()),800);"):
+        assert token in profile
+    assert not re.search(r"(?:color|bgcolor):'#", profile)
+    levels = app["_energy_levels_document"](
+        {"labels": ["R", "TS", "P"], "energies_kcal": [0.0, 12.3, -4.5]}, generation=3)
+    assert levels.count('style="--rx-level-dark:#') == 3
+    for token in ('class="rxlevel-zero"', 'class="rxlevel-link"', 'class="rxlevel-axis"',
+                  "html.rxdark .rxlevel-value{fill:var(--rx-level-dark)}",
+                  "applyTheme();setInterval(applyTheme,800);"):
+        assert token in levels
+
+
+def test_example_after_loaded_results_keeps_results_loadable(monkeypatch, tmp_path: Path) -> None:
+    callbacks = _mock_colab_callbacks(monkeypatch)
+    app, _ = _execute_app(monkeypatch, tmp_path)
+    app.update(REPO_DIR=str(NOTEBOOK.parents[1]), _debug_install=True)
+    published: list[bool] = []
+    app["_publish_result_widget_state"] = lambda: published.append(True)
+    root = tmp_path / "existing_result"
+    root.mkdir()
+    trajectory = root / "optimization_trj.xyz"
+    trajectory.write_text("1\nstep\nH 0 0 0\n", encoding="utf-8")
+    (root / "summary.json").write_text(json.dumps({
+        "mlmm_toolkit_version": "0.3.3", "status": "success",
+        "command": "mlmm opt -i input.xyz -o existing_result --dump",
+        "current_output_paths": [trajectory.name],
+    }), encoding="utf-8")
+    load_results = callbacks["mlmm_gui.load_results"]
+    app["results_dir"].value = str(root)
+    assert load_results() == {"ok": True}
+    # The callback changes Results layouts, so it publishes them for hosted Colab.
+    assert published == [True]
+
+    # Loading an example clears an empty input queue; nothing was reordered.
+    app["ex_choice"].value = next(
+        option for option in app["ex_choice"].options if option.startswith("Toy system"))
+    assert callbacks["mlmm_gui.load_example"]() == {"ok": True}
+    assert len(app["S"]["inputs"]) == 2
+    assert "Input order changed" not in app["results_empty"].value
+
+    app["results_dir"].value = str(root)
+    assert load_results() == {"ok": True}
+    assert published == [True, True]
+    assert app["results_empty"].layout.display == "none"
+    assert app["trajectory_box"].layout.display != "none"
+    assert app["_TRAJ"]["path"] == str(trajectory.resolve())
