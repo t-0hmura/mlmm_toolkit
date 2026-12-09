@@ -1,4 +1,5 @@
 import re
+import threading
 from collections.abc import Mapping
 
 import numpy as np
@@ -82,6 +83,43 @@ def detect_point_group_and_symmetry_number(atomic_numbers, coords3d):
     if symmetry_number < 1:
         return "C1", 1, "auto-fallback"
     return point_group, symmetry_number, "auto"
+
+
+class PointGroupPrefetch:
+    """Detect the point group in a background thread.
+
+    libmsym scales quadratically with the atom count (about 2.6 s for 11k
+    atoms) and pymsym calls it through ctypes, which releases the GIL, so the
+    detection can overlap the Hessian. The prefetched result is returned only
+    for inputs identical to the snapshot; otherwise the detection runs again.
+    """
+
+    def __init__(self, atomic_numbers, coords3d):
+        self._atomic_numbers = np.array(atomic_numbers, copy=True)
+        self._coords3d = np.array(coords3d, copy=True)
+        self._result = None
+        self._thread = threading.Thread(
+            target=self._run, name="point-group-prefetch", daemon=True
+        )
+        self._thread.start()
+
+    def _run(self):
+        try:
+            self._result = detect_point_group_and_symmetry_number(
+                self._atomic_numbers, self._coords3d
+            )
+        except Exception:
+            self._result = None
+
+    def result(self, atomic_numbers, coords3d):
+        self._thread.join()
+        if (
+            self._result is not None
+            and np.array_equal(self._atomic_numbers, atomic_numbers)
+            and np.array_equal(self._coords3d, coords3d)
+        ):
+            return self._result
+        return detect_point_group_and_symmetry_number(atomic_numbers, coords3d)
 
 from thermoanalysis.constants import C, ANG2M, AMU2KG, PLANCK, KB
 

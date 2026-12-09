@@ -1513,6 +1513,16 @@ def cli(
                     "active_atoms": _atoms,
                 }
 
+        # The point group depends only on the structure: detect it during the Hessian.
+        try:
+            from thermoanalysis.QCData import PointGroupPrefetch
+
+            _point_group_prefetch = PointGroupPrefetch(
+                geometry.atomic_numbers, geometry.coords3d * BOHR2ANG
+            )
+        except Exception:
+            _point_group_prefetch = None
+
         # Priority: --read-hess file > Hessian from an earlier stage > fresh.
         _hessian_source = "fresh"
         if read_hess:
@@ -1734,7 +1744,11 @@ def cli(
                 "mult": int(calc_cfg["model_mult"]),
             }
             point_group, detected_symmetry_number, point_group_source = (
-                detect_point_group_and_symmetry_number(
+                _point_group_prefetch.result(
+                    geometry.atomic_numbers, qc_data["coords3d"]
+                )
+                if _point_group_prefetch is not None
+                else detect_point_group_and_symmetry_number(
                     geometry.atomic_numbers,
                     qc_data["coords3d"],
                 )
