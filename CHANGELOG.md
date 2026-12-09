@@ -6,6 +6,30 @@ The format follows [Keep a Changelog](https://keepachangelog.com/).
 
 ## [Unreleased]
 
+## [0.9.0] — 2026-12-10
+
+### Breaking changes
+
+- UMA and ORB models are compiled only with `--compile` or `calc.compile_model: true`; 0.8.0 compiled them by default. With a 328-atom ML region the compiled runs were slower (127.6 s instead of 106.7 s for 60 optimization cycles, 167.1 s instead of 147.6 s for 40 IRC steps), mostly in the first finite-difference Hessian.
+- IRC approximates the Hessian products of the EulerPC predictor and corrector in a Krylov basis (tolerance 1e-8) and falls back to the exact loops when the approximation does not converge; `PYSIS_IRC_KRYLOV=0` restores the exact loops. For an 8,070-coordinate Hessian, IRC took 142 s instead of 171 s, and in 12 test reactions the endpoint energies changed by less than 0.003 kcal/mol.
+- RS-P-RFO solves both RFO subproblems with the secular equation in every step, including roots next to a pole, instead of falling back to a dense eigendecomposition. Steps agree with the dense solver to about 1e-11; one TS search with a 328-atom ML region converged in 261 cycles instead of 572 (488 s instead of 1,198 s), with TS energies 0.045 kcal/mol apart.
+- GSM picks the climbing images from the energies of the last force evaluation instead of evaluating every image again after each reparametrization. Path optimization took 15–57 % less time in 15 test reactions; the chosen images, and with them the MEP, can change.
+- `mm-parm` gives residues that tleap does not know ABCG2 charges (antechamber `-c abcg2`) instead of AM1-BCC. `--charge-method bcc` restores AM1-BCC. `all` builds its parm7 with the default; to use AM1-BCC there, build the parm7 with `mm-parm --charge-method bcc` and pass it with `--parm7`.
+- With `--flatten`, `opt` and `tsopt` (RS-P-RFO, RS-I-RFO and TRIM) extend each displacement in 0.10 Å steps while the energy keeps falling, up to 0.5 Å. In `tsopt`, the `hessian_dimer` keys `flatten_line_search` (default true) and `flatten_line_search_max_amp_ang` (0.5) control it, and `flatten_line_search: false` restores the 0.8.0 flattening. Dimer mode keeps the fixed amplitude.
+
+### Changed
+
+- `hessian_ff` builds the nonbonded pair list and the pair coefficients in blocks. For a 21,972-atom enzyme the peak memory up to the force-field setup fell from 26.2 GiB to 11.7 GiB and the time from 26.6 s to 4.6 s; the pair order and values are unchanged.
+- The real-system MM calculator, including the macro calculator of microiteration, evaluates only the terms that touch a movable atom and adds the terms among frozen atoms from a cache while the frozen coordinates stay the same. Energies and forces are unchanged within rounding.
+- Faster steps with unchanged results: active-atom indices are found in O(N), the TS-BFGS update reuses the eigendecomposition of the previous step, frequency analysis builds one calculator instead of two and detects the point group while the Hessian runs, and trajectories and vibrational-mode files are written without being read back (same bytes; a mode file takes 0.8–1.1 s instead of 2.1–2.7 s).
+- With `--compile`, a UMA model compiles once per run instead of again whenever the gradient mode or the number of structures in a finite-difference batch changes.
+- The Colab notebook no longer pins the runtime and installs ORB into its own Python 3.12 environment on newer runtimes. The GUI follows Colab's light or dark theme, grows with the page, draws trajectory bonds per frame, and has a Cartoon toggle in Results.
+- The agent skills use date-and-sequence job names, describe success as the final TS and endpoint optimizations plus the requested outputs (IRC convergence is diagnostic), and point to `reaction_mode_source` when n_imag ≥ 2.
+
+### Fixed
+
+- Load results in the Colab GUI shows the viewer again; after an example was loaded it reported a changed input order instead. The energy plots follow the light or dark theme.
+
 ## [0.8.0] — 2026-12-06
 
 ### Breaking changes
