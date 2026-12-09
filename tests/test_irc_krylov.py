@@ -1,4 +1,4 @@
-"""The opt-in Krylov EulerPC predictor and corrector against the exact loops."""
+"""The Krylov EulerPC predictor and corrector (the default) against the exact loops."""
 
 from types import SimpleNamespace
 
@@ -88,13 +88,18 @@ def _predict(irc, grad, hessian, krylov, budget=500):
     return result, list(irc.messages)
 
 
-def test_switch_defaults_off(monkeypatch):
+def test_switch_defaults_on(monkeypatch):
+    """D975: Krylov is the default; PYSIS_IRC_KRYLOV=0 runs the exact loops."""
     monkeypatch.delenv("PYSIS_IRC_KRYLOV", raising=False)
     monkeypatch.delenv("PYSIS_IRC_KRYLOV_TOL", raising=False)
-    assert not _krylov.enabled()
-    assert _krylov.tolerance() == 1e-8
-    monkeypatch.setenv("PYSIS_IRC_KRYLOV", "1")
     assert _krylov.enabled()
+    assert _krylov.tolerance() == 1e-8
+    for value in ("0", "off", "false", "no", " OFF "):
+        monkeypatch.setenv("PYSIS_IRC_KRYLOV", value)
+        assert not _krylov.enabled()
+    for value in ("1", "on", "true", "yes"):
+        monkeypatch.setenv("PYSIS_IRC_KRYLOV", value)
+        assert _krylov.enabled()
 
 
 @pytest.mark.parametrize("device", DEVICES)
@@ -273,3 +278,40 @@ def test_irc_paths_match_exact_loops(tmp_path, monkeypatch, mode):
     for key in ("all_coords", "all_energies", "all_gradients"):
         np.testing.assert_allclose(getattr(krylov, key), getattr(exact, key), **KRYLOV)
     assert len(exact.all_coords) == len(krylov.all_coords) > 4
+
+
+@pytest.mark.parametrize("value", [None, "0"])
+def test_default_irc_takes_the_krylov_path(tmp_path, monkeypatch, value):
+    """Unset, every IRC step uses Krylov; ``PYSIS_IRC_KRYLOV=0`` never calls it."""
+    monkeypatch.setenv("PYSIS_BOFILL_CPU_OFFLOAD", "0")
+    monkeypatch.delenv("PYSIS_IRC_KRYLOV_TOL", raising=False)
+    if value is None:
+        monkeypatch.delenv("PYSIS_IRC_KRYLOV", raising=False)
+    else:
+        monkeypatch.setenv("PYSIS_IRC_KRYLOV", value)
+    results = {"predictor": [], "corrector": []}
+
+    def spy(name):
+        original = getattr(_krylov, name)
+
+        def wrapped(*args, **kwargs):
+            result = original(*args, **kwargs)
+            results[name].append(result is not None)
+            return result
+
+        monkeypatch.setattr(_krylov, name, wrapped)
+
+    spy("predictor")
+    spy("corrector")
+    geometry = Geometry(("H",), np.zeros(3), coord_type="cart")
+    geometry.set_calculator(_Potential())
+    irc = EulerPC(
+        geometry, out_dir=tmp_path, displ="length", max_cycles=3,
+        never_stop=True, max_pred_steps=40,
+    )
+    irc.run()
+    if value is None:
+        assert results["predictor"] and all(results["predictor"])
+        assert results["corrector"] and all(results["corrector"])
+    else:
+        assert results == {"predictor": [], "corrector": []}

@@ -3,7 +3,7 @@
 Set ``PYSIS_IRC_PROFILE=1`` to print one ``[irc-prof]`` line per IRC step
 with, for the predictor (``pred``) and the corrector (``corr``), the
 microsteps, the Hessian-vector products (``passes``), the integrations done
-by the opt-in Krylov path (``krylov``) and those it handed back to the exact
+by the Krylov path (``krylov``) and those it handed back to the exact
 loop (``fallbacks``), the wall time, and the
 synchronized time of the host-to-device copy (``h2d``), the product (``mv``)
 and the device-to-host copy (``d2h``) of the exact loops. Unset, every hook

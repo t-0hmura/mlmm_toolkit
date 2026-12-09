@@ -17,12 +17,12 @@ starting vectors, so they stay (up to truncation) in a Krylov space:
 
 The basis grows until the result changes by at most ``PYSIS_IRC_KRYLOV_TOL``
 (default 1e-8) relative to the largest coordinate change of the step; if it
-does not, or anything fails, the exact host loop runs instead. Each product
+does not, or anything fails, the exact loop runs instead. Each product
 is one matrix-vector product per column (on consumer GPUs a float64 product
 with a few columns is slower than the same number of matrix-vector
 products).
 
-``PYSIS_IRC_KRYLOV=1`` enables both; the default is off.
+Both are on by default (D975); ``PYSIS_IRC_KRYLOV=0`` runs the exact loops.
 """
 
 import os
@@ -38,8 +38,8 @@ _DROP = 1e-10
 
 
 def enabled():
-    value = os.environ.get("PYSIS_IRC_KRYLOV", "0").strip().lower()
-    return value in ("1", "on", "true", "yes")
+    value = os.environ.get("PYSIS_IRC_KRYLOV", "1").strip().lower()
+    return value not in ("0", "off", "false", "no")
 
 
 def tolerance():
