@@ -9,6 +9,8 @@ import numpy as np
 
 import torch
 
+from pysisyphus.irc import _irc_profile as _prof
+
 
 class _HessianHistory:
     """A snapshot represented by its current base minus subsequent updates."""
@@ -56,10 +58,15 @@ def taylor_grad(gradient, hessian, step):
 def _taylor_energy_and_gradient(energy, gradient, hessian, step):
     """Evaluate both derivatives using one Hessian-vector product."""
     if isinstance(hessian, (torch.Tensor, _HessianHistory)):
-        step_t = torch.as_tensor(step, dtype=hessian.dtype, device=hessian.device)
-        curvature = hessian @ step_t
-        quadratic = (step_t @ curvature).item()
-        curvature = curvature.cpu().numpy()
+        device = hessian.device
+        with _prof.timed("corr", "h2d", device):
+            step_t = torch.as_tensor(step, dtype=hessian.dtype, device=device)
+        with _prof.timed("corr", "mv", device, passes=1):
+            curvature = hessian @ step_t
+            quadratic = step_t @ curvature
+        with _prof.timed("corr", "d2h", device):
+            quadratic = quadratic.item()
+            curvature = curvature.cpu().numpy()
     else:
         curvature = hessian @ step
         quadratic = step @ curvature
