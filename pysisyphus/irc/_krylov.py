@@ -22,7 +22,7 @@ is one matrix-vector product per column (on consumer GPUs a float64 product
 with a few columns is slower than the same number of matrix-vector
 products).
 
-Both are on by default (D975); ``PYSIS_IRC_KRYLOV=0`` runs the exact loops.
+Both are on by default; ``PYSIS_IRC_KRYLOV=0`` runs the exact loops.
 """
 
 import os
