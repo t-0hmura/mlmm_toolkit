@@ -153,16 +153,18 @@ def test_window_two_keeps_existing_multistep_owner(make_case, monkeypatch):
     _unchanged_inputs(case)
 
 
-@pytest.mark.parametrize("backend", [
-    "numpy", "torch_cpu", pytest.param("torch_cuda", marks=pytest.mark.skipif(
-        not torch.cuda.is_available(), reason="CUDA required for device reuse",
-    )),
+@pytest.mark.parametrize(("backend", "change"), [
+    pytest.param(backend, change, marks=pytest.mark.skipif(
+        backend == "torch_cuda" and not torch.cuda.is_available(),
+        reason="CUDA required for device reuse",
+    ))
+    for backend in ("numpy", "torch_cpu", "torch_cuda")
+    for change in (None, "replaced", "modified")
+    # NumPy arrays carry no version counter; self.H is replaced, never mutated.
+    if not (backend == "numpy" and change == "modified")
 ])
-@pytest.mark.parametrize("change", [None, "replaced", "modified"])
 def test_ts_bfgs_reuses_step_eigensystem_bitwise(tmp_path, monkeypatch, backend, change):
     """The update after a step reuses that step's eigh(H) and stays bitwise identical."""
-    if backend == "numpy" and change == "modified":
-        pytest.skip("NumPy arrays carry no version counter; self.H is replaced, never mutated.")
     rng = np.random.default_rng(7)
     n = 12
     geom = Geometry(["H"] * (n // 3), rng.normal(size=n), coord_type="cart")

@@ -1008,7 +1008,10 @@ def test_colab_setup_operates_orb_and_uma_branches(
 
     def fake_run(argv, **_kwargs):
         calls.append([str(value) for value in argv])
-        return types.SimpleNamespace(stdout="GPU 0", stderr="", returncode=0)
+        # On Python 3.13 the ORB branch checks its Python 3.12 environment,
+        # whose import check prints the installed version.
+        stdout = "0.9.0\n" if argv[1:2] == ["-c"] else "GPU 0"
+        return types.SimpleNamespace(stdout=stdout, stderr="", returncode=0)
 
     fake_hf = types.ModuleType("huggingface_hub")
     fake_hf.login = lambda **kwargs: logins.append(("token", kwargs))
@@ -1034,7 +1037,8 @@ def test_colab_setup_operates_orb_and_uma_branches(
     joined = [" ".join(argv) for argv in calls]
     assert namespace["BACKEND"] == backend
     assert not any("mace-torch" in command for command in joined)
-    removes_fairchem = any("uninstall -y -q fairchem-core" in command for command in joined)
+    # pip in this runtime, or uv for the Python 3.12 environment of ORB on Python 3.13.
+    removes_fairchem = any("uninstall" in command and "fairchem-core" in command for command in joined)
     assert removes_fairchem is (backend == "orb")
     if backend == "orb":
         assert any("orb-models" in command for command in joined)

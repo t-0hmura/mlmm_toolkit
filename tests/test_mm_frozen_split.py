@@ -282,6 +282,8 @@ def test_microiteration_macro_and_micro_calls_reuse_the_frozen_part(tmp_path):
 
 def test_debug_variable_reports_misses_with_the_frozen_change(monkeypatch, capsys):
     monkeypatch.setenv("MLMM_DEBUG_FROZEN_SPLIT", "1")
+    # Keep the exit summary of the debug split out of the pytest process.
+    monkeypatch.setattr(mlmm_calc.atexit, "register", lambda *_args, **_kwargs: None)
     calc_full = hessianffCalculator(str(PARM7), threads=0)
     frozen = _frozen(calc_full.natom, seed=7)
     calc = hessianffCalculator(str(PARM7), threads=0, frozen_atoms=frozen)
