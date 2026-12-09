@@ -138,6 +138,40 @@ def _consume_mw_hessian_to_cartesian_active(
     return result
 
 
+# MLIP backends that keep no SCF guess, embedding, or work directory between calls.
+_SEED_REUSE_BACKENDS = frozenset({"uma", "orb", "mace", "aimnet2"})
+
+
+def _seed_hessian_calculator(calc: Any, calc_cfg: Dict[str, Any]) -> Optional[Any]:
+    """Return ``calc`` when it evaluates the seed Hessian like ``mlmm(**calc_cfg)``.
+
+    The IRC calculator has not evaluated anything yet. It matches a freshly
+    built one when ``set_calculator`` left the same freeze list the
+    constructor would build, it returns torch Hessians, its backend keeps no
+    state between calls, and the ML model runs on CUDA. On the CPU, UMA's
+    first prediction advances the torch generator its random edge rotations
+    draw from, so the first IRC step would differ in the last bits.
+    Otherwise ``None`` keeps a separate calculator for the seed.
+    """
+    core = getattr(calc, "core", None)
+    if core is None or getattr(calc, "out_hess_torch", None) is not True:
+        return None
+    if getattr(core, "backend_name", None) not in _SEED_REUSE_BACKENDS:
+        return None
+    shareable = getattr(core, "_can_cache_ml_high", None)
+    if not (callable(shareable) and shareable()):
+        return None
+    if getattr(getattr(core, "ml_device", None), "type", None) != "cuda":
+        return None
+    expected = list(calc_cfg.get("freeze_atoms") or [])
+    frozen_layer = list(getattr(core, "frozen_layer_indices", None) or [])
+    if frozen_layer:
+        expected = sorted(set(expected) | set(frozen_layer))
+    if list(getattr(core, "freeze_atoms", None) or []) != expected:
+        return None
+    return calc
+
+
 def _irc_output_path(eulerpc: EulerPC, filename: str) -> Path:
     """Resolve an engine-authored IRC filename, including normalized prefix."""
     return Path(eulerpc.get_path_for_fn(filename))
@@ -1050,6 +1084,7 @@ def cli(
                     calc_cfg,
                     _hess_dev,
                     refresh_geom_meta=True,
+                    calculator=_seed_hessian_calculator(calc, calc_cfg),
                 )
 
         # preserve the declared ordered active basis (ML + MovableMM).
