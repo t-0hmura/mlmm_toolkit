@@ -668,7 +668,6 @@ def _dump_terminal_hessian(path, geom, calc_kwargs: Dict[str, Any]) -> Optional[
 
 
 from mlmm.core.calc_eval import calc_energy as _calc_energy  # noqa: E402
-from mlmm.core.calc_eval import shared_energy_calculator  # noqa: E402
 from mlmm.core.flatten_line_search import extend_along_mode as _extend_along_mode  # noqa: E402
 
 
@@ -1461,17 +1460,8 @@ def _flatten_once_with_modes_for_geom(
         return False
 
     amp_bohr = float(flatten_amp_ang) / BOHR2ANG
-    # One calculator serves every probe when no energy can depend on an
-    # earlier call; otherwise each probe builds its own as before.
-    probe_calc = shared_energy_calculator(calc_kwargs, mlmm)
-
-    def _probe_energy() -> float:
-        if probe_calc is None:
-            return _calc_energy(geom, calc_kwargs)
-        return _calc_energy(geom, calc_kwargs, calc=probe_calc)
-
-    energy_ref = _probe_energy()
-    ls_calc = probe_calc
+    energy_ref = _calc_energy(geom, calc_kwargs)
+    ls_calc = None
 
     for idx in targets:
         mode_mw = _expand_mw_mode(modes[idx], len(masses_amu), active_atoms)
@@ -1490,10 +1480,10 @@ def _flatten_once_with_modes_for_geom(
         minus = ref - disp
 
         _set_cartesian_flatten_coords(geom, plus)
-        E_plus = _probe_energy()
+        E_plus = _calc_energy(geom, calc_kwargs)
 
         _set_cartesian_flatten_coords(geom, minus)
-        E_minus = _probe_energy()
+        E_minus = _calc_energy(geom, calc_kwargs)
 
         use_plus = E_plus <= E_minus
         _set_cartesian_flatten_coords(geom, plus if use_plus else minus)
@@ -1530,7 +1520,8 @@ def _flatten_once_with_modes_for_geom(
                 f"ΔE={energy_best - energy_ref:+.8f} Ha (trials {trial_txt})"
             )
 
-    probe_calc = ls_calc = None
+    if ls_calc is not None:
+        del ls_calc
 
     if torch.cuda.is_available():
         torch.cuda.empty_cache()
@@ -2423,17 +2414,9 @@ class HessianDimer:
             return False
 
         amp_bohr = self.flatten_amp_ang / BOHR2ANG
-        # One calculator serves every probe when no energy can depend on an
-        # earlier call; otherwise each probe builds its own as before.
-        probe_calc = shared_energy_calculator(self.calc_kwargs, mlmm)
-
-        def _probe_energy() -> float:
-            if probe_calc is None:
-                return _calc_energy(self.geom, self.calc_kwargs)
-            return _calc_energy(self.geom, self.calc_kwargs, calc=probe_calc)
 
         # Get reference energy
-        E_ref = _probe_energy()
+        E_ref = _calc_energy(self.geom, self.calc_kwargs)
 
         # Apply modes sequentially
         for idx in targets:
@@ -2452,10 +2435,10 @@ class HessianDimer:
             minus = ref - disp
 
             _set_cartesian_flatten_coords(self.geom, plus)
-            E_plus = _probe_energy()
+            E_plus = _calc_energy(self.geom, self.calc_kwargs)
 
             _set_cartesian_flatten_coords(self.geom, minus)
-            E_minus = _probe_energy()
+            E_minus = _calc_energy(self.geom, self.calc_kwargs)
 
             # Keep lower-energy side and continue from there
             use_plus = E_plus <= E_minus
@@ -2469,7 +2452,6 @@ class HessianDimer:
                 f"E_disp={E_keep:.8f} Ha ΔE={delta_e:+.8f} Ha"
             )
 
-        probe_calc = None
         _clear_cuda_cache()
         return True
 
@@ -4656,7 +4638,8 @@ def cli(
                 if use_microiter else {}
             )
             # The layer sets are read once (loading the shared ML evaluator on
-            # the microiteration path) and serve every basis check below.
+            # the microiteration path) for the checks before the optimization
+            # and the B-factor annotation.
             _tsopt_layer_sets = _collect_layer_atom_sets({**calc_cfg, **shared_ml_high})
             # Reject a final-analysis basis wider than the Hessian before the
             # optimization, as the Dimer path does.
@@ -4848,13 +4831,17 @@ def cli(
             )
 
             # Determine active atoms for frequency analysis based on --active-dof-mode.
+            # This check builds its own calculator on purpose: building a UMA
+            # predictor reseeds the torch generator its random edge rotations
+            # draw from, and the shared evaluator below continues from that
+            # state. Reusing the layer sets here would change the last bits of
+            # the terminal Hessian.
             active_atoms_freq = _resolve_validated_hessian_analysis_atoms(
                 calc_cfg,
                 len(geometry.atomic_numbers),
                 active_dof_mode,
                 freeze_atoms_final,
                 validate_coverage=_do_final_freq,
-                layer_sets=_tsopt_layer_sets,
             )
             n_atoms = len(geometry.atomic_numbers)
             requested_active_atoms = list(active_atoms_freq)
@@ -5539,9 +5526,8 @@ def cli(
                 click.echo(projection_block)
             # Restart branches share the Hessian cache. Evaluate the selected
             # final coordinates directly so an unselected branch cannot leak
-            # its cached energy into result.json. The fresh calculator reuses
-            # the already-loaded ML evaluator on the microiteration path.
-            _heavy_energy = _calc_energy(geometry, {**calc_cfg, **shared_ml_high})
+            # its cached energy into result.json.
+            _heavy_energy = _calc_energy(geometry, calc_cfg)
 
             if modes is not None:
                 del modes

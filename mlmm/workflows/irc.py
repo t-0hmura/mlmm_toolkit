@@ -32,7 +32,6 @@ from pysisyphus.helpers import geom_loader
 from pysisyphus.irc.EulerPC import EulerPC
 from mlmm.backends.mlmm_calc import mlmm
 from mlmm.workflows.freq import _torch_device, _calc_full_hessian_torch, _align_three_layer_hessian_targets
-from mlmm.core.calc_eval import energy_calc_is_stateless
 from mlmm.core.defaults import (
     BOND_KW,
     GEOM_KW_DEFAULT,
@@ -139,19 +138,30 @@ def _consume_mw_hessian_to_cartesian_active(
     return result
 
 
+# MLIP backends that keep no SCF guess, embedding, or work directory between calls.
+_SEED_REUSE_BACKENDS = frozenset({"uma", "orb", "mace", "aimnet2"})
+
+
 def _seed_hessian_calculator(calc: Any, calc_cfg: Dict[str, Any]) -> Optional[Any]:
     """Return ``calc`` when it evaluates the seed Hessian like ``mlmm(**calc_cfg)``.
 
     The IRC calculator has not evaluated anything yet. It matches a freshly
     built one when ``set_calculator`` left the same freeze list the
-    constructor would build, it returns torch Hessians, and its backend keeps
-    no state into the IRC steps. Otherwise ``None`` keeps a separate
-    calculator for the seed.
+    constructor would build, it returns torch Hessians, its backend keeps no
+    state between calls, and the ML model runs on CUDA. On the CPU, UMA's
+    first prediction advances the torch generator its random edge rotations
+    draw from, so the first IRC step would differ in the last bits.
+    Otherwise ``None`` keeps a separate calculator for the seed.
     """
     core = getattr(calc, "core", None)
     if core is None or getattr(calc, "out_hess_torch", None) is not True:
         return None
-    if not energy_calc_is_stateless(calc):
+    if getattr(core, "backend_name", None) not in _SEED_REUSE_BACKENDS:
+        return None
+    shareable = getattr(core, "_can_cache_ml_high", None)
+    if not (callable(shareable) and shareable()):
+        return None
+    if getattr(getattr(core, "ml_device", None), "type", None) != "cuda":
         return None
     expected = list(calc_cfg.get("freeze_atoms") or [])
     frozen_layer = list(getattr(core, "frozen_layer_indices", None) or [])

@@ -1,4 +1,12 @@
-"""One calculator per configuration wherever reusing it cannot change a value."""
+"""One calculator per configuration wherever reusing it cannot change a value.
+
+A UMA predictor reseeds the torch generator its random edge rotations draw
+from when it is built, and every prediction advances it. Reuse is kept only
+where no energy sees a different generator state than before: the freq layer
+probe, the tsopt layer reads before the optimization and the B-factor
+annotation, and the IRC seed Hessian on CUDA. The final tsopt energy, the
+check after the optimization and the flatten probes keep fresh calculators.
+"""
 
 from __future__ import annotations
 
@@ -120,10 +128,10 @@ def test_freq_builds_one_calculator(monkeypatch, tmp_path):
     assert built[0]["out_hess_torch"] is True
 
 
-# --- tsopt: the layer sets are read once --------------------------------------
+# --- tsopt: one layer read before the optimization, fresh ones after ---------
 
 
-def test_tsopt_reads_the_layer_sets_once(monkeypatch, tmp_path):
+def test_tsopt_layer_reads_and_final_energy(monkeypatch, tmp_path):
     layer_probes = []
     source, parm = tmp_path / "input.pdb", tmp_path / "input.parm7"
     source.write_text("Prepared-structure parsing is replaced at its boundary.\n")
@@ -164,32 +172,44 @@ def test_tsopt_reads_the_layer_sets_once(monkeypatch, tmp_path):
     ])
 
     assert result.exit_code == 0, (result.output, result.exception)
-    # Two basis checks used to build one layer probe each.
-    assert len(layer_probes) == 1
-    shared = layer_probes[0]["_ml_high_hessian_cache"]
-    # The final energy reuses the ML evaluator the layer probe loaded.
-    assert [cfg["_ml_high_hessian_cache"] for cfg in energy_cfgs] == [shared]
+    # The read before the optimization also serves read_hess and the B factors;
+    # the check after it builds its own calculator, as the reseed requires.
+    assert len(layer_probes) == 2
+    assert "_ml_high_hessian_cache" in layer_probes[0]
+    assert "_ml_high_hessian_cache" not in layer_probes[1]
+    # The final energy builds a fresh calculator with its own ML evaluator.
+    assert len(energy_cfgs) == 1
+    assert "_ml_high_hessian_cache" not in energy_cfgs[0]
     assert json.loads((out_dir / "result.json").read_text())["energy_hartree"] == -1.0
 
 
-# --- flatten: one probe calculator for stateless MLIP backends ----------------
+# --- flatten: one fresh calculator per probe energy ---------------------------
 
 
-def _run_flatten(monkeypatch, backend, *, shareable=True, line_search=False):
-    built = []
+def _flatten_calculator(monkeypatch, built, backend):
     calculator = _counting_calculator(
-        built, backend=backend, shareable=shareable,
+        built, backend=backend,
         energy=lambda coords: float(np.asarray(coords).reshape(-1)[4]) ** 2 * -1.0,
     )
     monkeypatch.setattr(calc_eval, "mlmm", calculator)
     monkeypatch.setattr(tsopt, "mlmm", calculator)
+
+
+def _flatten_modes():
     geom = Geometry(["C", "H"], np.array([0.0, 0.0, 0.0, 2.0, 0.0, 0.0]))
     modes = torch.zeros((2, 6), dtype=torch.float64)
     modes[0, 0] = 1.0
     modes[1, 4] = 1.0
+    return geom, np.array([12.011, 1.008]), np.array([-100.0, -40.0]), modes
+
+
+def _run_flatten(monkeypatch, backend, *, line_search=False):
+    built = []
+    _flatten_calculator(monkeypatch, built, backend)
+    geom, masses, freqs, modes = _flatten_modes()
     did = tsopt._flatten_once_with_modes_for_geom(
-        geom, np.array([12.011, 1.008]), {"backend": backend, "out_hess_torch": True},
-        np.array([-100.0, -40.0]), modes, 5.0, 0.10, 0.0, 1, 0,
+        geom, masses, {"backend": backend, "out_hess_torch": True},
+        freqs, modes, 5.0, 0.10, 0.0, 1, 0,
         reference_mode=modes[0].numpy(), line_search=line_search,
         line_search_max_amp_ang=0.3,
     )
@@ -198,36 +218,37 @@ def _run_flatten(monkeypatch, backend, *, shareable=True, line_search=False):
 
 
 @pytest.mark.parametrize("line_search", [False, True])
-def test_flatten_shares_one_mlip_calculator(monkeypatch, line_search):
-    shared, shared_coords = _run_flatten(monkeypatch, "uma", line_search=line_search)
-    fresh, fresh_coords = _run_flatten(monkeypatch, "dft", line_search=line_search)
+def test_flatten_builds_one_calculator_per_probe(monkeypatch, line_search):
+    mlip, mlip_coords = _run_flatten(monkeypatch, "uma", line_search=line_search)
+    dft, dft_coords = _run_flatten(monkeypatch, "dft", line_search=line_search)
 
-    assert len(shared) == 1
-    assert all(kw["out_hess_torch"] is False for kw in shared + fresh)
-    # Stateful backends keep one calculator per probe, as before.
-    assert len(fresh) == (4 if line_search else 3)
-    np.testing.assert_array_equal(shared_coords, fresh_coords)
+    # Reference, plus and minus energies (and the line-search trial).
+    assert len(mlip) == len(dft) == (4 if line_search else 3)
+    np.testing.assert_array_equal(mlip_coords, dft_coords)
 
 
-def test_flatten_keeps_fresh_calculators_when_the_backend_is_not_shareable(monkeypatch):
-    built, _ = _run_flatten(monkeypatch, "uma", shareable=False)
-    # The probe built to inspect the backend is dropped; each energy builds its own.
-    assert len(built) == 4
-
-
-def test_flatten_with_embedding_keeps_fresh_calculators():
-    assert calc_eval.shared_energy_calculator({"backend": "uma", "embedcharge": True}) is None
-    assert calc_eval.shared_energy_calculator({}) is None
-
-
-# --- irc: the seed Hessian uses the IRC calculator when it is identical -------
-
-
-def _irc_calculator(freeze, frozen_layer=(), backend="uma", out_hess_torch=True):
-    return SimpleNamespace(
-        out_hess_torch=out_hess_torch,
-        core=_Core(backend, True, freeze=freeze, frozen_layer=frozen_layer),
+def test_dimer_flatten_builds_one_calculator_per_probe(monkeypatch):
+    built = []
+    _flatten_calculator(monkeypatch, built, "uma")
+    geom, masses, freqs, modes = _flatten_modes()
+    runner = SimpleNamespace(
+        neg_freq_thresh_cm=5.0, flatten_sep_cutoff=0.0, root=0, flatten_k=1,
+        flatten_amp_ang=0.10, geom=geom, masses_amu=masses,
+        calc_kwargs={"backend": "uma", "out_hess_torch": True},
     )
+
+    assert tsopt.HessianDimer._flatten_once_with_modes(runner, freqs, modes) is True
+    assert len(built) == 3
+
+
+# --- irc: the seed Hessian uses the IRC calculator when it is identical on CUDA
+
+
+def _irc_calculator(freeze, frozen_layer=(), backend="uma", out_hess_torch=True,
+                    device="cuda:0", shareable=True):
+    core = _Core(backend, shareable, freeze=freeze, frozen_layer=frozen_layer)
+    core.ml_device = torch.device(device)
+    return SimpleNamespace(out_hess_torch=out_hess_torch, core=core)
 
 
 def test_irc_seed_reuses_an_identical_calculator():
@@ -244,8 +265,11 @@ def test_irc_seed_reuses_an_identical_calculator():
         (_irc_calculator([1, 3]), {"freeze_atoms": [3, 1]}),
         (_irc_calculator([1], out_hess_torch=False), {"freeze_atoms": [1]}),
         (_irc_calculator([1], backend="dft"), {"freeze_atoms": [1]}),
+        (_irc_calculator([1], shareable=False), {"freeze_atoms": [1]}),
+        # UMA's first prediction on the CPU advances the rotation generator.
+        (_irc_calculator([1], device="cpu"), {"freeze_atoms": [1]}),
     ],
-    ids=["freeze-differs", "order-differs", "numpy-hessian", "dft"],
+    ids=["freeze-differs", "order-differs", "numpy-hessian", "dft", "not-shareable", "cpu"],
 )
 def test_irc_seed_builds_its_own_calculator_otherwise(calc, cfg):
     assert irc._seed_hessian_calculator(calc, cfg) is None
