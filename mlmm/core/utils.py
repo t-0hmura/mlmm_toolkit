@@ -2509,10 +2509,46 @@ def _iter_plain_xyz_atoms(path: Path):
             yield ase_read(StringIO(header + comment + "".join(rows)), index=0, format="xyz")
 
 
+def xyz_frames_as_read(atoms, frames_ang):
+    """Return what reading back an XYZ trajectory written by this package gives.
+
+    Trajectory writers here format each coordinate with ``% .8f``; a reader
+    parses that text, so it sees each coordinate rounded through its eight-
+    decimal text.  This repeats that rounding in memory and returns
+    ``(symbols_by_frame, positions_by_frame)`` exactly as
+    :func:`convert_xyz_to_pdb` would read them from the file.  Returns
+    ``None`` when the symbols are not plain tokens; callers then convert the
+    written file instead.
+    """
+    from ase import Atoms
+
+    names = list(atoms)
+    if not all(isinstance(name, str) and name.split() == [name] for name in names):
+        return None
+    try:
+        symbols = Atoms(
+            symbols=[name.lower().capitalize() for name in names]
+        ).get_chemical_symbols()
+        positions_by_frame = []
+        for frame in frames_ang:
+            flat = np.asarray(frame, dtype=float).reshape(-1).tolist()
+            if len(flat) != 3 * len(names):
+                return None
+            text = ("% .8f " * len(flat)) % tuple(flat)
+            positions_by_frame.append(
+                np.array(list(map(float, text.split())), dtype=float).reshape(-1, 3)
+            )
+    except Exception:
+        return None
+    return [symbols] * len(positions_by_frame), positions_by_frame
+
+
 def convert_xyz_to_pdb(
     xyz_path: Path,
     ref_pdb_path: Path,
     out_pdb_path: Path,
+    *,
+    frames=None,
 ) -> None:
     """Overlay coordinates from *xyz_path* onto the topology of *ref_pdb_path* and write to *out_pdb_path*.
 
@@ -2526,14 +2562,23 @@ def convert_xyz_to_pdb(
     Every frame is validated before the destination, a CIF companion, or the
     coordinate-template registry is changed.  Publication replaces the exact
     destination path atomically.
+
+    *frames* may give ``(symbols_by_frame, positions_by_frame)`` exactly as
+    reading *xyz_path* would return them (see :func:`xyz_frames_as_read`);
+    the file is then not read back.
     """
-    traj = list(_iter_plain_xyz_atoms(xyz_path))
-    if not traj:
-        raise ValueError(f"No frames found in {xyz_path}.")
-    symbols = [frame.get_chemical_symbols() for frame in traj]
-    positions_by_frame = [
-        np.asarray(frame.get_positions(), dtype=float) for frame in traj
-    ]
+    if frames is None:
+        traj = list(_iter_plain_xyz_atoms(xyz_path))
+        if not traj:
+            raise ValueError(f"No frames found in {xyz_path}.")
+        symbols = [frame.get_chemical_symbols() for frame in traj]
+        positions_by_frame = [
+            np.asarray(frame.get_positions(), dtype=float) for frame in traj
+        ]
+    else:
+        symbols, positions_by_frame = frames
+        if not positions_by_frame:
+            raise ValueError(f"No frames found in {xyz_path}.")
     template = coordinate_template_for(ref_pdb_path)
     if template is not None:
         validate_coordinate_template_symbols(symbols, template)

@@ -84,6 +84,7 @@ from mlmm.core.utils import (
     append_xyz_trajectory as _append_xyz_trajectory,
     apply_layer_freeze_constraints,
     convert_xyz_to_pdb,
+    xyz_frames_as_read,
     set_convert_file_enabled,
     is_convert_file_enabled,
     load_yaml_dict,
@@ -121,6 +122,7 @@ from mlmm.workflows._microiteration import (
     describe_micro_stop,
     macro_progress_due,
     macro_calc_config as _macro_calc_config,
+    micro_relaxation_uses_cuda,
 )
 from mlmm.cli.common_options import (
     add_ml_layer_detection_options,
@@ -933,13 +935,26 @@ def _write_mode_trj_and_pdb(geom,
     mode /= np.linalg.norm(mode)
 
     # _trj.xyz (XYZ-like concatenation) — always write
+    frames = []
+    for i in range(n_frames):
+        phase = np.sin(2.0 * np.pi * i / n_frames)
+        frames.append(ref_ang + phase * amplitude_ang * mode)
+    as_read = xyz_frames_as_read(geom.atoms, frames)
     with out_trj.open("w", encoding="utf-8") as f:
-        for i in range(n_frames):
-            phase = np.sin(2.0 * np.pi * i / n_frames)
-            coords = ref_ang + phase * amplitude_ang * mode
-            f.write(f"{len(geom.atoms)}\n{comment} frame={i+1}/{n_frames}\n")
-            for sym, (x, y, z) in zip(geom.atoms, coords):
-                f.write(f"{sym:2s} {x: .8f} {y: .8f} {z: .8f}\n")
+        if as_read is None:
+            for i, coords in enumerate(frames):
+                f.write(f"{len(geom.atoms)}\n{comment} frame={i+1}/{n_frames}\n")
+                for sym, (x, y, z) in zip(geom.atoms, coords):
+                    f.write(f"{sym:2s} {x: .8f} {y: .8f} {z: .8f}\n")
+        else:
+            # One formatting call per frame; the rows are the same text.
+            row_fmt = "%-2s % .8f % .8f % .8f\n" * len(geom.atoms)
+            for i, coords in enumerate(frames):
+                values = []
+                for sym, (x, y, z) in zip(geom.atoms, coords.tolist()):
+                    values += (sym, x, y, z)
+                f.write(f"{len(geom.atoms)}\n{comment} frame={i+1}/{n_frames}\n")
+                f.write(row_fmt % tuple(values))
 
     if not is_convert_file_enabled():
         return
@@ -947,7 +962,8 @@ def _write_mode_trj_and_pdb(geom,
     # .pdb — use ref_pdb template when available
     if ref_pdb is not None and ref_pdb.suffix.lower() == ".pdb":
         try:
-            convert_xyz_to_pdb(out_trj, ref_pdb, out_pdb)
+            # The frames are passed as the converter would read them back.
+            convert_xyz_to_pdb(out_trj, ref_pdb, out_pdb, frames=as_read)
             return
         except Exception as exc:
             click.echo(
@@ -2984,6 +3000,10 @@ def _run_microiter_tsopt(
     macro_calc_cfg = _macro_calc_config(calc_cfg, partition)
     macro_calc = mlmm(**macro_calc_cfg)
     mm_calc = mlmm_mm_only(macro_calc.core, freeze_atoms=micro_freeze)
+    # A CPU MM backend leaves nothing of the micro steps in the CUDA cache;
+    # clearing it after every micro relaxation only makes the next ML step
+    # allocate again. The stage-end cleanup still releases the cache.
+    micro_clears_cuda_cache = micro_relaxation_uses_cuda(mm_calc)
     if hess_device is not None:
         macro_calc = HessianDeviceCalculator(macro_calc, hess_device)
     # Full-constraint calculator restored on the normal exit path . Built
@@ -3033,7 +3053,8 @@ def _run_microiter_tsopt(
             describe_micro_stop(outcome, _micro_opt) if outcome.converged is not True else None
         )
         del _micro_opt
-        _clear_cuda_cache()
+        if micro_clears_cuda_cache:
+            _clear_cuda_cache()
         micro_attempts.append(outcome)
         micro_cycles_total += _micro_steps
         if outcome.converged is True and not full_criteria:
