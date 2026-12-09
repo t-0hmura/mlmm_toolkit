@@ -151,3 +151,57 @@ def test_window_two_keeps_existing_multistep_owner(make_case, monkeypatch):
     np.testing.assert_array_equal(np.column_stack(case.opt._sy_buffer_Y), Y)
     assert "Did MS-TS-BFGS Hessian update (window=2)." in case.logs
     _unchanged_inputs(case)
+
+
+@pytest.mark.parametrize("backend", [
+    "numpy", "torch_cpu", pytest.param("torch_cuda", marks=pytest.mark.skipif(
+        not torch.cuda.is_available(), reason="CUDA required for device reuse",
+    )),
+])
+@pytest.mark.parametrize("change", [None, "replaced", "modified"])
+def test_ts_bfgs_reuses_step_eigensystem_bitwise(tmp_path, monkeypatch, backend, change):
+    """The update after a step reuses that step's eigh(H) and stays bitwise identical."""
+    if backend == "numpy" and change == "modified":
+        pytest.skip("NumPy arrays carry no version counter; self.H is replaced, never mutated.")
+    rng = np.random.default_rng(7)
+    n = 12
+    geom = Geometry(["H"] * (n // 3), rng.normal(size=n), coord_type="cart")
+    geom.set_calculator(SimpleNamespace(
+        get_energy=_forbidden, get_forces=_forbidden, get_hessian=_forbidden,
+    ))
+    opt = RFOptimizer(
+        geom, hessian_init="unit", hessian_update="ts_bfgs", hessian_recalc=500,
+        trust_radius=.1, trust_min=1e-4, trust_max=.1, thresh="baker",
+        dump=False, out_dir=tmp_path,
+    )
+    matrix = rng.normal(size=(n, n))
+    H = (matrix + matrix.T) / 2
+    if backend != "numpy":
+        device = "cuda" if backend == "torch_cuda" else "cpu"
+        H = torch.as_tensor(H, dtype=torch.float64, device=device)
+    step, gradient_change = rng.normal(size=n) * .05, rng.normal(size=n) * .02
+    opt.H = H
+    opt.steps = [step.copy()]; opt.forces = [np.zeros(n), -gradient_change]
+    opt.cur_cycle = 1; opt.hessian_recalc_in = 500
+    opt.log = lambda *_: None
+    expected_delta, _ = hessian_updates.ts_bfgs_update(H, step, gradient_change)
+    expected = H + expected_delta
+
+    opt._hessian_system(np.zeros(n))
+    if change == "replaced":
+        opt.H = H.clone() if isinstance(H, torch.Tensor) else H.copy()
+    elif change == "modified":
+        H.mul_(1.)
+    calls = []
+    xp = torch if isinstance(H, torch.Tensor) else np
+    eigh = xp.linalg.eigh
+    monkeypatch.setattr(xp.linalg, "eigh", lambda *a, **k: calls.append(1) or eigh(*a, **k))
+
+    opt.update_hessian()
+
+    assert len(calls) == (0 if change is None else 1)
+    if isinstance(H, torch.Tensor):
+        assert opt.H.device == H.device and torch.equal(opt.H, expected)
+    else:
+        np.testing.assert_array_equal(opt.H, expected)
+    assert opt._update_eigensystem is None

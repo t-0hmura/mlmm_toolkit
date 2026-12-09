@@ -351,15 +351,18 @@ def _ts_update_inputs(H, dx, dg):
     return xp, H, dx, dg
 
 
-def ts_bfgs_update(H, dx, dg):
-    """As described in [7]"""
+def ts_bfgs_update(H, dx, dg, *, eigensystem=None):
+    """As described in [7]
+
+    ``eigensystem`` may pass ``eigh(H)`` already computed for this exact H.
+    """
     xp, H, dx, dg = _ts_update_inputs(H, dx, dg)
     j = dg - H @ dx
     if not bool(dx.any()) or not bool(j.any()):
         return xp.zeros_like(H), "TS-BFGS"
     jdx = j.T @ dx
     # Diagonalize Hessian, to construct positive definite version of it
-    w, v = xp.linalg.eigh(H)
+    w, v = xp.linalg.eigh(H) if eigensystem is None else eigensystem
     Hdx = xp.abs(w) * v @ (v.T @ dx)
     del w, v
     # s.T M s = (s.T y)**2 + (s.T |H| s)**2. Scale these

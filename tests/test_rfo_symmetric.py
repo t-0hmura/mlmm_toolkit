@@ -97,8 +97,11 @@ def test_overlap_uses_backmapped_normalized_vectors(backend):
             prev_eigvec=array(previous, backend), alpha=alpha,
         )
         assert float(result[1]) == pytest.approx(roots[selected], rel=1e-10, abs=1e-12)
-        assert opt.solve_rfo_secular(lam, gradient, alpha,
-                                    prev_eigvec=array(previous, backend)) is None
+        # The secular solver finds every root and follows the same one.
+        secular = opt.solve_rfo_secular(lam, gradient, alpha,
+                                        prev_eigvec=array(previous, backend))
+        assert float(secular[1]) == pytest.approx(roots[selected], rel=1e-10, abs=1e-12)
+        np.testing.assert_allclose(numpy(secular[0]), numpy(result[0]), rtol=1e-10, atol=1e-14)
 
 
 @pytest.mark.parametrize("backend", BACKENDS)
@@ -158,15 +161,24 @@ def test_dense_solver_does_not_use_general_eig(monkeypatch):
         opt.solve_rfo(np.eye(2))
 
 
-def test_near_pole_secular_failure_has_dense_solution():
+def test_near_pole_secular_matches_dense_solution():
     opt = optimizer()
     lam, gradient = np.array([-1.0]), np.array([1e-5])
-    assert opt.solve_rfo_secular(lam, gradient, 4.0) is None
     step, root, _, vector = opt.solve_rfo(
         opt.get_augmented_hessian(lam, gradient, 4.0), alpha=4.0)
     assert np.isfinite(step).all()
     np.testing.assert_allclose(original_matrix(lam, gradient, 4.0) @ vector,
                                root * vector, atol=1e-15)
+    # The root is kept relative to its pole, so the near-pole step is exact
+    # to working precision; the dense step agrees to its own eigenvalue error.
+    secular_step, secular_root, _, secular_vector = opt.solve_rfo_secular(lam, gradient, 4.0)
+    np.testing.assert_allclose(secular_step, step, rtol=1e-6)
+    assert secular_root == pytest.approx(float(root), rel=1e-14)
+    np.testing.assert_allclose(original_matrix(lam, gradient, 4.0) @ secular_vector,
+                               secular_root * secular_vector, atol=1e-15)
+    assert abs(lam[0] * secular_step[0] + gradient[0] - 4.0 * secular_root * secular_step[0]) <= (
+        1e-14 * abs(lam[0] * secular_step[0])
+    )
 
 
 @pytest.mark.parametrize("cycles", [0, 25])
