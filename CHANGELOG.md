@@ -6,6 +6,14 @@ The format follows [Keep a Changelog](https://keepachangelog.com/).
 
 ## [Unreleased]
 
+## [0.9.1] — 2026-12-11
+
+### Fixed
+
+- Previously, `extract`, `all` and the other commands renumbered the residues in the output PDB (including `ml_region.pdb`) from 1 in chain A when the input PDB had alternate locations (altLoc), so TRP 143 of 3BWM became TRP 142. The input is now read as `fix-altloc` writes it, so the output PDB keeps the input's chain IDs and residue numbers, and the extra `.cif` file is no longer written.
+- `--model-pdb` failed with "absent from the input PDB" for mmCIF input and for PDB input with alternate locations unless the residues were numbered consecutively from 1 in chain A. It now accepts an ML-region PDB with the input's residue numbers.
+- Previously, when the residue added before a selected proline or hydroxyproline was itself a proline or hydroxyproline, `extract` did not add the residue before it, so the model was cut at its ring N. That residue is now added.
+
 ## [0.9.0] — 2026-12-10
 
 ### Breaking changes
