@@ -6,6 +6,7 @@ import logging
 import math
 import os
 import re
+import shutil
 import sys
 import time
 import tempfile
@@ -25,8 +26,9 @@ from pysisyphus.helpers import geom_loader
 from pysisyphus.constants import ANG2BOHR
 
 from mlmm.domain.add_elem_info import guess_element
-from mlmm.core.output import _TAG_AWARE_MARKER, emit, mlip_model_label
+from mlmm.core.output import _TAG_AWARE_MARKER, emit, format_elapsed, mlip_model_label
 from mlmm.core.result_commit import commit_payloads
+from mlmm.io.pdb_fix import clean_pdb_file, has_altloc
 from mlmm.io.structure_formats import (
     CIF_SUFFIXES,
     CoordinateTemplate,
@@ -1227,15 +1229,6 @@ DRY_RUN_COMPLETE_MESSAGE = (
 def emit_dry_run_complete() -> None:
     """Emit the canonical successful dry-run footer."""
     emit(DRY_RUN_COMPLETE_MESSAGE, narrative=True)
-
-
-def format_elapsed(prefix: str, start_time: float, end_time: Optional[float] = None) -> str:
-    """Return a formatted elapsed-time string with the provided ``prefix`` label."""
-    finish = end_time if end_time is not None else time.perf_counter()
-    elapsed = max(0.0, finish - start_time)
-    hours, rem = divmod(elapsed, 3600)
-    minutes, seconds = divmod(rem, 60)
-    return f"{prefix}: {int(hours):02d}:{int(minutes):02d}:{seconds:06.3f}"
 
 
 def normalize_freeze_atoms(raw: Any) -> List[int]:
@@ -2849,6 +2842,53 @@ class PreparedInputStructure:
             pass
 
 
+def _count_atom_records(path: Path) -> int:
+    with open(path, "r", encoding="utf-8", errors="ignore") as handle:
+        return sum(1 for line in handle if line.startswith(("ATOM  ", "HETATM")))
+
+
+def _prepare_altloc_pdb(
+    path: Path, *, preserve_duplicate_names: bool = False
+) -> PreparedInputStructure:
+    """Resolve the alternate locations of a PDB as ``fix-altloc`` does.
+
+    The resolved copy keeps the input's chain IDs, residue numbers and atom
+    lines, so it is read like any PDB; it is reindexed only when it also needs
+    normalization for another reason (several MODELs, numbers beyond the PDB
+    columns, duplicate atom names).
+    """
+    tmp_dir = Path(tempfile.mkdtemp(prefix="mlmm_altloc_"))
+    resolved = tmp_dir / path.name
+    try:
+        clean_pdb_file(path, resolved)
+    except Exception:
+        shutil.rmtree(tmp_dir, ignore_errors=True)
+        raise
+    removed = _count_atom_records(path) - _count_atom_records(resolved)
+    if removed:
+        logger.warning(
+            "PDB input %s contained alternate locations; retained one coherent "
+            "conformer per residue and removed %d atom record(s).",
+            path,
+            removed,
+        )
+    if pdb_requires_normalization(resolved, preserve_duplicate_names=preserve_duplicate_names):
+        internal, structure_template, norm_dir = normalize_structure_to_pdb(resolved)
+        return PreparedInputStructure(
+            source_path=internal,
+            geom_path=internal,
+            original_path=path.resolve(),
+            structure_template=structure_template,
+            _normalized_structures=[(internal, norm_dir), (resolved, tmp_dir)],
+        )
+    return PreparedInputStructure(
+        source_path=resolved,
+        geom_path=resolved,
+        original_path=path.resolve(),
+        _normalized_structures=[(resolved, tmp_dir)],
+    )
+
+
 def prepare_input_structure(
     path: Path, *, preserve_duplicate_names: bool = False
 ) -> PreparedInputStructure:
@@ -2862,6 +2902,8 @@ def prepare_input_structure(
             original_path=registered_template.source_path,
             structure_template=registered_template,
         )
+    if path.suffix.lower() == ".pdb" and has_altloc(path):
+        return _prepare_altloc_pdb(path, preserve_duplicate_names=preserve_duplicate_names)
     if is_cif_path(path) or (
         path.suffix.lower() == ".pdb"
         and pdb_requires_normalization(path, preserve_duplicate_names=preserve_duplicate_names)

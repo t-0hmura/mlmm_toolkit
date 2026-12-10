@@ -3,7 +3,8 @@
 from __future__ import annotations
 
 import re
-from typing import Any
+import time
+from typing import Any, Optional
 
 import click
 
@@ -82,3 +83,12 @@ def emit(
         raw_path=raw_path,
         **kwargs,
     )
+
+
+def format_elapsed(prefix: str, start_time: float, end_time: Optional[float] = None) -> str:
+    """Return a formatted elapsed-time string with the provided ``prefix`` label."""
+    finish = end_time if end_time is not None else time.perf_counter()
+    elapsed = max(0.0, finish - start_time)
+    hours, rem = divmod(elapsed, 3600)
+    minutes, seconds = divmod(rem, 60)
+    return f"{prefix}: {int(hours):02d}:{int(minutes):02d}:{seconds:06.3f}"

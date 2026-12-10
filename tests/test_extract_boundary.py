@@ -530,3 +530,162 @@ def test_full_structure_charge_counts_pro_termini(tmp_path, layout, drop, charge
         assert derived == charge
     finally:
         prepared.cleanup()
+
+
+def _write_numbered_peptide(path, *, altloc, two_chains=False):
+    """
+    The peptide numbered from 2, optionally with LYS 6 NZ in two alternate locations.
+    With *two_chains*, a chain-B water and then a chain-A water, both next to
+    LYS 6 NZ, follow the peptide, so that chain A appears twice in the file.
+    """
+    lines = []
+    serial = 0
+    nz = None
+    for row in _PEPTIDE.splitlines():
+        resseq, resname, name, x, y, z = row.split()
+        xyz = (float(x), float(y), float(z))
+        serial += 1
+        line = _atom_line("ATOM", serial, name, resname, int(resseq) + 1, xyz, name[0])
+        if int(resseq) == 5 and name == "NZ":
+            nz = xyz
+        if altloc and int(resseq) == 5 and name == "NZ":
+            serial += 1
+            other = _atom_line("ATOM", serial, name, resname, 6, (xyz[0] + 0.5, xyz[1], xyz[2]), "N")
+            lines.append(line[:16] + "A" + line[17:54] + f"{0.60:>6.2f}" + line[60:])
+            lines.append(other[:16] + "B" + other[17:54] + f"{0.40:>6.2f}" + other[60:])
+            continue
+        lines.append(line)
+    lines.append("TER\n")
+    if two_chains:
+        water_b = _atom_line("HETATM", serial + 1, "O", "HOH", 401, (nz[0], nz[1] + 2.5, nz[2]), "O")
+        lines.append(water_b[:21] + "B" + water_b[22:])
+    lines.append(_atom_line("HETATM", serial + 2, "C1", "LIG", 200, (40.0, 40.0, 40.0), "C"))
+    if two_chains:
+        lines.append(_atom_line("HETATM", serial + 3, "O", "HOH", 301, (nz[0], nz[1] - 2.5, nz[2]), "O"))
+    path.write_text("".join(lines) + "END\n", encoding="utf-8")
+
+
+def _model_atoms(path):
+    """Atom name, residue name, chain, residue number and coordinates of each written atom."""
+    return [
+        line[12:54]
+        for line in path.read_text(encoding="utf-8").splitlines()
+        if line.startswith(("ATOM", "HETATM"))
+    ]
+
+
+@pytest.mark.parametrize("layout", ["single", "per_file", "multi_model"])
+def test_altloc_input_keeps_its_residue_numbers(tmp_path, layout):
+    from mlmm.io.structure_formats import pdb_requires_normalization
+    from mlmm.workflows.extract import extract_api
+
+    n_inputs = 1 if layout == "single" else 2
+    models = {}
+    for altloc in (False, True):
+        sources = [tmp_path / f"in_{altloc}_{index}.pdb" for index in range(n_inputs)]
+        for source in sources:
+            _write_numbered_peptide(source, altloc=altloc)
+        n_outputs = 1 if layout == "multi_model" else n_inputs
+        outputs = [tmp_path / f"out_{altloc}_{index}.pdb" for index in range(n_outputs)]
+        extract_api(
+            [str(path) for path in sources],
+            output=[str(path) for path in outputs],
+            center="A:LYS:6",
+            radius=2.6,
+        )
+        models[altloc] = [_model_atoms(path) for path in outputs]
+        for path in outputs:
+            assert not path.with_suffix(".cif").exists()
+            if layout != "multi_model":  # several MODELs are always bridged
+                assert not pdb_requires_normalization(path)
+    # Same residue numbers (from 2, LYS 6 kept) and coordinates with and without altloc.
+    assert models[True] == models[False]
+    assert any(" LYS A   6" in atom for atom in models[True][0])
+
+
+def test_altloc_input_keeps_its_chains_in_blocks(tmp_path):
+    from mlmm.workflows.extract import extract_api
+
+    models = {}
+    for altloc in (False, True):
+        source = tmp_path / f"in_{altloc}.pdb"
+        output = tmp_path / f"out_{altloc}.pdb"
+        _write_numbered_peptide(source, altloc=altloc, two_chains=True)
+        extract_api([str(source)], output=[str(output)], center="A:LYS:6", radius=2.6)
+        models[altloc] = _model_atoms(output)
+        assert not output.with_suffix(".cif").exists()
+    # The same atoms in the same order as without altloc: chain A (with its water), then chain B.
+    assert models[True] == models[False]
+    chains = [atom[9] for atom in models[True] if atom[5:8] != "LKH"]
+    assert chains == sorted(chains) and set(chains) == {"A", "B"}
+    assert any("HOH A 301" in atom for atom in models[True])
+    assert any("HOH B 401" in atom for atom in models[True])
+
+
+def test_ml_region_from_altloc_input_reaches_the_calculator(tmp_path):
+    """An ML region extracted from an altloc PDB keeps the input's IDs and resolves in both layers."""
+    from mlmm.core.utils import _resolve_model_indices_for_layer_filter, prepare_input_structure
+    from mlmm.io.pdb_indexing import resolve_mlmm_atoms
+    from mlmm.workflows.extract import extract_api
+
+    source = tmp_path / "in.pdb"
+    pocket = tmp_path / "pocket.pdb"
+    _write_numbered_peptide(source, altloc=True, two_chains=True)
+    prepared = prepare_input_structure(source)
+    try:
+        full = prepared.source_path
+        assert prepared.structure_template is None
+        extract_api([str(full)], output=[str(pocket)], center="A:LYS:6", radius=2.6)
+        assert any(" LYS A   6" in atom for atom in _model_atoms(pocket))
+        # The ML region lists the pocket atoms (matched by their input IDs) in full-system order.
+        def atom_id(line):
+            return line[12:16].strip(), line[17:27]
+
+        kept = {
+            atom_id(line)
+            for line in pocket.read_text(encoding="utf-8").splitlines()
+            if line.startswith(("ATOM", "HETATM")) and line[17:20] != "LKH"
+        }
+        lines = [
+            line
+            for line in full.read_text(encoding="utf-8").splitlines(keepends=True)
+            if line.startswith(("ATOM", "HETATM")) and atom_id(line) in kept
+        ]
+        assert len(lines) == len(kept)
+        model = tmp_path / "ml_region.pdb"
+        model.write_text("".join(lines) + "END\n", encoding="utf-8")
+        indices = _resolve_model_indices_for_layer_filter(full, model)
+        resolved = resolve_mlmm_atoms(full, model, manual_links=[])
+        # The layer filter and the calculator select the same atoms.
+        assert len(indices) == len(lines)
+        assert [index + 1 for index in indices] == list(resolved.model_indices)
+    finally:
+        prepared.cleanup()
+
+
+@pytest.mark.parametrize("labels", ["A_and_B", "A_only"])
+def test_altloc_pdb_is_prepared_like_fix_altloc(tmp_path, labels):
+    """Every command reads an altloc PDB as fix-altloc writes it: input IDs, blank altloc column."""
+    from mlmm.core.utils import prepare_input_structure
+    from mlmm.io.pdb_fix import clean_pdb_file
+
+    source = tmp_path / "in.pdb"
+    _write_numbered_peptide(source, altloc=True, two_chains=True)
+    if labels == "A_only":
+        lines = source.read_text(encoding="utf-8").splitlines(keepends=True)
+        source.write_text(
+            "".join(line for line in lines if not (line.startswith("ATOM") and line[16] == "B")),
+            encoding="utf-8",
+        )
+    cleaned = tmp_path / "cleaned.pdb"
+    clean_pdb_file(source, cleaned)
+    prepared = prepare_input_structure(source)
+    try:
+        assert prepared.structure_template is None
+        atoms = _model_atoms(prepared.geom_path)
+        assert atoms == _model_atoms(cleaned)
+        assert all(atom[4] == " " for atom in atoms)
+        assert any(" LYS A   6" in atom for atom in atoms)
+    finally:
+        prepared.cleanup()
+    assert not prepared.geom_path.exists()

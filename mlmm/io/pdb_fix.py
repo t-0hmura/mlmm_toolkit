@@ -473,8 +473,7 @@ def cli(
 ) -> None:
     time_start = time.perf_counter()
     _run_fix_altloc(input_path, out, recursive, inplace, overwrite, force)
-    from mlmm.core.output import emit
-    from mlmm.core.utils import format_elapsed
+    from mlmm.core.output import emit, format_elapsed
 
     emit(
         format_elapsed("[time] Elapsed Time for Fix AltLoc", time_start),
