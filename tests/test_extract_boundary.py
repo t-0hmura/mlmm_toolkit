@@ -740,3 +740,35 @@ def test_altloc_pdb_is_prepared_like_fix_altloc(tmp_path, labels):
     finally:
         prepared.cleanup()
     assert not prepared.geom_path.exists()
+
+
+def test_proline_after_proline_keeps_its_preceding_residue(tmp_path):
+    """PRO 4 is selected; the added PRO 3 also brings ALA 2, so its ring N stays bonded."""
+    from mlmm.workflows.extract import extract_api
+
+    rows = []
+    pos = {}
+    for row in _PEPTIDE.splitlines():
+        resseq, resname, name, x, y, z = row.split()
+        resseq = int(resseq)
+        if resseq == 3 and name == "H":
+            continue
+        if resseq == 3:
+            resname = "PRO"
+        xyz = (float(x), float(y), float(z))
+        if resseq == 4 and name in ("CA", "CG"):
+            pos[name] = xyz
+        rows.append((resseq, resname, name, xyz))
+    lines = [
+        _atom_line("ATOM", serial, name, resname, resseq, xyz, name[0])
+        for serial, (resseq, resname, name, xyz) in enumerate(rows, 1)
+    ]
+    ligand = tuple(pos["CG"][i] + 1.5 * (pos["CG"][i] - pos["CA"][i]) for i in range(3))
+    lines.append(_atom_line("HETATM", len(rows) + 1, "C1", "LIG", 200, ligand, "C"))
+    source = tmp_path / "pro_pro.pdb"
+    output = tmp_path / "out.pdb"
+    source.write_text("".join(lines) + "END\n", encoding="utf-8")
+    extract_api([str(source)], output=[str(output)], center="A:LIG:200", radius=3.2)
+    atoms = _model_atoms(output)
+    assert any(" PRO A   3" in atom for atom in atoms)
+    assert any(" C   ALA A   2" in atom for atom in atoms)

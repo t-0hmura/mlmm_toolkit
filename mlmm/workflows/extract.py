@@ -952,9 +952,12 @@ def augment_proline_prev_neighbor(structure, selected_ids: Set[Tuple], *, amino_
     Notes
     -----
     Uses peptide adjacency (C–N ≤ 1.9 Å) to avoid crossing TER boundaries.
+    An added residue that is itself PRO/HYP gets its own preceding residue.
     """
     added = 0
-    for fid in list(selected_ids):
+    pending = list(selected_ids)
+    while pending:
+        fid = pending.pop()
         model_id, chain_id, res_id = fid[1], fid[2], fid[3]
         res: PDB.Residue.Residue = structure[model_id][chain_id].child_dict[res_id]
         if standard_resname(res) not in {"PRO", "HYP"}:
@@ -978,6 +981,7 @@ def augment_proline_prev_neighbor(structure, selected_ids: Set[Tuple], *, amino_
         prev_fid = prev_res.get_full_id()
         if prev_fid not in selected_ids:
             selected_ids.add(prev_fid)
+            pending.append(prev_fid)
             added += 1
     if added:
         _echo_info("[extract] Added %d N-side neighbor residues for PRO/HYP (TER-aware).", added)
