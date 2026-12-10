@@ -663,6 +663,57 @@ def test_ml_region_from_altloc_input_reaches_the_calculator(tmp_path):
         prepared.cleanup()
 
 
+def test_ml_region_from_cif_input_reaches_the_calculator(tmp_path):
+    """An ML-region PDB with the mmCIF input's IDs resolves in the layer filter and the calculator."""
+    from Bio.PDB import MMCIFIO, PDBParser
+    from mlmm.core.utils import (
+        _resolve_model_indices_for_layer_filter,
+        prepare_input_structure,
+        resolve_ml_layer_assignment,
+    )
+    from mlmm.io.pdb_indexing import resolve_mlmm_atoms
+
+    pdb = tmp_path / "in.pdb"
+    _write_numbered_peptide(pdb, altloc=False)
+    source = tmp_path / "in.cif"
+    io = MMCIFIO()
+    io.set_structure(PDBParser(QUIET=True).get_structure("pep", str(pdb)))
+    io.save(str(source))
+    prepared = prepare_input_structure(source)
+    try:
+        full = prepared.source_path
+        assert prepared.structure_template is not None
+        # The internal PDB is renumbered from 1; the ML region keeps the input's numbers.
+        assert not any(" LYS A   6" in atom for atom in _model_atoms(full))
+        lines = [
+            line
+            for line in pdb.read_text(encoding="utf-8").splitlines(keepends=True)
+            if line.startswith(("ATOM", "HETATM")) and line[17:26] in ("LYS A   6", "LIG A 200")
+        ]
+        model = tmp_path / "ml_region.pdb"
+        model.write_text("".join(lines) + "END\n", encoding="utf-8")
+        indices = _resolve_model_indices_for_layer_filter(full, model)
+        calc_cfg = {}
+        calc_model, _ = resolve_ml_layer_assignment(
+            source_path=full,
+            out_dir_path=tmp_path / "out",
+            model_pdb=model,
+            model_indices=None,
+            detect_layer=False,
+            hess_cutoff=None,
+            movable_cutoff=None,
+            calc_cfg=calc_cfg,
+            protected_inputs=[],
+        )
+        assert calc_cfg["model_pdb"] == str(calc_model)
+        resolved = resolve_mlmm_atoms(full, calc_model, manual_links=[])
+        # The layer filter and the calculator select the same atoms.
+        assert len(indices) == len(lines)
+        assert [index + 1 for index in indices] == list(resolved.model_indices)
+    finally:
+        prepared.cleanup()
+
+
 @pytest.mark.parametrize("labels", ["A_and_B", "A_only"])
 def test_altloc_pdb_is_prepared_like_fix_altloc(tmp_path, labels):
     """Every command reads an altloc PDB as fix-altloc writes it: input IDs, blank altloc column."""

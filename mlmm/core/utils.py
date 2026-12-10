@@ -3464,6 +3464,15 @@ def resolve_ml_layer_assignment(
                     layer_source_pdb,
                     model_pdb_path,
                 )
+                if coordinate_template_for(layer_source_pdb) is not None:
+                    # The model PDB uses the input's own identifiers; the
+                    # calculator reads the internal PDB renumbered from 1.
+                    model_pdb_path = build_model_pdb_from_indices(
+                        layer_source_pdb,
+                        out_dir_path,
+                        explicit_model_indices,
+                        label="model_pdb",
+                    )
             except Exception as e:
                 raise _click.ClickException(str(e)) from e
         else:
