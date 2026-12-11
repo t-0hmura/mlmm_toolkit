@@ -24,7 +24,7 @@ from mlmm.core.defaults import (
 )
 from mlmm.core.utils import prepare_input_structure
 from mlmm.domain.spatial import within_distance_cutoff
-from mlmm.io.pdb_indexing import reject_ambiguous_model_atom
+from mlmm.io.pdb_indexing import has_internal_model_ids, reject_ambiguous_model_atom
 from mlmm.io.structure_formats import (
     coordinate_template_for,
     register_output_template_and_write_cif,
@@ -188,7 +188,7 @@ def _get_ml_indices_from_model_pdb(
         else None
     )
     model_template = coordinate_template_for(model_pdb_path)
-    if input_template is not None or model_template is not None:
+    if (input_template is not None or model_template is not None) and not has_internal_model_ids(model_pdb_path):
         input_records = (
             input_template.records
             if input_template is not None

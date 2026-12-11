@@ -58,7 +58,7 @@ mlmm opt -i input.pdb --parm7 real.parm7 -q -1 --config my_settings.yaml --show-
 | オプション | 意味 | デフォルト |
 |---|---|---|
 | `--parm7` | 酵素複合体全体（全系）の Amber parm7 トポロジー。 | 必須（`all` は自動で作る） |
-| `--model-pdb` | ML 領域だけの PDB（リンク水素を含まない）。原子の名前と順序は全系の PDB・parm7 と同じにします。与えると、これで ML 領域が決まります。 | なし |
+| `--model-pdb` | ML 領域の原子を選んだ PDB または mmCIF（リンク水素を含まない）。全系が mmCIF の場合は著者の識別子を使うか、同じ入力から `extract` が書き出した PDB または mmCIF を指定します。 | なし |
 | `--model-indices` | ML 領域の原子番号（1 始まり、カンマ区切り。`1-5` のような範囲も可）。`--model-pdb` が無いときに使います。 | なし |
 | `--detect-layer/--no-detect-layer` | B-factor 0 / 10 / 20 を {ref}`ML・可動 MM・固定 MM の層 <ja-mm-layers>` として読みます。ML 領域を明示したときは MM の層だけを読みます。 | `--detect-layer` |
 | `--ref-pdb` | XYZ 入力のときに、原子の順序と残基の情報を与える PDB。 | なし |

@@ -154,7 +154,7 @@ calc:
  model_indices_base: 1 # YAML の model_indices だけに適用する 1 または 0
  model_charge: 0 # ML 領域の電荷。デフォルトなし。-q・-l・このキーのどれも無いと止まる
  model_mult: 1 # ML 領域のスピン多重度 (CLI -m で上書き)
- link_mlmm: null # null: parm7 結合から自動決定; list: 明示上書き
+ link_mlmm: null # null は parm7 の結合から決定、list は入力構造の識別子で原子対を指定
  link_atom_method: scaled    # リンク原子配置: "scaled" (g-factor) または "fixed" (1.09/1.01 Å)
 
  # --- MLIP バックエンドの選択 ---

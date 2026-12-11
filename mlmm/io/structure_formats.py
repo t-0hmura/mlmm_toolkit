@@ -463,6 +463,7 @@ def read_pdb_atom_sites(
     *,
     warn_altloc: bool = True,
     original_path: Path | None = None,
+    normalize_altloc: bool = True,
 ) -> tuple[list[AtomSiteRecord], bool]:
     """Read PDB atom records, including common decimal-overflow variants."""
 
@@ -636,6 +637,8 @@ def read_pdb_atom_sites(
             )
     if not records:
         raise ValueError(f"No ATOM/HETATM records found in PDB file: {display_path}")
+    if not normalize_altloc:
+        return records, nonstandard
     records, removed = _coherent_altloc_records(records, preserve_repeated_names=True)
     if removed:
         nonstandard = True
@@ -759,6 +762,38 @@ def _base36_name(value: int) -> str:
         value, remainder = divmod(value, 36)
         chars.append(digits[remainder])
     return "".join(reversed(chars))
+
+
+def restore_pdb_atom_identifiers(
+    pdb_text: str, records: Sequence[AtomSiteRecord]
+) -> str:
+    """Replace bridge identifiers on a PDB snapshot with its source PDB IDs."""
+    lines = pdb_text.splitlines(keepends=True)
+    atom_lines = [
+        index for index, line in enumerate(lines)
+        if line.startswith(("ATOM  ", "HETATM"))
+    ]
+    for index, record in zip(atom_lines, records, strict=True):
+        resseq = int(record.resseq)
+        if -999 <= resseq < 10_000:
+            resseq_field = f"{resseq:4d}"
+        elif 10_000 <= resseq < 10_000 + 52 * 36**3:
+            offset = resseq - 10_000
+            block, value = divmod(offset, 26 * 36**3)
+            resseq_field = _base36_name(value + 10 * 36**3)
+            if block:
+                resseq_field = resseq_field.lower()
+        else:
+            raise ValueError(f"Residue number {resseq} exceeds the PDB field range.")
+        atom_field = _pdb_atom_field(record.atom_name, record.element)
+        lines[index] = (
+            lines[index][:12] + f"{atom_field} {record.resname:>3}"
+            + (" " if len(record.resname) <= 3 else "")
+            + f"{record.chain_id:1}{resseq_field}{record.icode:1}"
+            + lines[index][27:72] + f"{record.segid:<4}"
+            + lines[index][76:]
+        )
+    return "".join(lines)
 
 
 def _residue_occurrence_indices(records: Sequence[AtomSiteRecord]) -> list[int]:

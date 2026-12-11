@@ -58,7 +58,7 @@ Each command takes the ML region from the first of these that is given: `--model
 | Option | Meaning | Default |
 |---|---|---|
 | `--parm7` | Amber parm7 topology of the whole enzyme complex (the full system). | Required (`all` builds it) |
-| `--model-pdb` | PDB of the ML region only, without link hydrogens; atom names and order match the full-system PDB and parm7. When given, it defines the ML region. | None |
+| `--model-pdb` | PDB or mmCIF selection of ML-region atoms, without link hydrogens. With mmCIF input, use author identifiers or pass the PDB or mmCIF written by `extract` for that input. | None |
 | `--model-indices` | 1-based atom indices of the ML region, comma-separated; ranges such as `1-5` are allowed. Used when `--model-pdb` is not given. | None |
 | `--detect-layer/--no-detect-layer` | Reads B-factors 0 / 10 / 20 as the ML, Movable-MM, and Frozen-MM {ref}`layers <mm-layers>`. With an explicit ML region, only the MM layers are read. | `--detect-layer` |
 | `--ref-pdb` | PDB that gives the atom order and residue information for an XYZ input. | None |

@@ -29,6 +29,7 @@ from Bio.PDB import NeighborSearch
 from pysisyphus.constants import BOHR2ANG
 from pysisyphus.elem_data import COVALENT_RADII
 
+from mlmm.io.pdb_indexing import INTERNAL_MODEL_IDS
 from mlmm.io.structure_formats import (
     CIF_SUFFIXES,
     attach_template_metadata,
@@ -2206,6 +2207,8 @@ def extract_multi(args: argparse.Namespace, api=False, *, amino_acids: Mapping[s
             out_path = args.output_pdb[idx]
             Path(out_path).expanduser().parent.mkdir(parents=True, exist_ok=True)
             with open(out_path, "w") as fh:
+                if output_templates[idx] is not None:
+                    fh.write(INTERNAL_MODEL_IDS)
                 fh.write(content)
             outputs.append(out_path)
             cif_path = register_output_template_and_write_cif(
@@ -2228,6 +2231,8 @@ def extract_multi(args: argparse.Namespace, api=False, *, amino_acids: Mapping[s
         out_path = args.output_pdb[0]
         Path(out_path).expanduser().parent.mkdir(parents=True, exist_ok=True)
         with open(out_path, "w") as fh:
+            if output_templates[0] is not None:
+                fh.write(INTERNAL_MODEL_IDS)
             for blk in buf_models:
                 fh.write(blk)
             fh.write("END\n")
@@ -2445,6 +2450,8 @@ def extract(args: argparse.Namespace, api=False) -> Dict[str, Any]:
         buf = _io.StringIO()
         io.save(buf, AS_Select(selected_ids, skip_map), preserve_atom_numbering=True)
         main_pdb_text = _restore_four_char_resnames(complex_struct, selected_ids, buf.getvalue())
+        if getattr(complex_struct, "_mlmm_coordinate_template", None) is not None:
+            main_pdb_text = INTERNAL_MODEL_IDS + main_pdb_text
 
         output_path = args.output_pdb[0]
         Path(output_path).expanduser().parent.mkdir(parents=True, exist_ok=True)

@@ -2,13 +2,31 @@
 
 from __future__ import annotations
 
+from collections import Counter
 from dataclasses import dataclass
 import math
 from pathlib import Path
-from typing import Sequence
+import re
+from typing import Any, Sequence
 
 from mlmm.domain.add_elem_info import guess_element
-from mlmm.io.structure_formats import _hy36decode
+from mlmm.io.structure_formats import (
+    AtomSiteRecord,
+    CoordinateTemplate,
+    _hy36decode,
+    coordinate_template_for,
+    is_cif_path,
+    read_mmcif_atom_sites,
+    read_pdb_atom_sites,
+)
+
+
+INTERNAL_MODEL_IDS = "REMARK 999 MLMM INTERNAL ATOM IDENTIFIERS\n"
+
+
+def has_internal_model_ids(path: Path) -> bool:
+    with path.open(encoding="utf-8", errors="replace") as handle:
+        return handle.readline() == INTERNAL_MODEL_IDS
 
 
 @dataclass(frozen=True)
@@ -146,15 +164,38 @@ def _selector_metadata(
     return metadata
 
 
+def _ordinal_atoms_from_sites(records: Sequence[AtomSiteRecord]) -> list[PDBOrdinalAtom]:
+    return [
+        PDBOrdinalAtom(
+            idx=index, serial=index, record_name=record.group_pdb,
+            atom_name=record.atom_name, altloc=record.altloc,
+            resname=record.resname, chain_id=record.chain_id,
+            resseq=(
+                str(int(record.resseq))
+                if re.fullmatch(r"[-+]?\d+", record.resseq) else record.resseq
+            ),
+            icode=record.icode, elem=record.element.title(),
+            coord=(record.x, record.y, record.z),
+        )
+        for index, record in enumerate(records, start=1)
+    ]
+
+
 def reject_ambiguous_model_atom(label: str, match_count: int, *, hint: str) -> None:
     """Reject a model atom that identifies more than one input atom."""
     if match_count > 1:
         raise ValueError(f"model_pdb atom {label} matches {match_count} input atoms; {hint}")
 
 
+class _ModelAtomNotFound(ValueError):
+    pass
+
+
 def _resolve_model_indices(
     full_atoms: Sequence[PDBOrdinalAtom],
     model_atoms: Sequence[PDBOrdinalAtom],
+    *,
+    allow_reordering: bool = False,
 ) -> tuple[int, ...]:
     for source_name, atoms in (("input PDB", full_atoms), ("model PDB", model_atoms)):
         nonblank = [atom for atom in atoms if atom.altloc]
@@ -185,7 +226,7 @@ def _resolve_model_indices(
         seen_model.add(key)
         matches = by_key.get(key, [])
         if not matches:
-            raise ValueError(f"model_pdb atom {label} is absent from the input PDB.")
+            raise _ModelAtomNotFound(f"model_pdb atom {label} is absent from the input PDB.")
         reject_ambiguous_model_atom(
             label, len(matches), hint="retain unique chain and insertion-code identifiers."
         )
@@ -203,7 +244,7 @@ def _resolve_model_indices(
         seen_full.add(idx)
         resolved.append(idx)
 
-    if any(right <= left for left, right in zip(resolved, resolved[1:])):
+    if not allow_reordering and resolved != sorted(resolved):
         raise ValueError(
             "model_pdb atom order differs from the input PDB; preserve full-system "
             "file order when creating the ML-region PDB."
@@ -211,15 +252,159 @@ def _resolve_model_indices(
     return tuple(resolved)
 
 
+def resolve_model_selection(
+    input_pdb: Path, model_path: Path, *, allow_reordering: bool = False
+) -> tuple[list[int], bool]:
+    """Return zero-based input ordinals and whether the model needs rewriting."""
+    input_template = coordinate_template_for(input_pdb)
+    model_template = coordinate_template_for(model_path)
+    model_is_cif = is_cif_path(model_path)
+    if model_is_cif:
+        records = read_mmcif_atom_sites(model_path)
+        model_needs_bridge = True
+    else:
+        records, model_needs_bridge = read_pdb_atom_sites(
+            model_path, normalize_altloc=input_template is not None,
+        )
+    internal_model = not model_is_cif and has_internal_model_ids(model_path)
+    internal_records, _ = read_pdb_atom_sites(input_pdb, normalize_altloc=False)
+    internal_atoms = _ordinal_atoms_from_sites(internal_records)
+    model_atoms = _ordinal_atoms_from_sites(records)
+    reorder = allow_reordering or input_template is not None
+    if input_template is not None and not internal_model:
+        author_atoms = _ordinal_atoms_from_sites(input_template.records)
+        if model_template is not None:
+            model_atoms = _ordinal_atoms_from_sites(model_template.records)
+        try:
+            indices = _resolve_model_indices(author_atoms, model_atoms, allow_reordering=reorder)
+        except _ModelAtomNotFound as author_error:
+            # Earlier extract versions could write a PDB wholly in bridge
+            # numbering. Resolve the whole file in one namespace.
+            if model_is_cif or model_template is not None:
+                raise
+            try:
+                indices = _resolve_model_indices(internal_atoms, model_atoms, allow_reordering=reorder)
+            except _ModelAtomNotFound:
+                raise author_error from None
+    else:
+        if model_template is not None and input_template is None and not internal_model:
+            model_atoms = _ordinal_atoms_from_sites(model_template.records)
+            model_needs_bridge = True
+        indices = _resolve_model_indices(internal_atoms, model_atoms, allow_reordering=reorder)
+    return (
+        [index - 1 for index in indices],
+        model_needs_bridge or (input_template is not None and not internal_model)
+        or indices != tuple(sorted(indices)),
+    )
+
+
+def _split_atom_spec_tokens(spec: str) -> list[str]:
+    return [
+        token
+        for token in re.split(r"[\s/:`,\\]+", spec.strip().replace(" ", ","))
+        if token
+    ]
+
+
+class AtomSpecNotFoundError(ValueError):
+    """A valid atom selector did not match any input atom."""
+
+
+def resolve_atom_spec_index(spec: str, atom_meta: Sequence[dict[str, Any]]) -> int:
+    """Resolve 3-field or ``CHAIN:RESNAME:RESSEQ[ICODE]:ATOM`` selectors."""
+    tokens = _split_atom_spec_tokens(spec)
+    if len(tokens) not in {3, 4}:
+        raise ValueError(
+            f"Atom spec '{spec}' must have 3 fields (resname, resseq, atomname) "
+            "or 4 fields including chain ID."
+        )
+
+    tokens_upper = [t.upper() for t in tokens]
+    canonical_four = spec.count(":") == 3 and all(
+        part.strip() for part in spec.split(":")
+    )
+    canonical_parts = [part.strip() for part in spec.split(":")] if canonical_four else []
+    matches: list[int] = []
+    for idx, meta in enumerate(atom_meta):
+        resname = (meta.get("resname") or "").strip().upper()
+        resseq = meta.get("resseq")
+        atom = (meta.get("name") or "").strip().upper()
+        chain_text = (meta.get("chain") or "").strip()
+        chain = chain_text.upper()
+        if resseq is None:
+            continue
+        resseq_text = str(resseq)
+        if canonical_four:
+            chain_token, resname_token, resseq_token, atom_token = canonical_parts
+            numbered = re.fullmatch(
+                r"(?P<number>[-+]?\d+)(?P<icode>[A-Za-z]?)", resseq_token
+            )
+            if numbered is not None:
+                try:
+                    same_resseq = int(numbered.group("number")) == int(resseq_text)
+                except ValueError:
+                    same_resseq = numbered.group("number") == resseq_text
+                requested_icode = numbered.group("icode").upper()
+                if requested_icode:
+                    same_resseq = same_resseq and requested_icode == str(
+                        meta.get("icode") or ""
+                    ).upper()
+            else:
+                same_resseq = resseq_token.upper() == resseq_text.upper()
+            is_match = (
+                chain_token == chain_text
+                and resname_token.upper() == resname
+                and same_resseq
+                and atom_token.upper() == atom
+            )
+        else:
+            normalized_tokens = [
+                str(int(token)) if re.fullmatch(r"[-+]?\d+", token) else token
+                for token in tokens_upper
+            ]
+            expected = [resname, resseq_text, atom]
+            if len(tokens) == 4:
+                expected.append(chain)
+            is_match = Counter(normalized_tokens) == Counter(expected)
+        if is_match:
+            matches.append(idx)
+
+    if len(matches) == 1:
+        return matches[0]
+    if len(matches) > 1:
+        raise ValueError(
+            f"Atom spec '{spec}' matches {len(matches)} atoms; add chain ID as "
+            "CHAIN:RESNAME:RESSEQ[ICODE]:ATOM or use an explicit atom index."
+        )
+    if len(tokens) == 4 and not canonical_four:
+        raise AtomSpecNotFoundError(
+            f"Atom spec '{spec}' did not match any atom. Use the positional "
+            "CHAIN:RESNAME:RESSEQ[ICODE]:ATOM form for chain-qualified selectors."
+        )
+    raise AtomSpecNotFoundError(f"Atom spec '{spec}' did not match any atom.")
+
+
 def _resolve_manual_links(
     full_atoms: Sequence[PDBOrdinalAtom],
     model_indices: Sequence[int],
     manual_links: Sequence[Sequence[str]],
+    input_template: CoordinateTemplate | None,
 ) -> tuple[tuple[int, int], ...]:
-    # Imported lazily to keep structure-format imports acyclic.
-    from mlmm.core.utils import resolve_atom_spec_index
-
     metadata = _selector_metadata(full_atoms)
+    author_metadata = (
+        _selector_metadata(_ordinal_atoms_from_sites(input_template.records))
+        if input_template is not None else None
+    )
+
+    def resolve_selector(spec: str) -> int:
+        if author_metadata is not None:
+            try:
+                return resolve_atom_spec_index(spec, author_metadata) + 1
+            except AtomSpecNotFoundError:
+                # Existing configurations may explicitly use bridge numbers.
+                pass
+        return resolve_atom_spec_index(spec, metadata) + 1
+
     model_set = set(model_indices)
     pairs: list[tuple[int, int]] = []
     seen_pairs: set[tuple[int, int]] = set()
@@ -230,8 +415,8 @@ def _resolve_manual_links(
                 "MM atom selector."
             )
         ml_spec, mm_spec = (str(raw_pair[0]), str(raw_pair[1]))
-        ml_idx = resolve_atom_spec_index(ml_spec, metadata) + 1
-        mm_idx = resolve_atom_spec_index(mm_spec, metadata) + 1
+        ml_idx = resolve_selector(ml_spec)
+        mm_idx = resolve_selector(mm_spec)
         if ml_idx not in model_set:
             raise ValueError(
                 f"link_mlmm pair {pair_number}: ML selector '{ml_spec}' is outside "
@@ -311,6 +496,7 @@ def resolve_mlmm_atoms(
     manual_links: Sequence[Sequence[str]] | None = None,
     *,
     topology: object | None = None,
+    input_template: CoordinateTemplate | None = None,
 ) -> ResolvedMLMMAtoms:
     """Resolve the model region and boundary links once, without fuzzy fallback.
 
@@ -323,7 +509,10 @@ def resolve_mlmm_atoms(
     model_atoms = tuple(parse_pdb_ordinal_atoms(model_pdb))
     model_indices = _resolve_model_indices(full_atoms, model_atoms)
     link_pairs = (
-        _resolve_manual_links(full_atoms, model_indices, manual_links)
+        _resolve_manual_links(
+            full_atoms, model_indices, manual_links,
+            input_template or coordinate_template_for(input_pdb),
+        )
         if manual_links is not None
         else _detect_link_pairs_from_topology(full_atoms, model_indices, topology)
     )

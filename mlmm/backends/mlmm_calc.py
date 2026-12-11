@@ -2693,7 +2693,11 @@ class MLMMCore:
         self.link_mlmm = link_mlmm
         self.link_atom_method = link_atom_method
         self.use_cmap = use_cmap
-        self.ml_ID, self.mlmm_links, self._link_elem_pairs = self._ml_prep(real_top)
+        from mlmm.io.structure_formats import coordinate_template_for
+
+        self.ml_ID, self.mlmm_links, self._link_elem_pairs = self._ml_prep(
+            real_top, input_template=coordinate_template_for(input_pdb)
+        )
         self._embedding_near_mm = _atoms_within_bonds(
             real_top,
             [int(i) - 1 for i in self.ml_ID],
@@ -2958,6 +2962,8 @@ class MLMMCore:
     def _ml_prep(
         self,
         real_topology,
+        *,
+        input_template=None,
     ) -> Tuple[List[str], List[Tuple[int, int]], List[Tuple[str, str]]]:
         """Return (ml_ID, mlmm_links, link_elem_pairs)."""
         resolved = resolve_mlmm_atoms(
@@ -2965,6 +2971,7 @@ class MLMMCore:
             self.model_pdb,
             self.link_mlmm,
             topology=real_topology,
+            input_template=input_template,
         )
         return (
             [str(idx) for idx in resolved.model_indices],
