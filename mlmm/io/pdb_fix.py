@@ -11,9 +11,8 @@ What it does
       - Highest mean occupancy across that residue's labelled atoms
       - A label with no parsed occupancies ranks below any parsed mean
       - Break equal scores by earliest appearance (including all-missing cases)
-   Blank/shared atoms are retained except when the selected label supplies the
-   same atom identity. Atoms that exist only in an unselected conformer are
-   dropped instead of being merged into a hybrid residue.
+   Blank/shared atoms are retained unless replaced by a matching atom in the
+   selected conformer. Atoms unique to other conformers are dropped.
 
 Handled records
 ---------------
@@ -35,6 +34,7 @@ Usage
 
 from mlmm.cli.completion import completion_guard
 
+from collections import Counter
 import shutil
 import time
 from pathlib import Path
@@ -42,7 +42,8 @@ from typing import Dict, Iterable, Iterator, List, Optional, Set, Tuple
 
 import click
 
-from mlmm.io.altloc import choose_altloc_label, occupancy_choice_key
+from mlmm.core.residue_data import WATER_RES
+from mlmm.io.altloc import choose_altloc_label
 
 COORD_RECORDS = ("ATOM  ", "HETATM")
 ANISOU_RECORD = "ANISOU"
@@ -105,36 +106,10 @@ def parse_occupancy(line: str) -> Optional[float]:
         return None
 
 
-def atom_identity_key(line: str) -> Tuple[str, str, str, str, str, str, str]:
-    """
-    Build a key to identify the "same atom" while IGNORING altLoc.
-
-    Fields used (fixed columns, classic PDB):
-      - record name (ATOM/HETATM)     cols 1-6
-      - atom name                      cols 13-16
-      - residue name                   cols 18-20
-      - chain ID                       col 22
-      - residue sequence number        cols 23-26
-      - insertion code                 col 27
-      - segID (non-standard, common)   cols 73-76
-
-    segID is included to reduce accidental merging in MD-style PDBs where chain ID may be blank.
-    """
-    core, _ = split_newline(line)
-    core = ensure_len(core, 76)
-
-    record = core[0:6]
-    atom_name = core[12:16]
-    res_name = core[17:20]
-    chain_id = core[21:22]
-    res_seq = core[22:26]
-    i_code = core[26:27]
-    seg_id = core[72:76]  # 73-76 (1-based), optional/non-standard
-
-    return (record, atom_name, res_name, chain_id, res_seq, i_code, seg_id)
+_ResidueKey = Tuple[str, str, str, str, str]
 
 
-def residue_identity_key(line: str) -> Tuple[str, str, str, str, str]:
+def residue_identity_key(line: str) -> _ResidueKey:
     """Return the residue identity used for coherent altLoc selection."""
     core, _ = split_newline(line)
     core = ensure_len(core, 76)
@@ -155,107 +130,76 @@ def altloc_label(line: str) -> str:
 
 
 def process_block(lines: List[str]) -> List[str]:
-    """
-    Multi-pass processing for a block (either the whole file if no MODEL,
-    or the content between MODEL and ENDMDL):
-
-    Pass 1: choose one non-blank altLoc label per residue by mean occupancy,
-            breaking ties by first appearance.
-    Pass 2: retain blank/shared records and records carrying the selected label,
-            except when the selected label supplies the same atom identity;
-            choose at most one coordinate line per identity.
-    Pass 3: output the selected coordinates with altLoc blanked and keep only
-            matching ANISOU records. Other record types pass through unchanged.
-
-    Selecting at residue scope prevents combining coordinates from different
-    deposited conformers into a hybrid residue.
-    """
-    label_observations: Dict[
-        Tuple[str, str, str, str, str],
-        List[Tuple[str, Optional[float], int]],
-    ] = {}
-
-    for idx, line in enumerate(lines):
+    """Select one conformer per residue and retain its matching ANISOU records."""
+    atoms_by_position: Dict[Tuple[str, ...], Dict[_ResidueKey, Set[str]]] = {}
+    labels_by_residue: Dict[_ResidueKey, Set[str]] = {}
+    atoms = {}
+    for index, line in enumerate(lines):
         if not line.startswith(COORD_RECORDS):
-            continue
-        label = altloc_label(line)
-        if not label:
             continue
         residue = residue_identity_key(line)
-        label_observations.setdefault(residue, []).append(
-            (label, parse_occupancy(line), idx)
-        )
-
-    selected_labels: Dict[Tuple[str, str, str, str, str], str] = {}
-    for residue, observations in label_observations.items():
-        selected_labels[residue] = choose_altloc_label(observations)
-
-    # A labelled version of an atom supersedes a blank/shared record, matching
-    # the typed structure reader.  Other blank/shared atoms remain untouched.
-    chosen_label_keys: Set[Tuple[str, str, str, str, str, str, str]] = set()
-    for line in lines:
-        if not line.startswith(COORD_RECORDS):
-            continue
+        name = line[12:16].strip()
         label = altloc_label(line)
-        selected = selected_labels.get(residue_identity_key(line))
-        if label and label == selected:
-            chosen_label_keys.add(atom_identity_key(line))
+        atoms[index] = (residue, name, label)
+        if label:
+            labels_by_residue.setdefault(residue, set()).add(label)
+        if line[17:20].strip().upper() not in WATER_RES:
+            groups = atoms_by_position.setdefault(residue[1:], {})
+            groups.setdefault(residue, set()).add(name)
 
-    # atom key -> (occupancy rank, line index, serial field)
-    best: Dict[
-        Tuple[str, ...],
-        Tuple[Tuple[int, float, int], int, str],
-    ] = {}
+    # A residue variant can change record type or residue name. A shared atom
+    # name and distinct labels at the same position identify the variants.
+    # Keep waters and other residues with no names in common independent.
+    aliases: Dict[_ResidueKey, _ResidueKey] = {}
+    for groups in atoms_by_position.values():
+        if len(groups) != 2:
+            continue
+        (left, left_names), (right, right_names) = groups.items()
+        left_labels = labels_by_residue.get(left, set())
+        right_labels = labels_by_residue.get(right, set())
+        if (left_names & right_names and (left_labels or right_labels)
+                and left_labels.isdisjoint(right_labels)):
+            aliases[right] = left
 
-    for idx, line in enumerate(lines):
-        if line.startswith(COORD_RECORDS):
-            label = altloc_label(line)
-            selected = selected_labels.get(residue_identity_key(line))
-            if label and label != selected:
-                continue
-            key = atom_identity_key(line)
-            if not label and key in chosen_label_keys:
-                continue
-            # Preserve every blank/shared record unless the selected conformer
-            # supplies that atom identity. Small-molecule PDBs commonly reuse
-            # generic atom names such as C/H within one residue.
-            if not label:
-                key = (*key, str(idx))
-            occ = parse_occupancy(line)
-            serial = atom_serial_5(line)
+    observations: Dict[_ResidueKey, List[Tuple[str, Optional[float], int]]] = {}
+    for index, (residue, name, label) in atoms.items():
+        residue = aliases.get(residue, residue)
+        atoms[index] = (residue, name, label)
+        if label:
+            observations.setdefault(residue, []).append(
+                (label, parse_occupancy(lines[index]), index)
+            )
+    selected_labels = {
+        residue: choose_altloc_label(values) for residue, values in observations.items()
+    }
 
-            if key not in best:
-                rank = occupancy_choice_key(occ, idx)
-                best[key] = (rank, idx, serial)
-            else:
-                best_rank, best_idx, _best_serial = best[key]
-                # Resolve malformed duplicates after coherent label selection.
-                rank = occupancy_choice_key(occ, idx)
-                if rank > best_rank:
-                    best[key] = (rank, idx, serial)
+    # Pair repeated names by their order within each label. Each selected
+    # record can replace one blank record with the same name in the residue.
+    replacements = Counter(
+        (residue, name) for residue, name, label in atoms.values()
+        if label and label == selected_labels[residue]
+    )
+    kept: Set[int] = set()
+    for index, (residue, name, label) in atoms.items():
+        if label:
+            if label == selected_labels[residue]:
+                kept.add(index)
+        elif replacements[residue, name]:
+            replacements[residue, name] -= 1
+        else:
+            kept.add(index)
 
-    chosen_serials: Set[str] = set(v[2] for v in best.values())
-
+    chosen_serials = {atom_serial_5(lines[index]) for index in kept}
     out: List[str] = []
-    for idx, line in enumerate(lines):
-        if line.startswith(COORD_RECORDS):
-            key = atom_identity_key(line)
-            label = altloc_label(line)
-            if not label and key not in chosen_label_keys:
-                key = (*key, str(idx))
-            # Keep only the selected "best" line for this key
-            if key in best and best[key][1] == idx:
+    for index, line in enumerate(lines):
+        if index in atoms:
+            if index in kept:
                 out.append(blank_altloc(line))
-            continue
-
-        if line.startswith(ANISOU_RECORD):
-            serial = atom_serial_5(line)
-            if serial in chosen_serials:
+        elif line.startswith(ANISOU_RECORD):
+            if atom_serial_5(line) in chosen_serials:
                 out.append(blank_altloc(line))
-            continue
-
-        out.append(line)
-
+        else:
+            out.append(line)
     return out
 
 
@@ -269,7 +213,7 @@ def process_stream(lines: Iterable[str]) -> Iterator[str]:
     in_model = False
 
     for line in lines:
-        if line.startswith("MODEL "):
+        if line[:6].strip() == "MODEL":
             # Flush anything accumulated before this MODEL
             if buffer:
                 for x in process_block(buffer):
@@ -304,7 +248,9 @@ def clean_pdb_file(in_path: Path, out_path: Path) -> None:
     ):
         raise ValueError("Input and output must be different files; use --inplace.")
     out_path.parent.mkdir(parents=True, exist_ok=True)
-    with in_path.open("r", newline="") as fin, out_path.open("w", newline="") as fout:
+    with in_path.open("r", encoding="utf-8", errors="surrogateescape", newline="") as fin, out_path.open(
+        "w", encoding="utf-8", errors="surrogateescape", newline=""
+    ) as fout:
         for out_line in process_stream(fin):
             fout.write(out_line)
 
@@ -325,7 +271,7 @@ def has_altloc(pdb_path: Path) -> bool:
     Returns True if at least one ATOM/HETATM record has a non-space character
     in the altLoc column. Returns False if no altLoc is found.
     """
-    with open(pdb_path, "r", encoding="utf-8", errors="ignore") as fh:
+    with open(pdb_path, "r", encoding="utf-8", errors="surrogateescape") as fh:
         for line in fh:
             if line.startswith(COORD_RECORDS):
                 # altLoc is at column 17 (1-based), which is index 16 (0-based)

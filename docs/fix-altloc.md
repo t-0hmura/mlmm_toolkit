@@ -54,11 +54,11 @@ mlmm fix-altloc -i ./structures --inplace --recursive
 1. **Detecting altLoc**:
 `fix-altloc` looks for non-blank altLoc characters (column 17) in each file.
 2. **Grouping by residue**:
-Labeled ATOM and HETATM records are grouped by residue: chain ID, residue number, insertion code, and segID. The residue name is not part of the key.
+The chain ID, residue number, insertion code, and segID locate the residue. Alternate forms at the same position can use different record types or residue names. Water residues are handled separately.
 3. **Choosing one label per residue**:
 The label whose atoms have the highest mean occupancy (columns 55–60) is chosen; a tie goes to the label that appears first.
 4. **Writing**:
-Blank (shared) atoms and the atoms of the chosen label are kept, and column 17 is blanked. A blank atom is dropped when the chosen label has the same atom.
+Atoms of the chosen label replace matching blank atoms in the same residue. The program trims spaces from atom names before matching and pairs repeated names in file order. It keeps any remaining blank atoms and clears column 17.
 
 ANISOU records are kept only for the atoms that remain (same serial number); every other record is written unchanged.
 

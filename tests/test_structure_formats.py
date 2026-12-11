@@ -2219,3 +2219,220 @@ def test_extract_matches_repeated_residues_in_pdb_and_mmcif(tmp_path, cif_first)
     for path in outputs:
         assert [float(line[30:38]) for line in path.read_text().splitlines()
                 if line.startswith("ATOM") and line[17:20] == "ASP"] == [2.0]
+
+
+@pytest.mark.parametrize("charge_args", [("-q", "0"), ("-l", "ALA:0")])
+@pytest.mark.parametrize("multimodel", [False, True])
+def test_opt_keeps_prepared_reference_until_dry_run_finishes(
+    tmp_path: Path, charge_args, multimodel: bool
+) -> None:
+    from click.testing import CliRunner
+    from mlmm.cli import cli as root_cli
+
+    xyz = tmp_path / "geom.xyz"
+    xyz.write_text("2\ngeometry\nN 0 0 0\nC 1.458 0 0\n", encoding="utf-8")
+    reference = tmp_path / "reference.pdb"
+    first = (
+        "ATOM      1  N  AALA A   2       0.000   0.000   0.000  0.60  0.00           N\n"
+        "ATOM      2  N  BALA A   2       0.100   0.000   0.000  0.40  0.00           N\n"
+        "ATOM      3  CA  ALA A   2       1.458   0.000   0.000  1.00  0.00           C\n"
+    )
+    contents = first
+    if multimodel:
+        lines = first.splitlines(keepends=True)
+        model = lines[0].replace("N  AALA", "N   ALA") + lines[2]
+        contents = f"MODEL        1\n{model}ENDMDL\nMODEL        2\n{model}ENDMDL\n"
+    reference.write_text(contents + "END\n", encoding="utf-8")
+    parm = tmp_path / "placeholder.parm7"
+    parm.write_text("dry-run placeholder\n", encoding="utf-8")
+    extra = ["--parm7", str(parm)]
+    result = CliRunner().invoke(
+        root_cli,
+        ["opt", "-i", str(xyz), "--ref-pdb", str(reference), *charge_args,
+         *extra, "-m", "2", "--dry-run", "-o", str(tmp_path / "out")],
+    )
+    assert result.exit_code == 0, (result.output, result.exception)
+    assert "[Dry run] --dry-run completed." in result.output
+
+
+def test_shifted_atom_serials_are_not_altlocs(tmp_path: Path) -> None:
+    from mlmm.core.utils import prepare_input_structure
+    from mlmm.io.structure_formats import read_pdb_atom_sites
+
+    source = tmp_path / "shifted_serials.pdb"
+    names = ["CA", "CG1", "CG2", "OXT"]
+    source.write_text("".join(
+        _audit_pdb_atom(serial, f"{name:>4}", "VAL", "A", 1, (0, 0, 0), "C", record="ATOM")
+        for serial, name in enumerate(names, 100000)
+    ) + "END\n", encoding="utf-8")
+    with prepare_input_structure(source) as prepared:
+        records, _ = read_pdb_atom_sites(prepared.geom_path)
+    assert [record.atom_name for record in records] == names
+
+
+@pytest.mark.parametrize("layout", ["shifted", "insertion", "water"])
+def test_altloc_on_overflowing_residue_numbers(tmp_path: Path, layout: str) -> None:
+    from mlmm.core.utils import prepare_input_structure
+    from mlmm.io.structure_formats import read_pdb_atom_sites
+
+    source = tmp_path / "shifted_residue.pdb"
+    if layout == "water":
+        lines = (
+            "HETATM    1  O  AHOH W100000       0.000   0.000   0.000  0.40 10.00           O\n"
+            "HETATM    2  O  BHOH W100000       0.300   0.000   0.000  0.60 10.00           O\n"
+            "HETATM    3  O   HOH W100001       5.000   0.000   0.000  1.00 10.00           O\n"
+            "HETATM    4  O   HOH W100002       9.000   0.000   0.000  1.00 10.00           O\n"
+        )
+        expected = [(0.3, 0.6), (5.0, 1.0), (9.0, 1.0)]
+    else:
+        lines = (
+            "ATOM      1  CA ASER A10000       1.000   2.000   3.000  0.30 10.00           C\n"
+            "ATOM      2  CA BSER A10000       1.500   2.000   3.000  0.70 10.00           C\n"
+        )
+        expected = [(1.5, 0.7)]
+        if layout == "insertion":
+            lines = lines.replace("A10000 ", "A10000A") + (
+                "ATOM      3  CA  SER A10000B     5.000   2.000   3.000  1.00 10.00           C\n"
+            )
+            lines = lines.replace("A10000A      ", "A10000A     ")
+            expected.append((5.0, 1.0))
+    source.write_text(lines + "END\n", encoding="utf-8")
+
+    with prepare_input_structure(source) as prepared:
+        records, _ = read_pdb_atom_sites(prepared.geom_path)
+    assert [(record.x, record.occupancy) for record in records] == expected
+
+
+@pytest.mark.parametrize("layout", ["residue", "padding"])
+def test_altloc_replaces_blank_copy_with_different_record_fields(
+    tmp_path: Path, layout: str
+) -> None:
+    from mlmm.io.pdb_fix import clean_pdb_file
+
+    source = tmp_path / "alternate.pdb"
+    if layout == "residue":
+        lines = [
+            _audit_pdb_atom(1, " N  ", "CYS", "A", 10, (0, 0, 0), "N", record="ATOM"),
+            _audit_pdb_atom(2, " CA ", "CYS", "A", 10, (1, 0, 0), "C", record="ATOM"),
+            _audit_pdb_atom(3, " CB ", "CYS", "A", 10, (2, 0, 0), "C", altloc="A", occupancy=.4, record="ATOM"),
+            _audit_pdb_atom(4, " N  ", "CSO", "A", 10, (0, 0, 1), "N", altloc="B", occupancy=.6),
+            _audit_pdb_atom(5, " CA ", "CSO", "A", 10, (1, 0, 1), "C", altloc="B", occupancy=.6),
+            _audit_pdb_atom(6, " CB ", "CSO", "A", 10, (2, 0, 1), "C", altloc="B", occupancy=.6),
+        ]
+        expected = [4, 5, 6]
+    else:
+        lines = [
+            _audit_pdb_atom(1, "C1  ", "LIG", "A", 10, (0, 0, 0), "C"),
+            _audit_pdb_atom(2, " C1 ", "LIG", "A", 10, (1, 0, 0), "C", altloc="A"),
+        ]
+        expected = [2]
+    source.write_text("".join(lines) + "END\n", encoding="utf-8")
+    output = tmp_path / "fixed.pdb"
+    clean_pdb_file(source, output)
+    assert [int(line[6:11]) for line in output.read_text().splitlines()
+            if line.startswith(("ATOM  ", "HETATM"))] == expected
+
+
+def test_fix_altloc_preserves_non_utf8_header_and_extract_reads_it(tmp_path: Path) -> None:
+    from click.testing import CliRunner
+    from mlmm.cli import cli as root_cli
+    from mlmm.workflows.extract import load_structure
+
+    source = tmp_path / "latin1.pdb"
+    output = tmp_path / "fixed.pdb"
+    header = b"REMARK   1 SOURCE: \xc5NGSTROM\r\n"
+    atom = _audit_pdb_atom(1, " CA ", "ALA", "A", 2, (0, 0, 0), "C", altloc="A", record="ATOM")
+    source.write_bytes(header + atom.encode("ascii") + b"END\n")
+
+    result = CliRunner().invoke(root_cli, ["fix-altloc", "-i", str(source), "-o", str(output)])
+    assert result.exit_code == 0, (result.output, result.exception)
+    assert output.read_bytes().startswith(header)
+    assert [atom.name for atom in load_structure(str(source), "input").get_atoms()] == ["CA"]
+
+
+@pytest.mark.parametrize("layout", ["labelled", "shared"])
+def test_altloc_keeps_ordered_occurrences_of_repeated_ligand_atom_names(
+    tmp_path: Path, layout: str
+) -> None:
+    from mlmm.io.pdb_fix import clean_pdb_file
+    from mlmm.io.structure_formats import read_pdb_atom_sites
+
+    source = tmp_path / "repeated.pdb"
+    output = tmp_path / "fixed.pdb"
+    labels = "AABB" if layout == "labelled" else "     AB"
+    expected = [1, 2] if layout == "labelled" else [2, 3, 4, 5, 6]
+    source.write_text("".join(
+        _audit_pdb_atom(serial, " C  ", "LIG", "A", 200, (serial, 0, 0), "C",
+                        altloc=label, occupancy=.4 if label == "B" else .6)
+        for serial, label in enumerate(labels, 1)
+    ) + "END\n", encoding="utf-8")
+    clean_pdb_file(source, output)
+    text_records = [int(line[6:11]) for line in output.read_text().splitlines()
+                    if line.startswith("HETATM")]
+    typed_records, _ = read_pdb_atom_sites(source)
+    assert text_records == expected
+    assert [record.x for record in typed_records] == expected
+
+
+@pytest.mark.parametrize("case", ["bare_model", "cleanup"])
+def test_fix_altloc_handles_bare_model_and_cleans_up_failed_normalization(
+    tmp_path: Path, monkeypatch, case: str
+) -> None:
+    from mlmm.core import utils
+    from mlmm.io.pdb_fix import clean_pdb_file
+    from mlmm.io.structure_formats import read_pdb_atom_sites
+
+    source = tmp_path / "models.pdb"
+    first = _audit_pdb_atom(1, " CA ", "SER", "A", 1, (0, 0, 0), "C",
+                           altloc="A", occupancy=.4, record="ATOM")
+    if case == "bare_model":
+        second = first.replace(" 0.000", " 1.000", 1).replace("  0.40", "  0.80")
+        source.write_text(f"MODEL\n{first}ENDMDL\nMODEL\n{second}ENDMDL\nEND\n", encoding="utf-8")
+        output = tmp_path / "fixed.pdb"
+        clean_pdb_file(source, output)
+        records, _ = read_pdb_atom_sites(output)
+        assert [record.x for record in records] == [0.0]
+    else:
+        source.write_text(first + "END\n", encoding="utf-8")
+        monkeypatch.setattr(utils.tempfile, "tempdir", str(tmp_path))
+        monkeypatch.setattr(utils, "pdb_requires_normalization", lambda *args, **kwargs: True)
+
+        def fail(*args, **kwargs):
+            raise ValueError("normalization failed")
+
+        monkeypatch.setattr(utils, "normalize_structure_to_pdb", fail)
+        with pytest.raises(ValueError, match="normalization failed"):
+            utils.prepare_input_structure(source)
+        assert list(tmp_path.iterdir()) == [source]
+
+
+@pytest.mark.parametrize(("multimodel", "altloc"), [(False, True), (True, True), (True, False)])
+def test_prepared_pdb_reports_original_source_and_first_model_count(
+    tmp_path: Path, caplog, multimodel: bool, altloc: bool
+) -> None:
+    from mlmm.core.utils import prepare_input_structure
+
+    def atom(serial, name, x, label=" "):
+        return _audit_pdb_atom(serial, name, "LIG", "A", 1, (x, 0, 0), "C",
+                               altloc=label, occupancy=.4 if label == "B" else .6)
+
+    # Repeated blank atom names require normalization even after altLoc resolution.
+    model = atom(1, " C  ", 0) + atom(2, " C  ", 1)
+    if altloc:
+        model += atom(3, " C1 ", 2, "A") + atom(4, " C1 ", 3, "B")
+    source = tmp_path / "input.pdb"
+    contents = f"MODEL        1\n{model}ENDMDL\nMODEL        2\n{model}ENDMDL\n" if multimodel else model
+    source.write_text(contents + "END\n", encoding="utf-8")
+
+    with prepare_input_structure(source, preserve_duplicate_names=True) as prepared:
+        assert prepared.display_path == source
+        assert prepared.structure_template.source_path == source
+        with prepare_input_structure(prepared.geom_path) as child:
+            assert child.display_path == source
+    if altloc:
+        messages = [rec.getMessage() for rec in caplog.records if "removed" in rec.getMessage()]
+        assert len(messages) == 1
+        assert str(source) in messages[0] and "removed 1 atom record(s)" in messages[0]
+    if multimodel:
+        messages = [rec.getMessage() for rec in caplog.records if "coordinate models" in rec.getMessage()]
+        assert len(messages) == 1 and str(source) in messages[0]
