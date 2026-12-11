@@ -1349,6 +1349,36 @@ def test_all_segment_copy_emits_registered_cif_companion(tmp_path: Path) -> None
         unregister_coordinate_template(tmp_path / "out" / "segments" / "seg_01" / "reactant.pdb")
 
 
+@pytest.mark.parametrize(
+    ("inputs", "args"),
+    [
+        pytest.param(("x.cif",), "extract -i x.cif -c SAM -o x.pdb", id="single"),
+        pytest.param(("a.cif", "b.cif"), "extract -i a.cif b.cif -c SAM -o out.pdb b.pdb", id="multi"),
+        pytest.param(("x.cif", "lig.cif"), "extract -i x.cif -c lig.cif -o lig.pdb", id="center"),
+        pytest.param(("x.cif",), "define-layer -i x.cif --model-indices 1 -o x.pdb", id="layer-input"),
+        pytest.param(
+            ("x.cif", "model.cif"),
+            "define-layer -i x.cif --model-pdb model.cif -o model.pdb",
+            id="layer-model",
+        ),
+    ],
+)
+def test_cif_companion_cannot_overwrite_cli_input(tmp_path, monkeypatch, inputs, args):
+    from click.testing import CliRunner
+    from mlmm.cli import cli
+
+    monkeypatch.chdir(tmp_path)
+    for name in inputs:
+        _write_minimal_cif(tmp_path / name)
+    originals = {name: (tmp_path / name).read_bytes() for name in inputs}
+
+    result = CliRunner().invoke(cli, args.split())
+
+    assert result.exit_code == 2, result.output
+    assert "physically aliases" in result.output
+    assert {path.name: path.read_bytes() for path in tmp_path.iterdir()} == originals
+
+
 def test_extract_cif_accepts_chain_resname_and_emits_cif(tmp_path: Path) -> None:
     from Bio.PDB.MMCIF2Dict import MMCIF2Dict
     from mlmm.workflows.extract import extract_api

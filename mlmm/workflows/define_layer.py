@@ -26,6 +26,7 @@ from mlmm.core.utils import prepare_input_structure
 from mlmm.domain.spatial import within_distance_cutoff
 from mlmm.io.pdb_indexing import reject_ambiguous_model_atom
 from mlmm.io.structure_formats import (
+    companion_cif_path,
     coordinate_template_for,
     register_output_template_and_write_cif,
 )
@@ -488,11 +489,21 @@ def define_layers(
     radius_freeze: float = DEFAULT_RADIUS_FREEZE,
 ) -> Dict[str, List[int]]:
     """Define layers through the PDB/mmCIF normalization bridge."""
+    output_pdb = _effective_output_pdb(output_pdb)
+    companion = companion_cif_path(output_pdb).resolve()
+    for source in (input_pdb, model_pdb):
+        if source is None:
+            continue
+        input_path = Path(source).resolve()
+        if input_path == companion or (
+            input_path.exists() and companion.exists() and input_path.samefile(companion)
+        ):
+            raise ValueError(f"Input {source} physically aliases define-layer companion {companion}.")
+
     prepared_input = prepare_input_structure(Path(input_pdb))
     prepared_model = (
         prepare_input_structure(Path(model_pdb)) if model_pdb is not None else None
     )
-    output_pdb = _effective_output_pdb(output_pdb)
     try:
         layer_indices = _define_layers_pdb(
             input_pdb=prepared_input.source_path,

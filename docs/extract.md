@@ -105,13 +105,13 @@ With several inputs, each structure selects its residues, and the union of the s
 | Inputs | `-o` | Output |
 | --- | --- | --- |
 | One | not given | `pocket.pdb` |
-| Several | not given | `pocket_<input name>.pdb` for each input, with numbers added when names repeat |
+| Several | not given | `pocket_<input name>.pdb` for each input, with suffixes such as `_01` and `_02` when names repeat |
 | Several | one path | one multi-model file |
 | Several | one path per input | one file per input |
 
 Use a `.cif` or `.mmcif` output path for an mmCIF file. For a nonempty PDB model, `extract` also writes a `.cif` with the original identifiers for {ref}`mmCIF input <mmcif-input>` or for a PDB that has 10,000 or more residues, 99,999 or more atoms, values beyond the PDB field widths, or repeated atom names within a residue. For a PDB with alternate locations or several models, the same rules apply to the chosen conformers of the first model. The companion replaces a `.pdb` suffix with `.cif` or appends `.cif` to other PDB output names. An empty model written directly as mmCIF contains a data block without atom records.
 
-Any other number of `-o` paths stops with an error, and so does an output path that is the input file itself. Missing parent directories are created. `result.json` holds the atom counts (`n_atoms_raw`, `n_atoms_extracted`, `n_link_hydrogens`), the charges (`total_charge`, `protein_charge`, `ligand_total_charge`, `ion_total_charge`), and the settings used; see [JSON Output Reference](json-output.md).
+Any other number of `-o` paths stops with an error. The output and any companion CIF must use different files from the inputs and any center or selected-residue structure. Missing parent directories are created. `result.json` holds the atom counts (`n_atoms_raw`, `n_atoms_extracted`, `n_link_hydrogens`), the charges (`total_charge`, `protein_charge`, `ligand_total_charge`, `ion_total_charge`), and the settings used; see [JSON Output Reference](json-output.md).
 
 ---
 

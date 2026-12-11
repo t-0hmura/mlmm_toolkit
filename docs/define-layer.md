@@ -68,7 +68,7 @@ mlmm define-layer -i system.pdb --model-pdb ml_region.pdb \
 └─ <input>_layered.cif   # mmCIF input, or PDB input too large for the PDB columns
 ```
 
-The PDB keeps every record of the input and changes only the B-factors. An `-o` path that ends in `.cif` or `.mmcif` is written as a PDB with the same name and `.pdb`. Under `Layer Summary`, the console prints the atom count of each layer on the lines `Layer 1 (ML, B=0):`, `Layer 2 (Movable MM, B=10):`, and `Layer 3 (Frozen MM, B=20):`, and then `Total atoms:`. Color the output by B-factor in a viewer to see the three layers.
+The PDB keeps every record of the input and changes only the B-factors. An `-o` path that ends in `.cif` or `.mmcif` is written as a PDB with the same name and `.pdb`. The companion CIF must be a separate file from the full-system input and the ML-region input. Under `Layer Summary`, the console prints the atom count of each layer on the lines `Layer 1 (ML, B=0):`, `Layer 2 (Movable MM, B=10):`, and `Layer 3 (Frozen MM, B=20):`, and then `Total atoms:`. Color the output by B-factor in a viewer to see the three layers.
 
 ---
 
