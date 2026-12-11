@@ -69,9 +69,9 @@ sudo dnf install -y alsa-lib at-spi2-atk at-spi2-core atk ca-certificates cairo 
   vulkan-loader wget xdg-utils
 ```
 
-Use the existing compiler. If gcc or CUDA is missing, load them from the system (on HPC, for example with `module load`). If the system has no C compiler or CUDA, or you do not want to use them, `conda install -c conda-forge cuda-nvcc` installs both into the environment; reactivate the environment afterwards. On HPC, ask the administrator for any missing Chrome libraries.
+Use the existing compiler if it supports C++20 (`c++ -std=c++20 -x c++ -fsyntax-only /dev/null` succeeds). If gcc is missing or too old for C++20, or CUDA is missing, load them from the system (on HPC, for example with `module load`). If the system has no C compiler or CUDA, or you do not want to use them, `conda install -c conda-forge cuda-nvcc` installs both into the environment; reactivate the environment afterwards. On HPC, ask the administrator for any missing Chrome libraries.
 
-If a compiler or CUDA is missing, `mlmm` stops and prints these two options.
+If a compiler or CUDA is missing, or the compiler is too old for C++20, `mlmm` stops and prints these two options.
 
 (step-by-step-installation)=
 ## Step-by-step installation

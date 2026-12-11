@@ -41,7 +41,7 @@ Starting from the reactant (R) and product (P) structures of the full system, th
 - **Python:** 3.12 (recommended) or 3.13.
 - **GPU:** an NVIDIA GPU.
 - **AmberTools (`tleap`):** builds the topology in `mm-parm` and `all`; not needed when you reuse a matching `--parm7`.
-- **C++20 compiler:** for the default `hessian_ff` MM backend. UMA and model compilation on a GPU also need a C compiler (`gcc`). Model compilation on a CPU needs `g++`.
+- **C++20 compiler:** for the default `hessian_ff` MM backend. UMA and model compilation on a GPU also need a C compiler (`gcc`). Model compilation on a CPU needs `g++`. If `gcc` is missing or too old for C++20, load a newer one or install one with conda: [System prerequisites](docs/installation.md#system-prerequisites).
 - **Chrome libraries:** image export (PNG, JPEG, SVG, PDF) needs operating-system libraries that pip and conda do not install: [System prerequisites](docs/installation.md#system-prerequisites).
 - **pdbfixer:** needed only for `mm-parm --add-h`.
 

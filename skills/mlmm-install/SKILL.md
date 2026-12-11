@@ -53,8 +53,9 @@ a bare container or cluster node often lacks both. On a GPU, UMA compiles code a
 GPU and a C++ compiler (`g++`) on a CPU; `hessian_ff` needs a C++20 compiler.
 Image export (PNG, JPEG, SVG, PDF) needs the operating-system libraries of the Chrome that
 `plotly_get_chrome -y` downloads. Use the existing compiler; check with
-`${CC:-gcc} --version` (`${CXX:-g++} --version` for C++).
-If gcc or CUDA is missing, load them from the system (on HPC,
+`${CC:-gcc} --version`, and check C++20 for `hessian_ff` with
+`${CXX:-g++} -std=c++20 -x c++ -fsyntax-only /dev/null`.
+If gcc is missing or too old for C++20, or CUDA is missing, load them from the system (on HPC,
 `module load gcc <CUDA_MODULE>`). If the system has no C compiler or CUDA, or
 you do not want to use them, install both into the env instead:
 

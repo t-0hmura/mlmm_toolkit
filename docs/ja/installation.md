@@ -69,9 +69,9 @@ sudo dnf install -y alsa-lib at-spi2-atk at-spi2-core atk ca-certificates cairo 
   vulkan-loader wget xdg-utils
 ```
 
-既存のコンパイラを使います。gcc や CUDA が無い場合は、システムのものを読み込んでください（HPC では `module load` など）。システムに C コンパイラや CUDA が無い場合や使わない場合は、`conda install -c conda-forge cuda-nvcc` で両方を環境に入れられます（入れた後に環境を再度 activate してください）。HPC で Chrome のライブラリが足りない場合は管理者に依頼してください。
+既存のコンパイラが C++20 に対応していれば（`c++ -std=c++20 -x c++ -fsyntax-only /dev/null` が通れば）、それを使います。gcc が無いか古くて C++20 に対応していない場合や、CUDA が無い場合は、システムのものを読み込んでください（HPC では `module load` など）。システムに C コンパイラや CUDA が無い場合や使わない場合は、`conda install -c conda-forge cuda-nvcc` で両方を環境に入れられます（入れた後に環境を再度 activate してください）。HPC で Chrome のライブラリが足りない場合は管理者に依頼してください。
 
-コンパイラや CUDA が足りないときは、`mlmm` が止まり、この 2 つの方法を表示します。
+コンパイラや CUDA が足りないときや、コンパイラが C++20 に対応していないときは、`mlmm` が止まり、この 2 つの方法を表示します。
 
 (ja-step-by-step-installation)=
 ## 詳細なインストール手順
