@@ -7,9 +7,9 @@ all-missing conformer, and ties are resolved by first appearance.
 
 from __future__ import annotations
 
-from collections.abc import Iterable
+from collections.abc import Hashable, Iterable
 import math
-from typing import Optional
+from typing import Optional, TypeVar
 
 
 AltlocObservation = tuple[str, Optional[float], int]
@@ -68,6 +68,41 @@ def choose_altloc_label(observations: Iterable[AltlocObservation]) -> str:
         return occupancy_choice_key(mean, int(first_index))
 
     return max(stats.items(), key=score)[0]
+
+
+_ResidueGroup = TypeVar("_ResidueGroup", bound=Hashable)
+
+
+def residue_altloc_aliases(
+    atoms: Iterable[tuple[Hashable, _ResidueGroup, str, str]],
+) -> dict[_ResidueGroup, _ResidueGroup]:
+    """Link residue variants with disjoint labels at the same position."""
+    positions: dict[Hashable, dict[_ResidueGroup, tuple[set[str], set[str]]]] = {}
+    for position, group, name, label in atoms:
+        labels, names = positions.setdefault(position, {}).setdefault(group, (set(), set()))
+        names.add(name)
+        if label:
+            labels.add(label)
+
+    aliases: dict[_ResidueGroup, _ResidueGroup] = {}
+    for groups in positions.values():
+        if len(groups) < 2:
+            continue
+        labels = [group_labels for group_labels, _ in groups.values()]
+        assigned = set().union(*labels)
+        if not assigned or len(assigned) != sum(map(len, labels)):
+            continue
+        if not all(labels):
+            # A shared-only group belongs to the variant only if the two
+            # groups have an atom in common.
+            if len(groups) != 2:
+                continue
+            (_, left_names), (_, right_names) = groups.values()
+            if not left_names & right_names:
+                continue
+        first, *others = groups
+        aliases.update((group, first) for group in others)
+    return aliases
 
 
 __all__ = [

@@ -25,8 +25,9 @@ from mlmm.io.altloc import (
     choose_altloc_label,
     occupancy_choice_key,
     parsed_occupancy,
+    residue_altloc_aliases,
 )
-from mlmm.core.residue_data import C_TERMINAL_RESNAMES, N_TERMINAL_RESNAMES, TERMINAL_RESNAME_BASE
+from mlmm.core.residue_data import C_TERMINAL_RESNAMES, N_TERMINAL_RESNAMES, TERMINAL_RESNAME_BASE, WATER_RES
 
 
 logger = logging.getLogger(__name__)
@@ -184,10 +185,25 @@ def _float_or(value: str, default: float) -> float:
         return default
 
 
+def _shared_atom_in_conformer(record: AtomSiteRecord, chosen: AtomSiteRecord) -> AtomSiteRecord:
+    if (record.group_pdb, record.resname, record.label_asym_id) == (
+        chosen.group_pdb, chosen.resname, chosen.label_asym_id
+    ):
+        return record
+    return replace(
+        record, group_pdb=chosen.group_pdb, resname=chosen.resname,
+        label_comp_id=chosen.label_comp_id, label_asym_id=chosen.label_asym_id,
+        label_entity_id=chosen.label_entity_id, label_seq_id=chosen.label_seq_id,
+    )
+
+
 def _coherent_altloc_records(
     records: Sequence[AtomSiteRecord], *, preserve_repeated_names: bool = False
 ) -> tuple[list[AtomSiteRecord], int]:
     """Choose one labelled conformer per residue and retain shared atoms."""
+
+    if not any(record.altloc.strip() for record in records):
+        return list(records), 0
 
     occurrences: list[list[AtomSiteRecord]] = []
     previous_key: tuple[str, ...] | None = None
@@ -198,6 +214,18 @@ def _coherent_altloc_records(
             occurrences.append([])
             previous_key = key
         occurrences[-1].append(record)
+
+    aliases = residue_altloc_aliases(
+        (record.residue_key, index, record.atom_name.strip(), record.altloc.strip())
+        for index, residue_records in enumerate(occurrences)
+        for record in residue_records
+        if record.resname.upper() not in WATER_RES
+    )
+    if aliases:
+        groups: dict[int, list[AtomSiteRecord]] = {}
+        for index, residue_records in enumerate(occurrences):
+            groups.setdefault(aliases.get(index, index), []).extend(residue_records)
+        occurrences = list(groups.values())
 
     selected: list[AtomSiteRecord] = []
     removed = 0
@@ -224,11 +252,11 @@ def _coherent_altloc_records(
             for record_index, record in enumerate(residue_records)
         )
 
+        chosen_records = [
+            record for record in residue_records if record.altloc.strip() == chosen
+        ]
+        chosen_site = chosen_records[0]
         if preserve_repeated_names:
-            chosen_records = [
-                record for record in residue_records if record.altloc.strip() == chosen
-            ]
-            resname = chosen_records[0].resname
             replacements = Counter(record.atom_name.strip() for record in chosen_records)
             before = len(selected)
             for record in residue_records:
@@ -239,17 +267,14 @@ def _coherent_altloc_records(
                 elif not label:
                     if replacements[name]:
                         replacements[name] -= 1
-                    elif record.resname != resname:
-                        selected.append(replace(record, resname=resname, label_comp_id=resname))
                     else:
-                        selected.append(record)
+                        selected.append(_shared_atom_in_conformer(record, chosen_site))
             removed += len(residue_records) - (len(selected) - before)
             continue
 
         chosen_by_name: dict[str, list[AtomSiteRecord]] = {}
-        for record in residue_records:
-            if record.altloc.strip() == chosen:
-                chosen_by_name.setdefault(record.atom_name.strip(), []).append(record)
+        for record in chosen_records:
+            chosen_by_name.setdefault(record.atom_name.strip(), []).append(record)
 
         kept = 0
         emitted_chosen: set[str] = set()
@@ -261,7 +286,7 @@ def _coherent_altloc_records(
                 # record. Otherwise preserve every blank record, including
                 # repeated generic atom names in small-molecule PDB files.
                 if name not in chosen_by_name:
-                    selected.append(record)
+                    selected.append(_shared_atom_in_conformer(record, chosen_site))
                     kept += 1
                 continue
             if label != chosen or name in emitted_chosen:
@@ -842,7 +867,43 @@ def _bridge_residue_ids(residue_keys: Sequence[tuple]) -> Iterator[tuple[str, in
             yield _CHAIN_IDS[chain_index], count
 
 
-def write_internal_pdb(records: Sequence[AtomSiteRecord], path: Path | str) -> None:
+def _wrapped_pdb_residue_ids(
+    residues: Sequence[AtomSiteRecord],
+) -> list[tuple[str, int, str]]:
+    """Keep wrapped PDB numbers and assign free insertion codes to repeated IDs."""
+    ids: list[tuple[str, int, str, str]] = []
+    for record in residues:
+        chain, hetero, _, code = _biopython_pdb_residue_id(record)
+        number = int(record.resseq)
+        if not -999 <= number <= 9999:
+            return []
+        ids.append((chain, number, code, hetero))
+    # The geometry reader groups atoms by chain. Use the regular bridge
+    # when retaining chain IDs would reorder the coordinate template.
+    chain_runs = [chain for chain, _ in groupby(ids, key=lambda entry: entry[0])]
+    if len(chain_runs) != len(set(chain_runs)):
+        return []
+
+    occupied = set(ids)
+    assigned: set[tuple[str, int, str, str]] = set()
+    result = []
+    for chain, number, code, hetero in ids:
+        ident = (chain, number, code, hetero)
+        if ident in assigned:
+            code = next((candidate for candidate in "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+                         if (chain, number, candidate, hetero) not in occupied), "")
+            if not code:
+                return []
+            ident = (chain, number, code, hetero)
+            occupied.add(ident)
+        assigned.add(ident)
+        result.append((chain, number, code))
+    return result
+
+
+def write_internal_pdb(
+    records: Sequence[AtomSiteRecord], path: Path | str, *, keep_wrapped_ids: bool = False
+) -> None:
     """Write records using safe one-character chains and four-digit residue IDs."""
 
     path = Path(path)
@@ -853,12 +914,17 @@ def write_internal_pdb(records: Sequence[AtomSiteRecord], path: Path | str) -> N
             f"Structure has {residue_count} residues; internal PDB bridge supports "
             f"at most {_MAX_RESIDUES:,}."
         )
-    residue_keys = [
-        record.residue_key
+    residues = [
+        record
         for index, (record, occurrence) in enumerate(zip(records, occurrence_indices))
         if index == 0 or occurrence != occurrence_indices[index - 1]
     ]
-    residue_ids = list(_bridge_residue_ids(residue_keys))
+    residue_keys = [record.residue_key for record in residues]
+    residue_ids = []
+    if keep_wrapped_ids and len(set(residue_keys)) < len(residue_keys):
+        residue_ids = _wrapped_pdb_residue_ids(residues)
+    if not residue_ids:
+        residue_ids = [(chain, number, "") for chain, number in _bridge_residue_ids(residue_keys)]
 
     internal_atom_names = _internal_atom_names(records, occurrence_indices)
     lines: list[str] = []
@@ -866,7 +932,7 @@ def write_internal_pdb(records: Sequence[AtomSiteRecord], path: Path | str) -> N
     for index, (record, internal_atom_name, occurrence) in enumerate(
         zip(records, internal_atom_names, occurrence_indices)
     ):
-        chain, resseq = residue_ids[occurrence]
+        chain, resseq, icode = residue_ids[occurrence]
         if previous_chain is not None and chain != previous_chain:
             lines.append("TER\n")
         previous_chain = chain
@@ -892,7 +958,7 @@ def write_internal_pdb(records: Sequence[AtomSiteRecord], path: Path | str) -> N
                 "required by the internal bridge."
             )
         lines.append(
-            f"{record_name}{serial:5d} {atom_field}{' ':1}{resname:>3} {chain:1}{resseq:4d}{' ':1}   "
+            f"{record_name}{serial:5d} {atom_field}{' ':1}{resname:>3} {chain:1}{resseq:4d}{icode:1}   "
             f"{record.x:8.3f}{record.y:8.3f}{record.z:8.3f}"
             f"{occupancy_field:>6}{bfactor_field:>6}          "
             f"{record.element:>2s}{_formal_charge_to_pdb(record.formal_charge)}\n"
@@ -927,7 +993,7 @@ def normalize_structure_to_pdb(
     tmp_dir = Path(tempfile.mkdtemp(prefix="mlmm_structure_"))
     internal = tmp_dir / f"{source.stem}.pdb"
     try:
-        write_internal_pdb(records, internal)
+        write_internal_pdb(records, internal, keep_wrapped_ids=source_format == "pdb")
     except BaseException:
         shutil.rmtree(tmp_dir, ignore_errors=True)
         raise

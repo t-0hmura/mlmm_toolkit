@@ -43,7 +43,7 @@ from typing import Dict, Iterable, Iterator, List, Optional, Set, Tuple
 import click
 
 from mlmm.core.residue_data import WATER_RES
-from mlmm.io.altloc import choose_altloc_label
+from mlmm.io.altloc import choose_altloc_label, residue_altloc_aliases
 
 COORD_RECORDS = ("ATOM  ", "HETATM")
 ANISOU_RECORD = "ANISOU"
@@ -70,7 +70,9 @@ def ensure_len(core: str, n: int) -> str:
     return core if len(core) >= n else core.ljust(n)
 
 
-def blank_altloc(line: str, *, resname_field: Optional[str] = None) -> str:
+def blank_altloc(
+    line: str, *, resname_field: Optional[str] = None, record_field: Optional[str] = None
+) -> str:
     """
     Blank the altLoc field and optionally write the chosen residue name.
 
@@ -82,7 +84,8 @@ def blank_altloc(line: str, *, resname_field: Optional[str] = None) -> str:
     remainder = core[ALTLOC_IDX + 1:]
     if resname_field is not None:
         remainder = resname_field + core[21:]
-    return core[:ALTLOC_IDX] + " " + remainder + nl
+    prefix = (record_field or core[:6]) + core[6:ALTLOC_IDX]
+    return prefix + " " + remainder + nl
 
 
 def atom_serial_5(line: str) -> str:
@@ -133,35 +136,18 @@ def altloc_label(line: str) -> str:
 
 def process_block(lines: List[str]) -> List[str]:
     """Select one conformer per residue and retain its matching ANISOU records."""
-    atoms_by_position: Dict[Tuple[str, ...], Dict[_ResidueKey, Set[str]]] = {}
-    labels_by_residue: Dict[_ResidueKey, Set[str]] = {}
     atoms = {}
     for index, line in enumerate(lines):
-        if not line.startswith(COORD_RECORDS):
-            continue
-        residue = residue_identity_key(line)
-        name = line[12:16].strip()
-        label = altloc_label(line)
-        atoms[index] = (residue, name, label)
-        if label:
-            labels_by_residue.setdefault(residue, set()).add(label)
-        if line[17:20].strip().upper() not in WATER_RES:
-            groups = atoms_by_position.setdefault(residue[1:], {})
-            groups.setdefault(residue, set()).add(name)
+        if line.startswith(COORD_RECORDS):
+            atoms[index] = (residue_identity_key(line), line[12:16].strip(), altloc_label(line))
 
-    # A residue variant can change record type or residue name. A shared atom
-    # name and distinct labels at the same position identify the variants.
-    # Keep waters and other residues with no names in common independent.
-    aliases: Dict[_ResidueKey, _ResidueKey] = {}
-    for groups in atoms_by_position.values():
-        if len(groups) != 2:
-            continue
-        (left, left_names), (right, right_names) = groups.items()
-        left_labels = labels_by_residue.get(left, set())
-        right_labels = labels_by_residue.get(right, set())
-        if (left_names & right_names and (left_labels or right_labels)
-                and left_labels.isdisjoint(right_labels)):
-            aliases[right] = left
+    # Waters can share the position of a protein residue without being one
+    # of its variants.
+    aliases = residue_altloc_aliases(
+        (residue[1:], residue, name, label)
+        for index, (residue, name, label) in atoms.items()
+        if lines[index][17:20].strip().upper() not in WATER_RES
+    )
 
     observations: Dict[_ResidueKey, List[Tuple[str, Optional[float], int]]] = {}
     for index, (residue, name, label) in atoms.items():
@@ -178,13 +164,13 @@ def process_block(lines: List[str]) -> List[str]:
     # Pair repeated names by their order within each label. Each selected
     # record can replace one blank record with the same name in the residue.
     replacements: Counter[Tuple[_ResidueKey, str]] = Counter()
-    selected_resnames: Dict[_ResidueKey, str] = {}
-    kept: Dict[int, Optional[str]] = {}
+    selected_fields: Dict[_ResidueKey, Tuple[str, str]] = {}
+    kept: Dict[int, Optional[Tuple[str, str]]] = {}
     for index, (residue, name, label) in atoms.items():
         if label and label == selected_labels[residue]:
             replacements[residue, name] += 1
             kept[index] = None
-            selected_resnames.setdefault(residue, lines[index][17:21])
+            selected_fields.setdefault(residue, (lines[index][:6], lines[index][17:21]))
 
     for index, (residue, name, label) in atoms.items():
         if label:
@@ -192,19 +178,21 @@ def process_block(lines: List[str]) -> List[str]:
         if replacements[residue, name]:
             replacements[residue, name] -= 1
         else:
-            resname = selected_resnames.get(residue)
-            kept[index] = resname if resname != lines[index][17:21] else None
+            fields = selected_fields.get(residue)
+            kept[index] = fields if fields != (lines[index][:6], lines[index][17:21]) else None
 
-    chosen_serials = {atom_serial_5(lines[index]): resname for index, resname in kept.items()}
+    chosen_serials = {atom_serial_5(lines[index]): fields for index, fields in kept.items()}
     out: List[str] = []
     for index, line in enumerate(lines):
         if index in atoms:
             if index in kept:
-                out.append(blank_altloc(line, resname_field=kept[index]))
+                record_field, resname_field = kept[index] or (None, None)
+                out.append(blank_altloc(line, resname_field=resname_field, record_field=record_field))
         elif line.startswith(ANISOU_RECORD):
             serial = atom_serial_5(line)
             if serial in chosen_serials:
-                out.append(blank_altloc(line, resname_field=chosen_serials[serial]))
+                _, resname_field = chosen_serials[serial] or (None, None)
+                out.append(blank_altloc(line, resname_field=resname_field))
         else:
             out.append(line)
     return out

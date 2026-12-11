@@ -311,7 +311,7 @@ IRC は `execution_status` と `scientific_status` を出し、方向ごとの�
 | `protein_charge` | float | タンパク質電荷 |
 | `ligand_total_charge` | float | リガンド電荷合計 |
 | `ion_total_charge` | float | イオン電荷合計 |
-| `unknown_residue_charges` | object | `{残基名: 電荷}` |
+| `unknown_residue_charges` | object | 残基名（例 `SAM`）をキーとする電荷。同じ名前の残基で電荷が異なる場合は、その名前の残基ごとのラベル（例 `A:1 SAM`）をキーとする。 |
 | `center` | string | 基質指定（`-c` の値）: PDB パス、残基 ID リスト（例 `'A:123,B:456'`）、または残基名リスト（例 `'GPP,MMT'`） |
 | `radius` | float | 抽出半径 (Å) |
 | `input_files` | string[] | 入力 PDB パス |

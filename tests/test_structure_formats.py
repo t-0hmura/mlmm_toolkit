@@ -2516,3 +2516,115 @@ def test_multi_extract_repeats_proline_neighbor_selection_across_inputs(
     with pytest.raises(RuntimeError, match="Removed atoms differ"):
         extract.extract_api(inputs, "LIG", [str(tmp_path / "out.pdb")], radius=0.5)
     assert seen == [{2, 3, 4, 10}, {2, 3, 4, 10}]
+
+
+@pytest.mark.parametrize("layout", ["pdb_mixed", "pdb_hetero", "mmcif_mixed"])
+def test_residue_type_altloc_selects_one_residue(tmp_path, layout):
+    from mlmm.io.pdb_fix import clean_pdb_file
+    from mlmm.io.structure_formats import read_mmcif_atom_sites, read_pdb_atom_sites
+
+    if layout == "mmcif_mixed":
+        source = tmp_path / "variants.cif"
+        fields = (
+            "group_PDB type_symbol label_atom_id label_comp_id label_asym_id "
+            "label_seq_id label_alt_id auth_asym_id auth_seq_id Cartn_x Cartn_y Cartn_z occupancy"
+        )
+        source.write_text(
+            "data_variants\nloop_\n" + "".join(f"_atom_site.{field}\n" for field in fields.split())
+            + "ATOM N N CYS X 1 . A 69 0 0 0 1\n"
+            + "ATOM C CA CYS X 1 A A 69 1 0 0 0.3\n"
+            + "HETATM C CA CSO Y . B A 69 2 0 0 0.7\n"
+        )
+        records = read_mmcif_atom_sites(source)
+        assert {(r.group_pdb, r.resname, r.atom_name) for r in records} == {
+            ("HETATM", "CSO", "N"), ("HETATM", "CSO", "CA"),
+        }
+        return
+
+    source = tmp_path / "variants.pdb"
+    if layout == "pdb_mixed":
+        lines = [
+            _audit_pdb_atom(1, " N  ", "CYS", "A", 69, (0, 0, 0), "N", record="ATOM"),
+            _audit_pdb_atom(2, " CA ", "CYS", "A", 69, (1, 0, 0), "C", altloc="A", occupancy=.3, record="ATOM"),
+            _audit_pdb_atom(3, " CA ", "CSO", "A", 69, (2, 0, 0), "C", altloc="B", occupancy=.7),
+        ]
+        expected = {("HETATM", "CSO", "N"), ("HETATM", "CSO", "CA")}
+    else:
+        lines = [
+            _audit_pdb_atom(1, " C1 ", "DNC", "A", 302, (0, 0, 0), "C", altloc="A", occupancy=.7),
+            _audit_pdb_atom(2, " C2 ", "CAT", "A", 302, (1, 0, 0), "C", altloc="B", occupancy=.3),
+        ]
+        expected = {("HETATM", "DNC", "C1")}
+    source.write_text("".join(lines) + "END\n")
+
+    cleaned = tmp_path / "cleaned.pdb"
+    clean_pdb_file(source, cleaned)
+    assert {
+        (line[:6].strip(), line[17:20], line[12:16].strip())
+        for line in cleaned.read_text().splitlines() if line.startswith(("ATOM  ", "HETATM"))
+    } == expected
+    records, *_ = read_pdb_atom_sites(source)
+    assert {(r.group_pdb, r.resname, r.atom_name) for r in records} == expected
+
+
+@pytest.mark.parametrize("record", ["ATOM", "HETATM"])
+def test_extract_ace_methyl_hydrogens_are_neutral(tmp_path, record):
+    from mlmm.workflows.charge_prep import infer_present_terminal_cap_ids
+    from mlmm.workflows.extract import extract_api, load_structure, mark_atoms_to_skip
+
+    source = tmp_path / "acetyl.pdb"
+    source.write_text("".join(
+        _audit_pdb_atom(i, name, "ACE", "A", 1, xyz, element, record=record)
+        for i, (name, xyz, element) in enumerate([
+            (" C  ", (0, 0, 0), "C"), (" O  ", (0, 1.2, 0), "O"),
+            (" CH3", (-1.5, 0, 0), "C"), (" H1 ", (-2, 0, 1), "H"),
+            (" H2 ", (-2, 1, 0), "H"), (" H3 ", (-2, -1, 0), "H"),
+        ], 1)
+    ) + "END\n")
+    output = tmp_path / "model.pdb"
+    summary = extract_api([str(source)], "ACE", [str(output)], radius=0)["charge_summary"]
+    assert summary["total_charge"] == 0
+
+    structure = load_structure(str(source), "ace")
+    ids = {residue.get_full_id() for residue in structure.get_residues()}
+    assert infer_present_terminal_cap_ids(structure, ids) == (set(), set())
+    skip = mark_atoms_to_skip(structure, ids, set(), False)
+    assert not (skip.get(next(iter(ids)), set()) & {"H1", "H2", "H3"})
+
+
+@pytest.mark.parametrize("selected", ["MET,NME", "NME"])
+def test_extract_nme_methyl_survives_segment_end(tmp_path, selected):
+    from mlmm.workflows.extract import extract_api
+
+    source = tmp_path / "amide.pdb"
+    source.write_text("".join([
+        _audit_pdb_atom(1, " CA ", "MET", "A", 1, (-1.45, 0, 0), "C", record="ATOM"),
+        _audit_pdb_atom(2, " C  ", "MET", "A", 1, (0, 0, 0), "C", record="ATOM"),
+        _audit_pdb_atom(3, " O  ", "MET", "A", 1, (0, -1.2, 0), "O", record="ATOM"),
+        _audit_pdb_atom(4, " N  ", "NME", "A", 2, (1.33, 0, 0), "N"),
+        _audit_pdb_atom(5, " C  ", "NME", "A", 2, (2.8, 0, 0), "C"),
+        _audit_pdb_atom(6, " O  ", "LIG", "B", 1, (10, 0, 0), "O"),
+    ]) + "END\n")
+    output = tmp_path / "model.pdb"
+    extract_api([str(source)], "LIG", [str(output)], radius=0, selected_resn=selected, add_linkh=True)
+    assert any(
+        line[17:20] == "NME" and line[12:16].strip() == "C"
+        for line in output.read_text().splitlines() if line.startswith(("ATOM  ", "HETATM"))
+    )
+
+
+def test_extract_writes_wrapped_water_insertion_code(tmp_path):
+    from mlmm.workflows.extract import extract_api
+
+    source = tmp_path / "snapshot.pdb"
+    source.write_text("".join([
+        _audit_pdb_atom(1, " O1 ", "LIG", "A", 200, (0, 0, 0), "O"),
+        _audit_pdb_atom(2, " OW ", "SOL", "W", 1, (2, 0, 0), "O", record="ATOM"),
+        _audit_pdb_atom(3, " OW ", "SOL", "W", 0, (50, 0, 0), "O", record="ATOM"),
+        _audit_pdb_atom(4, " OW ", "SOL", "W", 1, (0, 2, 0), "O", record="ATOM"),
+    ]) + "END\n")
+    output = tmp_path / "model.pdb"
+    extract_api([str(source)], "LIG", [str(output)])
+    waters = [line for line in output.read_text().splitlines()
+              if line.startswith(("ATOM  ", "HETATM")) and line[17:20] == "SOL"]
+    assert [line[21:27] for line in waters] == ["W   1 ", "W   1A"]

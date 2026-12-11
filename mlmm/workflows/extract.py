@@ -182,7 +182,8 @@ _MAX_BOUNDARY_BOND_DISTANCE = _BOUNDARY_BOND_SCALE * 2.0 * max(
     help=(
         "Output path(s). Use .cif or .mmcif for mmCIF output. Nonempty PDB outputs get a .cif "
         "companion with original IDs for mmCIF input or PDB input that reaches PDB size "
-        "limits, overflows its fields, or has repeated atom names in a residue. These rules "
+        "limits, overflows its fields, has repeated atom names within a residue, or has residue "
+        "IDs that differ only by segment ID (segID). These rules "
         "apply after choosing alternate locations and the first MODEL of a PDB. For several "
         "inputs, one path writes a multi-model file, and one path per input writes separate files."
     ),
@@ -1253,11 +1254,14 @@ def mark_atoms_to_skip(structure, selected_ids: Set[Tuple], center_ids: Set[Tupl
             n_res = chain_obj.child_dict[n_id[3]]
             c_res = chain_obj.child_dict[c_id[3]]
 
-            # N-terminal cap deletion (only for amino acids; skip if PRO/HYP or explicitly kept)
-            if (standard_resname(n_res) in amino_acids) and (standard_resname(n_res) not in PROLINE_RESNAMES) and (n_id not in keep_ncap_ids):
+            n_name = standard_resname(n_res)
+            c_name = standard_resname(c_res)
+            # ACE methyl hydrogens can use the same names as terminal ammonium hydrogens.
+            if (n_name in amino_acids and n_name != "ACE" and n_name not in PROLINE_RESNAMES
+                    and n_id not in keep_ncap_ids):
                 add(n_id, {"N", "H", "HN"} | N_TERMINAL_H)
-            # The carbonyl is part of the ACE cap itself.
-            if (standard_resname(c_res) in amino_acids and standard_resname(c_res) != "ACE"
+            # CCD names both the ACE carbonyl carbon and NME methyl carbon C.
+            if (c_name in amino_acids and c_name not in {"ACE", "NME"}
                     and c_id not in keep_ccap_ids):
                 add(c_id, {"C", "O"} | C_TERMINAL_O)
 
@@ -1597,7 +1601,7 @@ def compute_charge_summary(structure,
             # truncation logic) carries an ionized-terminus formal charge that
             # the internal AMINO_ACIDS value omits. Mirror the cap atoms the
             # truncation preserves for Amber and CHARMM termini.
-            if keep_ccap_ids or keep_ncap_ids:
+            if rn != "ACE" and (keep_ccap_ids or keep_ncap_ids):
                 atom_names = {a.get_name() for a in res}
                 if fid in keep_ccap_ids and atom_names & {"OXT", "OT2"} \
                         and rn not in C_TERMINAL_RESNAMES:
@@ -1711,9 +1715,9 @@ def log_charge_summary(prefix: str,
 
     if unk_map:
         items = ", ".join(f"{res}: {q:g}" for res, q in sorted(unk_map.items()))
-        _echo_info("%s Per-resname ligand charges: %s", prefix, items)
+        _echo_info("%s Ligand charges: %s", prefix, items)
     else:
-        _echo_info("%s Per-resname ligand charges: (none)", prefix)
+        _echo_info("%s Ligand charges: (none)", prefix)
 
     _echo_info("%s Net protein charge: %+g", prefix, protein, level=1)
     _echo_info("%s Net ligand charge: %+g", prefix, ligand, level=1)
