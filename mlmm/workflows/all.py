@@ -8,7 +8,7 @@ from mlmm.cli.completion import completion_guard, record_completion
 
 from collections.abc import Mapping
 from copy import deepcopy
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from types import MappingProxyType
 from typing import List, Sequence, Optional, Tuple, Dict, Any
@@ -118,6 +118,7 @@ from mlmm.workflows import irc as _irc_cli
 from mlmm.io.trj2fig import build_figure, run_trj2fig, transform_series
 from mlmm.io.plotly_image import write_plotly_image
 from mlmm.io.path_mode_cache import load_path_mode_cache, write_path_mode_cache
+from mlmm.io.pdb_indexing import INTERNAL_MODEL_IDS
 from mlmm.io.summary import (
     emit_method_citations,
     format_endpoint_connectivity_warning,
@@ -131,6 +132,7 @@ from mlmm.io.structure_formats import (
     register_coordinate_template,
     register_output_template_and_write_cif,
     restore_pdb_terminal_resnames,
+    unregister_coordinate_template,
 )
 from mlmm.workflows.align_freeze import (
     align_and_refine_sequence_inplace,
@@ -166,6 +168,7 @@ from mlmm.core.utils import (
     read_bfactors_from_pdb,
     read_xyz_as_blocks,
     read_xyz_first_last,
+    resolve_ml_layer_assignment,
     verbose_level,
     yaml_section_has_key,
     xyz_blocks_first_last,
@@ -903,7 +906,9 @@ def _validate_all_freeze_atom_bounds(
             )
 
 
-def _write_ml_region_definition(pocket_pdb: Path, dest: Path) -> Path:
+def _write_ml_region_definition(
+    pocket_pdb: Path, dest: Path, *, internal_ids: bool = False
+) -> Path:
     """
     Write a link-free atom-selection PDB for downstream ML/MM commands.
 
@@ -918,13 +923,45 @@ def _write_ml_region_definition(pocket_pdb: Path, dest: Path) -> Path:
     except FileNotFoundError:
         raise click.ClickException(f"[all] Pocket PDB not found while building ML region: {pocket_pdb}")
     kept: List[str] = []
+    if internal_ids and lines[:1] != [INTERNAL_MODEL_IDS]:
+        kept.append(INTERNAL_MODEL_IDS)
+    source_template = coordinate_template_for(pocket_pdb)
+    selected_records = []
+    atom_index = 0
     for line in lines:
         if line.startswith(("ATOM  ", "HETATM")):
+            record = source_template.records[atom_index] if source_template is not None else None
+            atom_index += 1
             if line[12:16].strip() == "HL" and line[17:20].strip() == "LKH":
                 continue
+            if record is not None:
+                selected_records.append(record)
         kept.append(line)
     dest.write_text("".join(kept), encoding="utf-8")
+    if source_template is not None:
+        register_coordinate_template(dest, replace(source_template, records=tuple(selected_records)))
     return dest.resolve()
+
+
+def _resolve_all_ml_region(
+    input_pdb: Path, selection: Path, work_dir: Path, *, from_extract: bool
+) -> None:
+    """Keep the all-stage selection in full-system order and numbering."""
+    resolved, _ = resolve_ml_layer_assignment(
+        source_path=input_pdb,
+        out_dir_path=work_dir,
+        model_pdb=selection,
+        model_indices=None,
+        detect_layer=False,
+        hess_cutoff=None,
+        movable_cutoff=None,
+        calc_cfg={},
+        protected_inputs=(),
+        allow_model_reordering=from_extract,
+    )
+    if resolved != selection:
+        shutil.copyfile(resolved, selection)
+        unregister_coordinate_template(selection)
 
 
 def _write_bfactor_ml_subset(src_pdb: Path, dest: Path) -> Optional[Path]:
@@ -962,6 +999,8 @@ def _write_bfactor_ml_subset(src_pdb: Path, dest: Path) -> Optional[Path]:
             )
         dest.parent.mkdir(parents=True, exist_ok=True)
         with open(dest, "w", encoding="utf-8") as fh:
+            if coordinate_template_for(src_pdb) is not None:
+                fh.write(INTERNAL_MODEL_IDS)
             fh.writelines(ml_lines)
             fh.write("END\n")
         return dest.resolve()
@@ -4533,8 +4572,8 @@ def _configure_all_help_visibility(command: click.Command) -> None:
     "model_pdb_override",
     type=click.Path(path_type=Path, exists=True, dir_okay=False),
     default=None,
-    help=("ML-only atom-selection PDB. It must be an unchanged, link-H-free subset "
-          "of the full PDB/parm7 in the same atom order. It takes precedence "
+    help=("PDB or mmCIF selection of ML-region atoms, without link H. For mmCIF "
+          "input, use author identifiers or the selection from extract. It takes precedence "
           "over ML membership from -c/--center or input B-factors."),
 )
 @click.option("--auto-mm-ff-set", "mm_ff_set",
@@ -6012,7 +6051,7 @@ def cli(
                     f"[all] --dry-run extract pre-check failed: {exc}"
                 ) from exc
             _dry_model_source = _write_ml_region_definition(
-                _dry_models[0], _dry_root / "ml_region.pdb"
+                model_pdb_override or _dry_models[0], _dry_root / "ml_region.pdb"
             )
             _dry_charge_summary = (
                 _dry_extract.get("charge_summary", {})
@@ -6040,8 +6079,14 @@ def cli(
             _dry_model_source = _dry_subset
         else:
             _dry_model_source = _write_ml_region_definition(
-                _dry_sources[0], _dry_root / "ml_region.pdb"
+                _dry_sources[0], _dry_root / "ml_region.pdb",
+                internal_ids=coordinate_template_for(_dry_sources[0]) is not None,
             )
+
+        _resolve_all_ml_region(
+            _dry_sources[0], _dry_model_source, _dry_root,
+            from_extract=not _dry_skip_extract and model_pdb_override is None,
+        )
 
         if charge_override is not None:
             _dry_charge = int(charge_override)
@@ -6455,9 +6500,15 @@ def cli(
                 _echo_detail(f"[all] ML region definition (B≈0 subset from layered input) → {_shown_path(ml_region_pdb)}{_ml_region_summary_suffix(ml_region_pdb)}")
         if ml_region_pdb is None:
             ml_region_pdb = _write_ml_region_definition(
-                pocket_for_ml_region, preparation_out_dir / "ml_region.pdb"
+                pocket_for_ml_region, preparation_out_dir / "ml_region.pdb",
+                internal_ids=skip_extract and coordinate_template_for(first_full_input) is not None,
             )  # reusable deliverable (--model-pdb input for follow-up runs)
             _echo_detail(f"[all] ML region definition → {_shown_path(ml_region_pdb)}{_ml_region_summary_suffix(ml_region_pdb)}")
+
+    _resolve_all_ml_region(
+        first_full_input, ml_region_pdb, work_dir,
+        from_extract=not skip_extract and model_pdb_override is None,
+    )
 
     # mm_parm: use --parm if provided, otherwise run tleap
     if parm7_override is not None:
@@ -6575,6 +6626,7 @@ def cli(
                 region_workspace,
                 preparation_out_dir,
                 xyz_paths=(ml_without_link, ml_with_link),
+                source_template=coordinate_template_for(pdb_for_mm_parm),
             )
             _echo_detail(
                 "[all] PDB companions for the two ML structures → "

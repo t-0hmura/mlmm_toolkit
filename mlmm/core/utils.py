@@ -29,6 +29,11 @@ from mlmm.domain.add_elem_info import guess_element
 from mlmm.core.output import _TAG_AWARE_MARKER, emit, format_elapsed, mlip_model_label
 from mlmm.core.result_commit import commit_payloads
 from mlmm.io.pdb_fix import clean_pdb_file, has_altloc
+from mlmm.io.pdb_indexing import (
+    INTERNAL_MODEL_IDS,
+    resolve_atom_spec_index,
+    resolve_model_selection,
+)
 from mlmm.io.structure_formats import (
     CIF_SUFFIXES,
     CoordinateTemplate,
@@ -1536,88 +1541,6 @@ def load_pdb_atom_metadata(pdb_path: Path) -> List[Dict[str, Any]]:
                 }
             )
     return atoms
-
-
-def _split_atom_spec_tokens(spec: str) -> List[str]:
-    return [
-        token
-        for token in re.split(r"[\s/:`,\\]+", spec.strip().replace(" ", ","))
-        if token
-    ]
-
-
-def resolve_atom_spec_index(spec: str, atom_meta: _Sequence[Dict[str, Any]]) -> int:
-    """Resolve 3-field or ``CHAIN:RESNAME:RESSEQ[ICODE]:ATOM`` selectors."""
-    tokens = _split_atom_spec_tokens(spec)
-    if len(tokens) not in {3, 4}:
-        raise ValueError(
-            f"Atom spec '{spec}' must have 3 fields (resname, resseq, atomname) "
-            "or 4 fields including chain ID."
-        )
-
-    tokens_upper = [t.upper() for t in tokens]
-    canonical_four = spec.count(":") == 3 and all(
-        part.strip() for part in spec.split(":")
-    )
-    canonical_parts = [part.strip() for part in spec.split(":")] if canonical_four else []
-    matches: List[int] = []
-    for idx, meta in enumerate(atom_meta):
-        resname = (meta.get("resname") or "").strip().upper()
-        resseq = meta.get("resseq")
-        atom = (meta.get("name") or "").strip().upper()
-        chain_text = (meta.get("chain") or "").strip()
-        chain = chain_text.upper()
-        if resseq is None:
-            continue
-        resseq_text = str(resseq)
-        if canonical_four:
-            chain_token, resname_token, resseq_token, atom_token = canonical_parts
-            numbered = re.fullmatch(
-                r"(?P<number>[-+]?\d+)(?P<icode>[A-Za-z]?)", resseq_token
-            )
-            if numbered is not None:
-                try:
-                    same_resseq = int(numbered.group("number")) == int(resseq_text)
-                except ValueError:
-                    same_resseq = numbered.group("number") == resseq_text
-                requested_icode = numbered.group("icode").upper()
-                if requested_icode:
-                    same_resseq = same_resseq and requested_icode == str(
-                        meta.get("icode") or ""
-                    ).upper()
-            else:
-                same_resseq = resseq_token.upper() == resseq_text.upper()
-            is_match = (
-                chain_token == chain_text
-                and resname_token.upper() == resname
-                and same_resseq
-                and atom_token.upper() == atom
-            )
-        else:
-            normalized_tokens = [
-                str(int(token)) if re.fullmatch(r"[-+]?\d+", token) else token
-                for token in tokens_upper
-            ]
-            expected = [resname, resseq_text, atom]
-            if len(tokens) == 4:
-                expected.append(chain)
-            is_match = Counter(normalized_tokens) == Counter(expected)
-        if is_match:
-            matches.append(idx)
-
-    if len(matches) == 1:
-        return matches[0]
-    if len(matches) > 1:
-        raise ValueError(
-            f"Atom spec '{spec}' matches {len(matches)} atoms; add chain ID as "
-            "CHAIN:RESNAME:RESSEQ[ICODE]:ATOM or use an explicit atom index."
-        )
-    if len(tokens) == 4 and not canonical_four:
-        raise ValueError(
-            f"Atom spec '{spec}' did not match any atom. Use the positional "
-            "CHAIN:RESNAME:RESSEQ[ICODE]:ATOM form for chain-qualified selectors."
-        )
-    raise ValueError(f"Atom spec '{spec}' did not match any atom.")
 
 
 def atom_label_from_meta(atom_meta: _Sequence[Dict[str, Any]], index: int) -> str:
@@ -3346,7 +3269,7 @@ def write_model_pdb_from_indices(
     keep = set(int(i) for i in indices)
     lines_out: List[str] = []
     atom_idx = 0
-    with open(input_pdb_path, "r") as f:
+    with open(input_pdb_path, "r", encoding="utf-8", errors="replace") as f:
         for line in f:
             if line.startswith(("ATOM  ", "HETATM")):
                 if atom_idx in keep:
@@ -3370,8 +3293,9 @@ def write_model_pdb_from_indices(
     if not lines_out[-1].endswith("\n"):
         lines_out[-1] = lines_out[-1] + "\n"
     lines_out.append("END\n")
-    with open(output_pdb_path, "w") as f:
-        f.writelines(lines_out)
+    if coordinate_template_for(input_pdb_path) is not None:
+        lines_out.insert(0, INTERNAL_MODEL_IDS)
+    commit_payloads(output_pdb_path, {output_pdb_path: "".join(lines_out).encode("utf-8")})
 
 
 def build_model_pdb_from_indices(
@@ -3380,21 +3304,19 @@ def build_model_pdb_from_indices(
     indices: Sequence[int],
     *,
     label: str = "model_from_indices",
+    protected_inputs: Sequence[Optional[Path]] = (),
+    collision_out_dir: Optional[Path] = None,
 ) -> Path:
-    """
-    Create a temporary model PDB under out_dir using explicit indices.
-    """
-    out_dir.mkdir(parents=True, exist_ok=True)
-    with tempfile.NamedTemporaryFile(
-        mode="w",
-        suffix=".pdb",
-        prefix=f"{label}_",
-        dir=out_dir,
-        delete=False,
-    ) as tmp:
-        tmp_path = Path(tmp.name)
-    write_model_pdb_from_indices(input_pdb_path, tmp_path, indices)
-    return tmp_path
+    """Write a reproducible model PDB under out_dir using explicit indices."""
+    destination = out_dir / f"{label}.pdb"
+    collision_path = ((collision_out_dir or out_dir) / destination.name).resolve()
+    for input_path in (input_pdb_path, *protected_inputs):
+        if input_path is not None and Path(input_path).expanduser().resolve() == collision_path:
+            raise ValueError(
+                f"Input {input_path} collides with generated ML-region model path {collision_path}."
+            )
+    write_model_pdb_from_indices(input_pdb_path, destination, indices)
+    return destination
 
 
 def build_model_pdb_from_bfactors(
@@ -3434,55 +3356,8 @@ def _resolve_model_indices_for_layer_filter(
     model_pdb_path: Path,
 ) -> List[int]:
     """Map an explicit model PDB to zero-based input ordinals for layer filtering."""
-    full_atoms = load_pdb_atom_metadata(input_pdb_path)
-    model_atoms = load_pdb_atom_metadata(model_pdb_path)
-    if not model_atoms:
-        raise ValueError(f"No atoms found in model PDB: {model_pdb_path}")
-
-    identity_fields = ("chain", "resname", "resseq", "icode", "name")
-    by_identity: Dict[Tuple[Any, ...], List[int]] = {}
-    for index, atom in enumerate(full_atoms):
-        key = tuple(atom.get(field) for field in identity_fields)
-        by_identity.setdefault(key, []).append(index)
-
-    resolved: List[int] = []
-    seen: set[Tuple[Any, ...]] = set()
-    for atom in model_atoms:
-        key = tuple(atom.get(field) for field in identity_fields)
-        label = (
-            f"{atom.get('chain') or '-'}:{atom.get('resname')}:"
-            f"{atom.get('resseq')}{atom.get('icode') or ''}:"
-            f"{atom.get('name')}"
-        )
-        if key in seen:
-            raise ValueError(f"model_pdb contains duplicate atom identity {label}.")
-        seen.add(key)
-        matches = by_identity.get(key, [])
-        if len(matches) != 1:
-            if not matches:
-                raise ValueError(
-                    f"model_pdb atom {label} is absent from the input PDB."
-                )
-            raise ValueError(
-                f"model_pdb atom {label} matches {len(matches)} input atoms; "
-                "retain unique chain and insertion-code identifiers."
-            )
-        full_index = matches[0]
-        full_element = str(full_atoms[full_index].get("element") or "").upper()
-        model_element = str(atom.get("element") or "").upper()
-        if full_element != model_element:
-            raise ValueError(
-                f"model_pdb atom {label} has element {model_element}, but the "
-                f"matching input atom has element {full_element}."
-            )
-        resolved.append(full_index)
-
-    if any(right <= left for left, right in zip(resolved, resolved[1:])):
-        raise ValueError(
-            "model_pdb atom order differs from the input PDB; preserve full-system "
-            "file order when creating the ML-region PDB."
-        )
-    return resolved
+    indices, _ = resolve_model_selection(input_pdb_path, model_pdb_path)
+    return indices
 
 
 def resolve_ml_layer_assignment(
@@ -3498,6 +3373,7 @@ def resolve_ml_layer_assignment(
     protected_inputs: Sequence[Optional[Path]],
     echo_fn=None,
     collision_out_dir: Optional[Path] = None,
+    allow_model_reordering: bool = False,
 ) -> Tuple[Path, Optional[Dict[str, List[int]]]]:
     """Resolve the ML-region model PDB path + layer_info dict.
 
@@ -3545,18 +3421,19 @@ def resolve_ml_layer_assignment(
         if model_pdb is not None:
             model_pdb_path = Path(model_pdb)
             try:
-                explicit_model_indices = _resolve_model_indices_for_layer_filter(
+                explicit_model_indices, needs_bridge = resolve_model_selection(
                     layer_source_pdb,
                     model_pdb_path,
+                    allow_reordering=allow_model_reordering,
                 )
-                if coordinate_template_for(layer_source_pdb) is not None:
-                    # The model PDB uses the input's own identifiers; the
-                    # calculator reads the internal PDB renumbered from 1.
+                if needs_bridge:
                     model_pdb_path = build_model_pdb_from_indices(
                         layer_source_pdb,
                         out_dir_path,
                         explicit_model_indices,
                         label="model_pdb",
+                        protected_inputs=(model_pdb_path, *protected_inputs),
+                        collision_out_dir=collision_out_dir,
                     )
             except Exception as e:
                 raise _click.ClickException(str(e)) from e
@@ -3567,7 +3444,9 @@ def resolve_ml_layer_assignment(
                 )
             try:
                 model_pdb_path = build_model_pdb_from_indices(
-                    layer_source_pdb, out_dir_path, list(model_indices or [])
+                    layer_source_pdb, out_dir_path, list(model_indices or []),
+                    protected_inputs=protected_inputs,
+                    collision_out_dir=collision_out_dir,
                 )
             except Exception as e:
                 raise _click.ClickException(str(e)) from e
@@ -3675,7 +3554,9 @@ def resolve_ml_layer_assignment(
                 raise _click.ClickException("--model-indices requires a PDB input (or --ref-pdb).")
             try:
                 model_pdb_path = build_model_pdb_from_indices(
-                    layer_source_pdb, out_dir_path, list(model_indices or [])
+                    layer_source_pdb, out_dir_path, list(model_indices or []),
+                    protected_inputs=protected_inputs,
+                    collision_out_dir=collision_out_dir,
                 )
             except Exception as e:
                 raise _click.ClickException(str(e)) from e

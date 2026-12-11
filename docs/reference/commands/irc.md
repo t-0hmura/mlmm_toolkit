@@ -19,11 +19,10 @@ Options:
   --parm7, --parm FILE            Amber parm7 topology for the whole enzyme (MM
                                   region). If omitted, must be provided in YAML
                                   as calc.real_parm7.
-  --model-pdb FILE                ML-only, link-H-free PDB subset; atom
-                                  identity/order must match the full PDB/parm7.
-                                  When provided, it defines ML membership;
-                                  --detect-layer still reads valid
-                                  movable/frozen MM B-factors.
+  --model-pdb FILE                PDB or mmCIF selection of ML-region atoms,
+                                  without link H. Keep the full-system atom
+                                  order for PDB input. --detect-layer still
+                                  reads valid movable/frozen MM B-factors.
   --model-indices TEXT            Comma-separated atom indices for the ML region
                                   (ranges allowed like 1-5). Used when --model-
                                   pdb is omitted.

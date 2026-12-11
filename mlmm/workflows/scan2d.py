@@ -420,9 +420,9 @@ def _select_closest_state_1d(
     "--model-pdb",
     type=click.Path(path_type=Path, exists=True, dir_okay=False),
     required=False,
-    help="ML-only, link-H-free PDB subset; atom identity/order must match the "
-         "full PDB/parm7. When provided, it defines ML membership; "
-         "--detect-layer still reads valid movable/frozen MM B-factors.",
+    help="PDB or mmCIF selection of ML-region atoms, without link H. Keep the "
+         "full-system atom order for PDB input. --detect-layer still reads valid "
+         "movable/frozen MM B-factors.",
 )
 @click.option(
     "--model-indices",

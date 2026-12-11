@@ -68,11 +68,11 @@ Options:
                                   charge derived by the workflow.
   --parm7, --parm FILE            Pre-built AMBER parm7 topology file. When
                                   provided, mm_parm generation is skipped.
-  --model-pdb FILE                ML-only atom-selection PDB. It must be an
-                                  unchanged, link-H-free subset of the full
-                                  PDB/parm7 in the same atom order. It takes
-                                  precedence over ML membership from -c/--center
-                                  or input B-factors.
+  --model-pdb FILE                PDB or mmCIF selection of ML-region atoms,
+                                  without link H. For mmCIF input, use author
+                                  identifiers or the selection from extract. It
+                                  takes precedence over ML membership from
+                                  -c/--center or input B-factors.
   --auto-mm-ff-set [ff19sb|ff14sb]
                                   Force-field set forwarded to mm_parm (ff19SB
                                   uses OPC3; ff14SB uses TIP3P).  [default:

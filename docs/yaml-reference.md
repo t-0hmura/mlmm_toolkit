@@ -155,7 +155,7 @@ calc:
  model_indices_base: 1 # 1 or 0; applies only to YAML model_indices
  model_charge: 0 # Charge of the ML (model) region; no built-in default — without -q, -l, or this key the run stops
  model_mult: 1 # Spin multiplicity of the ML (model) region
- link_mlmm: null # null: derive boundary pairs from parm7 bonds; list: explicit override
+ link_mlmm: null # null: derive from parm7 bonds; list: atom pairs using input identifiers
  link_atom_method: scaled    # Link atom placement: "scaled" (g-factor) or "fixed" (1.09/1.01 Å)
 
  # --- MLIP backend selection ---

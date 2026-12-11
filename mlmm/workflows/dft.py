@@ -62,9 +62,11 @@ from mlmm.cli.decorators import load_merged_yaml_cfg, make_is_param_explicit, re
 from mlmm.core.defaults import DFT_KW as _DFT_KW_DEFAULT
 from mlmm.core.dft_settings import DFTSettings
 from mlmm.io.pdb_indexing import (
+    INTERNAL_MODEL_IDS,
     PDBOrdinalAtom,
     parse_pdb_ordinal_atoms,
 )
+from mlmm.io.structure_formats import CoordinateTemplate, restore_pdb_atom_identifiers
 
 from functools import reduce
 
@@ -191,6 +193,7 @@ def write_ml_region_pdb_pair(
     out_dir: Path,
     *,
     xyz_paths: Optional[Tuple[Path, Path]] = None,
+    source_template: Optional[CoordinateTemplate] = None,
 ) -> Tuple[Path, Path]:
     """Write topology-bearing PDB companions for the two ML snapshots."""
 
@@ -211,6 +214,12 @@ def write_ml_region_pdb_pair(
         len(workspace.atoms_model) :
     ]
     template_text = without_pdb.read_text(encoding="utf-8")
+    if source_template is not None and source_template.source_format == "pdb":
+        selected = [source_template.records[index] for index in workspace.selection_indices]
+        template_text = restore_pdb_atom_identifiers(
+            template_text.removeprefix(INTERNAL_MODEL_IDS), selected
+        )
+        without_pdb.write_text(template_text, encoding="utf-8")
     link_template = workspace.model_pdb.parent / "model_with_linkH_template.pdb"
     link_template.write_text(
         template_text.rstrip()
@@ -694,9 +703,9 @@ def _compute_atomic_spin_densities(mol, mf) -> Dict[str, Optional[List[float]]]:
     "model_pdb",
     type=click.Path(path_type=Path, exists=True, dir_okay=False),
     required=False,
-    help="ML-only, link-H-free PDB subset; atom identity/order must match the "
-         "full PDB/parm7. When provided, it defines ML membership; "
-         "--detect-layer still reads valid movable/frozen MM B-factors.",
+    help="PDB or mmCIF selection of ML-region atoms, without link H. Keep the "
+         "full-system atom order for PDB input. --detect-layer still reads valid "
+         "movable/frozen MM B-factors.",
 )
 @click.option(
     "--model-indices",
@@ -1276,6 +1285,7 @@ def cli(
                 workspace,
                 out_dir_path,
                 xyz_paths=(without_link_path, with_link_path),
+                source_template=prepared_input.structure_template,
             )
             click.echo(f"[write] Wrote '{without_link_pdb}'.")
             click.echo(f"[write] Wrote '{with_link_pdb}'.")
