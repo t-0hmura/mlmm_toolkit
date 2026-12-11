@@ -9,6 +9,7 @@ mmCIF without losing multi-character chain IDs or large residue numbers.
 
 from __future__ import annotations
 
+from collections import Counter
 from dataclasses import dataclass, replace
 from itertools import groupby
 import logging
@@ -24,8 +25,9 @@ from mlmm.io.altloc import (
     choose_altloc_label,
     occupancy_choice_key,
     parsed_occupancy,
+    residue_altloc_aliases,
 )
-from mlmm.core.residue_data import C_TERMINAL_RESNAMES, N_TERMINAL_RESNAMES, TERMINAL_RESNAME_BASE
+from mlmm.core.residue_data import C_TERMINAL_RESNAMES, N_TERMINAL_RESNAMES, TERMINAL_RESNAME_BASE, WATER_RES
 
 
 logger = logging.getLogger(__name__)
@@ -183,10 +185,25 @@ def _float_or(value: str, default: float) -> float:
         return default
 
 
+def _shared_atom_in_conformer(record: AtomSiteRecord, chosen: AtomSiteRecord) -> AtomSiteRecord:
+    if (record.group_pdb, record.resname, record.label_asym_id) == (
+        chosen.group_pdb, chosen.resname, chosen.label_asym_id
+    ):
+        return record
+    return replace(
+        record, group_pdb=chosen.group_pdb, resname=chosen.resname,
+        label_comp_id=chosen.label_comp_id, label_asym_id=chosen.label_asym_id,
+        label_entity_id=chosen.label_entity_id, label_seq_id=chosen.label_seq_id,
+    )
+
+
 def _coherent_altloc_records(
-    records: Sequence[AtomSiteRecord],
+    records: Sequence[AtomSiteRecord], *, preserve_repeated_names: bool = False
 ) -> tuple[list[AtomSiteRecord], int]:
     """Choose one labelled conformer per residue and retain shared atoms."""
+
+    if not any(record.altloc.strip() for record in records):
+        return list(records), 0
 
     occurrences: list[list[AtomSiteRecord]] = []
     previous_key: tuple[str, ...] | None = None
@@ -197,6 +214,18 @@ def _coherent_altloc_records(
             occurrences.append([])
             previous_key = key
         occurrences[-1].append(record)
+
+    aliases = residue_altloc_aliases(
+        (record.residue_key, index, record.atom_name.strip(), record.altloc.strip())
+        for index, residue_records in enumerate(occurrences)
+        for record in residue_records
+        if record.resname.upper() not in WATER_RES
+    )
+    if aliases:
+        groups: dict[int, list[AtomSiteRecord]] = {}
+        for index, residue_records in enumerate(occurrences):
+            groups.setdefault(aliases.get(index, index), []).extend(residue_records)
+        occurrences = list(groups.values())
 
     selected: list[AtomSiteRecord] = []
     removed = 0
@@ -223,10 +252,29 @@ def _coherent_altloc_records(
             for record_index, record in enumerate(residue_records)
         )
 
+        chosen_records = [
+            record for record in residue_records if record.altloc.strip() == chosen
+        ]
+        chosen_site = chosen_records[0]
+        if preserve_repeated_names:
+            replacements = Counter(record.atom_name.strip() for record in chosen_records)
+            before = len(selected)
+            for record in residue_records:
+                label = record.altloc.strip()
+                name = record.atom_name.strip()
+                if label == chosen:
+                    selected.append(replace(record, altloc=""))
+                elif not label:
+                    if replacements[name]:
+                        replacements[name] -= 1
+                    else:
+                        selected.append(_shared_atom_in_conformer(record, chosen_site))
+            removed += len(residue_records) - (len(selected) - before)
+            continue
+
         chosen_by_name: dict[str, list[AtomSiteRecord]] = {}
-        for record in residue_records:
-            if record.altloc.strip() == chosen:
-                chosen_by_name.setdefault(record.atom_name.strip(), []).append(record)
+        for record in chosen_records:
+            chosen_by_name.setdefault(record.atom_name.strip(), []).append(record)
 
         kept = 0
         emitted_chosen: set[str] = set()
@@ -238,7 +286,7 @@ def _coherent_altloc_records(
                 # record. Otherwise preserve every blank record, including
                 # repeated generic atom names in small-molecule PDB files.
                 if name not in chosen_by_name:
-                    selected.append(record)
+                    selected.append(_shared_atom_in_conformer(record, chosen_site))
                     kept += 1
                 continue
             if label != chosen or name in emitted_chosen:
@@ -442,12 +490,14 @@ def read_pdb_atom_sites(
     path: Path | str,
     *,
     warn_altloc: bool = True,
+    original_path: Path | None = None,
 ) -> tuple[list[AtomSiteRecord], bool]:
     """Read PDB atom records, including common decimal-overflow variants."""
 
     from mlmm.domain.add_elem_info import pdb_decimal_overflow_shifts
 
     path = Path(path)
+    display_path = original_path or path
     records: list[AtomSiteRecord] = []
     nonstandard = False
     in_first_model = True
@@ -482,6 +532,7 @@ def read_pdb_atom_sites(
             chain = line[21 + offset : 22 + offset].strip()
 
             residue_shift = 0
+            residue_coord_shift = 0
             resseq_field = line[22 + offset : 26 + offset]
             if 26 + offset < len(line) and line[26 + offset].isdigit():
                 standard_coords: tuple[float, float, float] | None = None
@@ -518,36 +569,49 @@ def read_pdb_atom_sites(
                             overflow_coords = parsed_overflow
                     except ValueError:
                         pass
-                if standard_coords is not None and overflow_coords is not None:
+                # Some writers consume the insertion-code column without
+                # moving the coordinates. An insertion code after the digits
+                # identifies the expanded residue number in this layout.
+                unshifted_overflow = (
+                    standard_coords is not None
+                    and line[overflow_end:overflow_end + 1].isalpha()
+                )
+                if (
+                    standard_coords is not None
+                    and overflow_coords is not None
+                    and not unshifted_overflow
+                ):
                     raise ValueError(
                         f"Ambiguous numeric insertion code/residue overflow "
-                        f"layout at {path}:{line_number}."
+                        f"layout at {display_path}:{line_number}."
                     )
-                if overflow_coords is not None:
+                if overflow_coords is not None or unshifted_overflow:
                     resseq_field = overflow_value
                     residue_shift = overflow_shift
+                    if not unshifted_overflow:
+                        residue_coord_shift = residue_shift
                     nonstandard = True
             try:
                 resseq_value = _hy36decode(4, resseq_field) if not residue_shift else int(resseq_field)
             except ValueError as exc:
                 raise ValueError(
-                    f"Cannot parse residue number at {path}:{line_number}: {resseq_field!r}"
+                    f"Cannot parse residue number at {display_path}:{line_number}: {resseq_field!r}"
                 ) from exc
             if re.search(r"[A-Za-z]", resseq_field):
                 nonstandard = True
             icode = line[26 + offset + residue_shift : 27 + offset + residue_shift].strip()
-            coord_offset = offset + residue_shift
+            coord_offset = offset + residue_coord_shift
             try:
                 x = float(line[30 + coord_offset : 38 + coord_offset])
                 y = float(line[38 + coord_offset : 46 + coord_offset])
                 z = float(line[46 + coord_offset : 54 + coord_offset])
             except ValueError as exc:
                 raise ValueError(
-                    f"Cannot parse coordinates at {path}:{line_number}."
+                    f"Cannot parse coordinates at {display_path}:{line_number}."
                 ) from exc
             if not np.all(np.isfinite((x, y, z))):
                 raise ValueError(
-                    f"Non-finite coordinates at {path}:{line_number}."
+                    f"Non-finite coordinates at {display_path}:{line_number}."
                 )
             occupancy_value = parsed_occupancy(
                 line[54 + coord_offset : 60 + coord_offset].strip()
@@ -565,7 +629,7 @@ def read_pdb_atom_sites(
                 )
             if not element:
                 raise ValueError(
-                    f"Cannot determine element at {path}:{line_number} ({atom_name!r})."
+                    f"Cannot determine element at {display_path}:{line_number} ({atom_name!r})."
                 )
             serial_field = line[6 : 11 + serial_shift]
             try:
@@ -599,18 +663,29 @@ def read_pdb_atom_sites(
                 )
             )
     if not records:
-        raise ValueError(f"No ATOM/HETATM records found in PDB file: {path}")
-    records, removed = _coherent_altloc_records(records)
+        raise ValueError(f"No ATOM/HETATM records found in PDB file: {display_path}")
+    records, removed = _coherent_altloc_records(records, preserve_repeated_names=True)
     if removed:
         nonstandard = True
         if warn_altloc:
             logger.warning(
                 "PDB input %s contained alternate locations; retained one coherent "
                 "conformer per residue and removed %d atom record(s) during normalization.",
-                path,
+                display_path,
                 removed,
             )
     return records, nonstandard
+
+
+def pdb_has_decimal_overflow(path: Path) -> bool:
+    """Detect coordinates that do not fit the standard serial or residue fields."""
+    from mlmm.domain.add_elem_info import pdb_decimal_overflow_shifts
+
+    with path.open("r", encoding="utf-8", errors="surrogateescape") as handle:
+        return any(
+            any(pdb_decimal_overflow_shifts(line))
+            for line in handle if line.startswith(("ATOM  ", "HETATM"))
+        )
 
 
 def pdb_model_count(path: Path | str) -> int:
@@ -632,12 +707,16 @@ def _biopython_pdb_residue_id(record: AtomSiteRecord) -> tuple[str, str, str, st
 
 
 def pdb_requires_normalization(
-    path: Path | str, *, preserve_duplicate_names: bool = False
+    path: Path | str, *,
+    preserve_duplicate_names: bool = False,
+    original_path: Path | None = None,
 ) -> bool:
     """Return whether a PDB needs safe internal reindexing."""
 
     try:
-        records, nonstandard = read_pdb_atom_sites(path, warn_altloc=False)
+        records, nonstandard = read_pdb_atom_sites(
+            path, warn_altloc=False, original_path=original_path
+        )
     except ValueError as exc:
         # Preserve the existing validation boundary for empty placeholder
         # files (notably CLI dry-run/help tests). Real geometry loading will
@@ -788,7 +867,43 @@ def _bridge_residue_ids(residue_keys: Sequence[tuple]) -> Iterator[tuple[str, in
             yield _CHAIN_IDS[chain_index], count
 
 
-def write_internal_pdb(records: Sequence[AtomSiteRecord], path: Path | str) -> None:
+def _wrapped_pdb_residue_ids(
+    residues: Sequence[AtomSiteRecord],
+) -> list[tuple[str, int, str]]:
+    """Keep wrapped PDB numbers and assign free insertion codes to repeated IDs."""
+    ids: list[tuple[str, int, str, str]] = []
+    for record in residues:
+        chain, hetero, _, code = _biopython_pdb_residue_id(record)
+        number = int(record.resseq)
+        if not -999 <= number <= 9999:
+            return []
+        ids.append((chain, number, code, hetero))
+    # The geometry reader groups atoms by chain. Use the regular bridge
+    # when retaining chain IDs would reorder the coordinate template.
+    chain_runs = [chain for chain, _ in groupby(ids, key=lambda entry: entry[0])]
+    if len(chain_runs) != len(set(chain_runs)):
+        return []
+
+    occupied = set(ids)
+    assigned: set[tuple[str, int, str, str]] = set()
+    result = []
+    for chain, number, code, hetero in ids:
+        ident = (chain, number, code, hetero)
+        if ident in assigned:
+            code = next((candidate for candidate in "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+                         if (chain, number, candidate, hetero) not in occupied), "")
+            if not code:
+                return []
+            ident = (chain, number, code, hetero)
+            occupied.add(ident)
+        assigned.add(ident)
+        result.append((chain, number, code))
+    return result
+
+
+def write_internal_pdb(
+    records: Sequence[AtomSiteRecord], path: Path | str, *, keep_wrapped_ids: bool = False
+) -> None:
     """Write records using safe one-character chains and four-digit residue IDs."""
 
     path = Path(path)
@@ -799,12 +914,17 @@ def write_internal_pdb(records: Sequence[AtomSiteRecord], path: Path | str) -> N
             f"Structure has {residue_count} residues; internal PDB bridge supports "
             f"at most {_MAX_RESIDUES:,}."
         )
-    residue_keys = [
-        record.residue_key
+    residues = [
+        record
         for index, (record, occurrence) in enumerate(zip(records, occurrence_indices))
         if index == 0 or occurrence != occurrence_indices[index - 1]
     ]
-    residue_ids = list(_bridge_residue_ids(residue_keys))
+    residue_keys = [record.residue_key for record in residues]
+    residue_ids = []
+    if keep_wrapped_ids and len(set(residue_keys)) < len(residue_keys):
+        residue_ids = _wrapped_pdb_residue_ids(residues)
+    if not residue_ids:
+        residue_ids = [(chain, number, "") for chain, number in _bridge_residue_ids(residue_keys)]
 
     internal_atom_names = _internal_atom_names(records, occurrence_indices)
     lines: list[str] = []
@@ -812,7 +932,7 @@ def write_internal_pdb(records: Sequence[AtomSiteRecord], path: Path | str) -> N
     for index, (record, internal_atom_name, occurrence) in enumerate(
         zip(records, internal_atom_names, occurrence_indices)
     ):
-        chain, resseq = residue_ids[occurrence]
+        chain, resseq, icode = residue_ids[occurrence]
         if previous_chain is not None and chain != previous_chain:
             lines.append("TER\n")
         previous_chain = chain
@@ -838,7 +958,7 @@ def write_internal_pdb(records: Sequence[AtomSiteRecord], path: Path | str) -> N
                 "required by the internal bridge."
             )
         lines.append(
-            f"{record_name}{serial:5d} {atom_field}{' ':1}{resname:>3} {chain:1}{resseq:4d}{' ':1}   "
+            f"{record_name}{serial:5d} {atom_field}{' ':1}{resname:>3} {chain:1}{resseq:4d}{icode:1}   "
             f"{record.x:8.3f}{record.y:8.3f}{record.z:8.3f}"
             f"{occupancy_field:>6}{bfactor_field:>6}          "
             f"{record.element:>2s}{_formal_charge_to_pdb(record.formal_charge)}\n"
@@ -849,6 +969,8 @@ def write_internal_pdb(records: Sequence[AtomSiteRecord], path: Path | str) -> N
 
 def normalize_structure_to_pdb(
     path: Path | str,
+    *,
+    original_path: Path | None = None,
 ) -> tuple[Path, CoordinateTemplate, Path]:
     """Create and register a temporary internal PDB for CIF or oversized PDB input.
 
@@ -856,12 +978,13 @@ def normalize_structure_to_pdb(
     """
 
     source = Path(path).expanduser().resolve()
+    display_path = original_path.resolve() if original_path is not None else source
     if is_cif_path(source):
         records = read_mmcif_atom_sites(source)
         source_format = "mmcif"
         reason = "mmCIF input"
     elif source.suffix.lower() == ".pdb":
-        records, _ = read_pdb_atom_sites(source)
+        records, _ = read_pdb_atom_sites(source, original_path=display_path)
         source_format = "pdb"
         reason = "PDB fixed-column size limit"
     else:
@@ -870,13 +993,13 @@ def normalize_structure_to_pdb(
     tmp_dir = Path(tempfile.mkdtemp(prefix="mlmm_structure_"))
     internal = tmp_dir / f"{source.stem}.pdb"
     try:
-        write_internal_pdb(records, internal)
+        write_internal_pdb(records, internal, keep_wrapped_ids=source_format == "pdb")
     except BaseException:
         shutil.rmtree(tmp_dir, ignore_errors=True)
         raise
     template = CoordinateTemplate(
         records=tuple(records),
-        source_path=source,
+        source_path=display_path,
         source_format=source_format,
         reason=reason,
     )

@@ -35,12 +35,13 @@ Options:
                                   output. Nonempty PDB outputs get a .cif
                                   companion with original IDs for mmCIF input or
                                   PDB input that reaches PDB size limits,
-                                  overflows its fields, or has repeated atom
-                                  names in a residue. These rules apply after
-                                  choosing alternate locations and the first
-                                  MODEL of a PDB. For several inputs, one path
-                                  writes a multi-model file, and one path per
-                                  input writes separate files.
+                                  overflows its fields, has repeated atom names
+                                  within a residue, or has residue IDs that
+                                  differ only by segment ID (segID). These rules
+                                  apply after choosing alternate locations and
+                                  the first MODEL of a PDB. For several inputs,
+                                  one path writes a multi-model file, and one
+                                  path per input writes separate files.
   -r, --radius FLOAT RANGE        Cutoff (Å) around center atoms for active-site
                                   inclusion. 0 disables radius-based expansion.
                                   [default: 2.6; x>=0.0]

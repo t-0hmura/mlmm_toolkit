@@ -36,6 +36,7 @@ from mlmm.io.structure_formats import (
     coordinate_template_for,
     is_cif_path,
     normalize_structure_to_pdb,
+    pdb_has_decimal_overflow,
     pdb_model_count,
     pdb_requires_normalization,
     register_coordinate_template,
@@ -2851,48 +2852,61 @@ class PreparedInputStructure:
 
 
 def _count_atom_records(path: Path) -> int:
-    with open(path, "r", encoding="utf-8", errors="ignore") as handle:
-        return sum(1 for line in handle if line.startswith(("ATOM  ", "HETATM")))
+    count = 0
+    saw_model = False
+    with path.open("r", encoding="utf-8", errors="surrogateescape") as handle:
+        for line in handle:
+            if line[:6].strip() == "MODEL":
+                if saw_model:
+                    break
+                saw_model = True
+            elif saw_model and line.startswith("ENDMDL"):
+                break
+            elif line.startswith(("ATOM  ", "HETATM")):
+                count += 1
+    return count
 
 
 def _prepare_altloc_pdb(
-    path: Path, *, preserve_duplicate_names: bool = False
+    path: Path, *,
+    original_path: Path | None = None,
+    preserve_duplicate_names: bool = False,
 ) -> PreparedInputStructure:
-    """Resolve the alternate locations of a PDB as ``fix-altloc`` does.
-
-    The resolved copy keeps the input's chain IDs, residue numbers and atom
-    lines, so it is read like any PDB; it is reindexed only when it also needs
-    normalization for another reason (numbers beyond the PDB columns,
-    duplicate atom names).
-    """
+    """Resolve alternate locations as ``fix-altloc`` does, keeping input numbering."""
+    original_path = (original_path or path).resolve()
     tmp_dir = Path(tempfile.mkdtemp(prefix="mlmm_altloc_"))
     resolved = tmp_dir / path.name
     try:
         clean_pdb_file(path, resolved)
-    except Exception:
+        removed = _count_atom_records(path) - _count_atom_records(resolved)
+        if removed:
+            logger.warning(
+                "PDB input %s contained alternate locations; retained one coherent "
+                "conformer per residue and removed %d atom record(s).",
+                original_path,
+                removed,
+            )
+        if pdb_requires_normalization(
+            resolved, preserve_duplicate_names=preserve_duplicate_names,
+            original_path=original_path,
+        ):
+            internal, structure_template, norm_dir = normalize_structure_to_pdb(
+                resolved, original_path=original_path
+            )
+            return PreparedInputStructure(
+                source_path=internal,
+                geom_path=internal,
+                original_path=original_path,
+                structure_template=structure_template,
+                _normalized_structures=[(internal, norm_dir), (resolved, tmp_dir)],
+            )
+    except BaseException:
         shutil.rmtree(tmp_dir, ignore_errors=True)
         raise
-    removed = _count_atom_records(path) - _count_atom_records(resolved)
-    if removed:
-        logger.warning(
-            "PDB input %s contained alternate locations; retained one coherent "
-            "conformer per residue and removed %d atom record(s).",
-            path,
-            removed,
-        )
-    if pdb_requires_normalization(resolved, preserve_duplicate_names=preserve_duplicate_names):
-        internal, structure_template, norm_dir = normalize_structure_to_pdb(resolved)
-        return PreparedInputStructure(
-            source_path=internal,
-            geom_path=internal,
-            original_path=path.resolve(),
-            structure_template=structure_template,
-            _normalized_structures=[(internal, norm_dir), (resolved, tmp_dir)],
-        )
     return PreparedInputStructure(
         source_path=resolved,
         geom_path=resolved,
-        original_path=path.resolve(),
+        original_path=original_path,
         _normalized_structures=[(resolved, tmp_dir)],
     )
 
@@ -2910,11 +2924,12 @@ def _prepare_first_model_pdb(
     first = tmp_dir / path.name
     models = 0
     try:
-        with open(path, "r", encoding="utf-8", errors="replace") as src, open(
-            first, "w", encoding="utf-8"
-        ) as dst:
+        with (
+            path.open("r", encoding="utf-8", errors="surrogateescape", newline="") as src,
+            first.open("w", encoding="utf-8", errors="surrogateescape", newline="") as dst,
+        ):
             for line in src:
-                if line.startswith("MODEL"):
+                if line[:6].strip() == "MODEL":
                     models += 1
                     continue
                 if line.startswith("ENDMDL"):
@@ -2931,14 +2946,16 @@ def _prepare_first_model_pdb(
         models,
     )
     try:
-        if has_altloc(first):
+        if has_altloc(first) and not pdb_has_decimal_overflow(first):
             prepared = _prepare_altloc_pdb(
-                first, preserve_duplicate_names=preserve_duplicate_names
+                first, original_path=path, preserve_duplicate_names=preserve_duplicate_names
             )
         elif pdb_requires_normalization(
-            first, preserve_duplicate_names=preserve_duplicate_names
+            first, preserve_duplicate_names=preserve_duplicate_names, original_path=path
         ):
-            internal, structure_template, norm_dir = normalize_structure_to_pdb(first)
+            internal, structure_template, norm_dir = normalize_structure_to_pdb(
+                first, original_path=path
+            )
             prepared = PreparedInputStructure(
                 source_path=internal,
                 geom_path=internal,
@@ -2970,7 +2987,7 @@ def prepare_input_structure(
         )
     if path.suffix.lower() == ".pdb" and pdb_model_count(path) > 1:
         return _prepare_first_model_pdb(path, preserve_duplicate_names=preserve_duplicate_names)
-    if path.suffix.lower() == ".pdb" and has_altloc(path):
+    if path.suffix.lower() == ".pdb" and has_altloc(path) and not pdb_has_decimal_overflow(path):
         return _prepare_altloc_pdb(path, preserve_duplicate_names=preserve_duplicate_names)
     if is_cif_path(path) or (
         path.suffix.lower() == ".pdb"
@@ -3077,8 +3094,8 @@ def apply_ref_pdb_override(
     prepared_input.structure_template = prepared_ref.structure_template
     if prepared_ref.structure_template is not None:
         prepared_input.original_path = ref_pdb
-        prepared_input._normalized_structures.extend(prepared_ref._normalized_structures)
-        prepared_ref._normalized_structures.clear()
+    prepared_input._normalized_structures.extend(prepared_ref._normalized_structures)
+    prepared_ref._normalized_structures.clear()
     return prepared_input.source_path
 
 

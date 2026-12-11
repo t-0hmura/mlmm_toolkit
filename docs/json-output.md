@@ -337,7 +337,7 @@ are listed in [`summary.json` (`path-search` / `all`)](#summary-json-path-search
 | `protein_charge` | float | Protein charge |
 | `ligand_total_charge` | float | Ligand charge sum |
 | `ion_total_charge` | float | Ion charge sum |
-| `unknown_residue_charges` | object | `{resname: charge}` |
+| `unknown_residue_charges` | object | Charge by residue name (e.g. `SAM`). If residues with the same name have different charges, the keys for that name are residue labels (e.g. `A:1 SAM`). |
 | `center` | string | Substrate specification (the `-c` value): PDB path, residue-ID list (e.g. `'A:123,B:456'`), or residue-name list (e.g. `'GPP,MMT'`) |
 | `radius` | float | Extraction radius (angstrom) |
 | `input_files` | string[] | Input PDB paths |

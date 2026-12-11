@@ -618,7 +618,7 @@ def test_extract_mixed_case_aspartate_retains_protein_charge_with_override(tmp_p
     assert result["charge_summary"]["total_charge"] == -3.0
 
 
-def test_extract_charge_summary_distinguishes_charged_and_neutral_sam(tmp_path):
+def test_extract_charge_summary_distinguishes_charged_and_neutral_sam(tmp_path, capsys):
     from mlmm.workflows.extract import extract_api
 
     source = _audit_structure(tmp_path, [
@@ -630,3 +630,4 @@ def test_extract_charge_summary_distinguishes_charged_and_neutral_sam(tmp_path):
         selected_resn="A:SAM:2", ligand_charge=1,
     )
     assert result["charge_summary"]["unknown_residue_charges"] == {"A:1 SAM": 1.0, "A:2 SAM": 0.0}
+    assert "[extract] Ligand charges: A:1 SAM: 1, A:2 SAM: 0" in capsys.readouterr().out

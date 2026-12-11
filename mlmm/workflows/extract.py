@@ -92,7 +92,8 @@ def _echo_warning(msg: str, *args: Any) -> None:
 
 
 N_TERMINAL_H = {"H1", "H2", "H3", "HT1", "HT2", "HT3", "HN1", "HN2"}
-C_TERMINAL_O = {"OXT", "OT1", "OT2"}
+C_TERMINAL_CARBOXYLATE_O = {"OXT", "OT2"}
+C_TERMINAL_O = C_TERMINAL_CARBOXYLATE_O | {"OT1"}
 
 BACKBONE_ATOMS: Set[str] = {
     "N", "C", "O", "CA", "H", "HN", "HA", "HA2", "HA3",
@@ -182,7 +183,8 @@ _MAX_BOUNDARY_BOND_DISTANCE = _BOUNDARY_BOND_SCALE * 2.0 * max(
     help=(
         "Output path(s). Use .cif or .mmcif for mmCIF output. Nonempty PDB outputs get a .cif "
         "companion with original IDs for mmCIF input or PDB input that reaches PDB size "
-        "limits, overflows its fields, or has repeated atom names in a residue. These rules "
+        "limits, overflows its fields, has repeated atom names within a residue, or has residue "
+        "IDs that differ only by segment ID (segID). These rules "
         "apply after choosing alternate locations and the first MODEL of a PDB. For several "
         "inputs, one path writes a multi-model file, and one path per input writes separate files."
     ),
@@ -390,7 +392,8 @@ def load_structure(path: str, name: str) -> PDB.Structure.Structure:
     prepared = prepare_input_structure(Path(path).expanduser(), preserve_duplicate_names=True)
     try:
         parser = PDB.PDBParser(QUIET=True, structure_builder=_ExtractStructureBuilder())
-        structure = parser.get_structure(name, str(prepared.geom_path))
+        with prepared.geom_path.open(encoding="utf-8", errors="surrogateescape") as handle:
+            structure = parser.get_structure(name, handle)
         template = prepared.structure_template or coordinate_template_for(prepared.geom_path)
         if template is not None:
             attach_template_metadata(structure, template)
@@ -1252,11 +1255,14 @@ def mark_atoms_to_skip(structure, selected_ids: Set[Tuple], center_ids: Set[Tupl
             n_res = chain_obj.child_dict[n_id[3]]
             c_res = chain_obj.child_dict[c_id[3]]
 
-            # N-terminal cap deletion (only for amino acids; skip if PRO/HYP or explicitly kept)
-            if (standard_resname(n_res) in amino_acids) and (standard_resname(n_res) not in PROLINE_RESNAMES) and (n_id not in keep_ncap_ids):
+            n_name = standard_resname(n_res)
+            c_name = standard_resname(c_res)
+            # ACE methyl hydrogens can use the same names as terminal ammonium hydrogens.
+            if (n_name in amino_acids and n_name != "ACE" and n_name not in PROLINE_RESNAMES
+                    and n_id not in keep_ncap_ids):
                 add(n_id, {"N", "H", "HN"} | N_TERMINAL_H)
-            # The carbonyl is part of the ACE cap itself.
-            if (standard_resname(c_res) in amino_acids and standard_resname(c_res) != "ACE"
+            # CCD names both the ACE carbonyl carbon and NME methyl carbon C.
+            if (c_name in amino_acids and c_name not in {"ACE", "NME"}
                     and c_id not in keep_ccap_ids):
                 add(c_id, {"C", "O"} | C_TERMINAL_O)
 
@@ -1596,9 +1602,9 @@ def compute_charge_summary(structure,
             # truncation logic) carries an ionized-terminus formal charge that
             # the internal AMINO_ACIDS value omits. Mirror the cap atoms the
             # truncation preserves for Amber and CHARMM termini.
-            if keep_ccap_ids or keep_ncap_ids:
+            if rn != "ACE" and (keep_ccap_ids or keep_ncap_ids):
                 atom_names = {a.get_name() for a in res}
-                if fid in keep_ccap_ids and atom_names & {"OXT", "OT2"} \
+                if fid in keep_ccap_ids and atom_names & C_TERMINAL_CARBOXYLATE_O \
                         and rn not in C_TERMINAL_RESNAMES:
                     q -= 1.0
                     terminal_corrections.append((residue_auth_identity(res)[3], residue_auth_number(res), -1))
@@ -1710,9 +1716,9 @@ def log_charge_summary(prefix: str,
 
     if unk_map:
         items = ", ".join(f"{res}: {q:g}" for res, q in sorted(unk_map.items()))
-        _echo_info("%s Per-resname ligand charges: %s", prefix, items)
+        _echo_info("%s Ligand charges: %s", prefix, items)
     else:
-        _echo_info("%s Per-resname ligand charges: (none)", prefix)
+        _echo_info("%s Ligand charges: (none)", prefix)
 
     _echo_info("%s Net protein charge: %+g", prefix, protein, level=1)
     _echo_info("%s Net ligand charge: %+g", prefix, ligand, level=1)
@@ -2051,16 +2057,19 @@ def extract_multi(args: argparse.Namespace, api=False, *, amino_acids: Mapping[s
                          len(added_neighbor_union))
         union_sel_keys |= added_neighbor_union
 
-    pro_prev_add_union: Set[ResidueKey] = set()
-    for st in structs:
-        sel_ids = _keys_to_fids(st, union_sel_keys)
-        augment_proline_prev_neighbor(st, sel_ids, amino_acids=amino_acids)
-        added = _fids_to_keys(st, sel_ids) - union_sel_keys
-        pro_prev_add_union |= added
-    if pro_prev_add_union:
+    before_proline = len(union_sel_keys)
+    while True:
+        pro_prev_add_union: Set[ResidueKey] = set()
+        for st in structs:
+            sel_ids = _keys_to_fids(st, union_sel_keys)
+            augment_proline_prev_neighbor(st, sel_ids, amino_acids=amino_acids)
+            pro_prev_add_union |= _fids_to_keys(st, sel_ids) - union_sel_keys
+        if not pro_prev_add_union:
+            break
+        union_sel_keys.update(pro_prev_add_union)
+    if len(union_sel_keys) > before_proline:
         _echo_info("[extract:multi] PRO/HYP N-side neighbor addition (union): +%d residues.",
-                     len(pro_prev_add_union))
-    union_sel_keys |= pro_prev_add_union
+                   len(union_sel_keys) - before_proline)
 
     # Include partners of cysteines added by the backbone and proline rules.
     dis_keys_union: Set[ResidueKey] = set()
