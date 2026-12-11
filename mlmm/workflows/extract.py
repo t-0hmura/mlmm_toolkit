@@ -92,7 +92,8 @@ def _echo_warning(msg: str, *args: Any) -> None:
 
 
 N_TERMINAL_H = {"H1", "H2", "H3", "HT1", "HT2", "HT3", "HN1", "HN2"}
-C_TERMINAL_O = {"OXT", "OT1", "OT2"}
+C_TERMINAL_CARBOXYLATE_O = {"OXT", "OT2"}
+C_TERMINAL_O = C_TERMINAL_CARBOXYLATE_O | {"OT1"}
 
 BACKBONE_ATOMS: Set[str] = {
     "N", "C", "O", "CA", "H", "HN", "HA", "HA2", "HA3",
@@ -1603,7 +1604,7 @@ def compute_charge_summary(structure,
             # truncation preserves for Amber and CHARMM termini.
             if rn != "ACE" and (keep_ccap_ids or keep_ncap_ids):
                 atom_names = {a.get_name() for a in res}
-                if fid in keep_ccap_ids and atom_names & {"OXT", "OT2"} \
+                if fid in keep_ccap_ids and atom_names & C_TERMINAL_CARBOXYLATE_O \
                         and rn not in C_TERMINAL_RESNAMES:
                     q -= 1.0
                     terminal_corrections.append((residue_auth_identity(res)[3], residue_auth_number(res), -1))

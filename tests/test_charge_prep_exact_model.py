@@ -48,6 +48,31 @@ def test_layer_charge_derivation_includes_physical_terminal_cap(tmp_path):
     assert (charge, spin) == (1, 1)
 
 
+def test_charmm_c_terminal_charge_matches_extract(tmp_path):
+    from mlmm.workflows.extract import extract_api
+
+    pdb = tmp_path / "charmm.pdb"
+    pdb.write_text(
+        _atom_line(1, "N", "GLY", "A", 1, 0, 0, 0, "N", 0)
+        + _atom_line(2, "CA", "GLY", "A", 1, 1.4, 0, 0, "C", 0)
+        + _atom_line(3, "C", "GLY", "A", 1, 2.9, 0, 0, "C", 0)
+        + _atom_line(4, "OT1", "GLY", "A", 1, 3.5, 1.1, 0, "O", 0)
+        + _atom_line(5, "OT2", "GLY", "A", 1, 3.5, -1.1, 0, "O", 0)
+        + "END\n",
+        encoding="utf-8",
+    )
+    output = tmp_path / "pocket.pdb"
+    extracted = extract_api([str(pdb)], "A:GLY:1", [str(output)], radius=0.0)
+    charge = extracted["charge_summary"]["total_charge"]
+    assert charge == -1
+
+    prepared = PreparedInputStructure(source_path=pdb, geom_path=pdb)
+    for options in ({"model_pdb": pdb}, {"detect_layer": True}):
+        assert resolve_charge_spin_or_raise(
+            prepared, charge=None, spin=None, ligand_charge="", **options,
+        ) == (charge, 1)
+
+
 def test_layer_charge_derivation_rejects_residue_split(tmp_path):
     pdb = tmp_path / "split.pdb"
     pdb.write_text(
