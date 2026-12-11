@@ -4,8 +4,8 @@
 Usage: mlmm extract [OPTIONS]
 
   Extract an active site model around extraction centers (from PDB/mmCIF or
-  residue IDs/names), with biochemically aware truncation and optional link-H;
-  mmCIF inputs also produce mmCIF outputs.
+  residue IDs/names), with biochemically aware truncation and optional link-H.
+  For mmCIF input, nonempty models also get mmCIF output.
 
 Options:
   -v, --verbose LEVEL             Console verbosity 0-3 (default 2). 0=silent;
@@ -23,36 +23,39 @@ Options:
                                   must have identical atom counts and ordering.
                                   [required]
   -c, --center TEXT               Centers (normally substrate + catalytic
-                                  residues): a PDB/mmCIF path, a comma/space-
-                                  separated residue-ID list like '123,124' or
-                                  'A:123,B:456' (insertion codes supported), a
-                                  residue-name list like 'GPP,SAM', or a chain-
-                                  qualified name like 'A:SAM' (all matches in
-                                  chain A) / 'A:SAM:123' (one residue). Each
-                                  match starts radius expansion.  [required]
+                                  residues): a PDB/mmCIF path or a comma/space-
+                                  separated list mixing numbers and names, such
+                                  as 'SAM,A:123'. A number without an insertion
+                                  code matches only residues with a blank
+                                  insertion code. Chain-qualified forms include
+                                  'A:SAM' (all matches in chain A) / 'A:SAM:123'
+                                  (one residue). Each match starts radius
+                                  expansion.  [required]
   -o, --output TEXT               Output path(s). Use .cif or .mmcif for mmCIF
-                                  output. PDB output gets a .cif companion for
-                                  mmCIF input or PDB input that reaches PDB size
-                                  limits, overflows its fields, or has repeated
-                                  atom names in a residue. These rules apply
-                                  after choosing alternate locations and the
-                                  first MODEL of a PDB. For several inputs, one
-                                  path writes a multi-model file.
+                                  output. Nonempty PDB outputs get a .cif
+                                  companion with original IDs for mmCIF input or
+                                  PDB input that reaches PDB size limits,
+                                  overflows its fields, or has repeated atom
+                                  names in a residue. These rules apply after
+                                  choosing alternate locations and the first
+                                  MODEL of a PDB. For several inputs, one path
+                                  writes a multi-model file, and one path per
+                                  input writes separate files.
   -r, --radius FLOAT RANGE        Cutoff (Å) around center atoms for active-site
                                   inclusion. 0 disables radius-based expansion.
                                   [default: 2.6; x>=0.0]
-  --radius-het2het FLOAT RANGE    Cutoff (Å) for center heteroatom (non-C/H) to
-                                  neighbor heteroatom proximity. 0 is treated as
-                                  0.001 Å (effectively off).  [default: 0;
-                                  x>=0.0]
+  --radius-het2het FLOAT RANGE    Cutoff (Å) for center heteroatom (excluding C,
+                                  H, and D) to neighbor heteroatom proximity. 0
+                                  is treated as 0.001 Å (effectively off).
+                                  [default: 0; x>=0.0]
   --include-h2o / --no-include-h2o
                                   Include waters (HOH/WAT/H2O/DOD/TIP/TIP3/SOL).
                                   [default: include-h2o]
   --exclude-backbone / --no-exclude-backbone
-                                  Delete main-chain atoms from amino acids; only
-                                  the main chain between peptide-bonded
-                                  extraction centers is kept.  [default: no-
-                                  exclude-backbone]
+                                  Delete main-chain atoms from amino acids.
+                                  Retain proline rings, ACE caps, and the main
+                                  chain between peptide-bonded extraction
+                                  centers.  [default: no-exclude-backbone]
   --add-linkh / --no-add-linkh    Add link hydrogens (carbon boundaries only) at
                                   1.09 Å along cut-bond directions.  [default:
                                   no-add-linkh]

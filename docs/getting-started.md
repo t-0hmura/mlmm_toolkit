@@ -63,7 +63,7 @@ Input structures must contain **every hydrogen atom**; `all` does not add them. 
 | **Open Babel** | `obabel input.pdb -O output.pdb -h` | General-purpose cheminformatics toolkit |
 | **mm-parm --add-h** | `mlmm mm-parm -i input.pdb --add-h` | Adds hydrogens with PDBFixer at `--ph` (default 7.0) |
 
-`all` fills blank element columns (77–78) by itself; before a standalone command such as `extract`, fill them with [`add-elem-info`](add-elem-info.md). If the PDB has alternate locations (altLoc), keep one per residue with [`fix-altloc`](fix-altloc.md).
+`all` and `extract` infer elements when PDB columns 77–78 are blank. Use [`add-elem-info`](add-elem-info.md) to write the element symbols to a PDB file. If the PDB has alternate locations (altLoc), keep one per residue with [`fix-altloc`](fix-altloc.md).
 
 ### Keep the same atom order (multiple structures)
 

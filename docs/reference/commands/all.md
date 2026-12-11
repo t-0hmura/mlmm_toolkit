@@ -25,13 +25,13 @@ Options:
                                   (for example, '-i A.pdb B.pdb C.pdb').
                                   [required]
   -c, --center TEXT               Extraction centers (normally substrate +
-                                  catalytic residues): a PDB path, a residue-ID
-                                  list like '123,124' or 'A:123,B:456'
-                                  (insertion codes OK: '123A' / 'A:123A'), or a
-                                  residue-name list like 'GPP,MMT'. Each match
-                                  starts radius expansion. When omitted,
-                                  extraction is skipped and full structures are
-                                  used directly.
+                                  catalytic residues): a PDB/mmCIF path or a
+                                  list mixing residue numbers and names, such as
+                                  'SAM,A:123'. A number without an insertion
+                                  code matches only residues with a blank
+                                  insertion code. Each match starts radius
+                                  expansion. When omitted, extraction is skipped
+                                  and full structures are used directly.
   -o, --out-dir DIRECTORY         Top-level output directory.  [default:
                                   result_all]
   -r, --radius FLOAT RANGE        Inclusion cutoff (Å) around center atoms. 0

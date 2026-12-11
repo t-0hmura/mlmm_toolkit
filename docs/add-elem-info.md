@@ -8,7 +8,7 @@
 
 * **PDB files without element columns**: structures from modeling tools or molecular dynamics (MD) that leave columns 77–78 blank.
 * **Wrong element symbols**: re-infer every element column with `--overwrite-elem`.
-* **Preparing input for other commands**: `all` repairs blank element fields by itself with the same rules. Run `add-elem-info` before a standalone command such as `extract`, or when a symbol is wrong rather than blank.
+* **Preparing input for other commands**: `extract` infers missing elements. Use `add-elem-info` to write element symbols to a PDB file or to repair incorrect symbols.
 
 ---
 

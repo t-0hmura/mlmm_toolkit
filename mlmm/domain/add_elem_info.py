@@ -101,8 +101,13 @@ def _symbol_from_aligned_atom_name(atom_name: str) -> Optional[str]:
         return _normalize_symbol(raw.lstrip()[:1])
     if raw[0].isdigit():
         return _normalize_symbol(raw.lstrip("0123456789")[:1])
-    # Four-character hydrogen names start in column 13 (HG11 is H, not Hg).
-    if raw[0] in "Hh" and not any(ch.isspace() for ch in raw):
+    name = raw.rstrip()
+    if len(name) == 4 and not any(ch.isspace() for ch in name):
+        if name[:2].upper() in {"CL", "BR"}:
+            return name[:2].capitalize()
+        if name[0].upper() in "CNOHSP":
+            return name[0].upper()
+    if len(name) == 3 and name[0] in "Hh" and not any(ch.isspace() for ch in name):
         return "H"
     return _normalize_symbol(raw[:2])
 
@@ -215,17 +220,30 @@ def _replace_element_field(line: str, symbol: str, *, field_offset: int = 0) -> 
 def pdb_decimal_overflow_shifts(line: str) -> tuple[int, int]:
     """Return atom-serial and residue-number decimal overflow widths."""
 
+    def residue_shift_for(serial_shift: int) -> int:
+        residue_end = 26 + serial_shift
+        end = residue_end
+        while end < len(line) and line[end].isdigit():
+            end += 1
+        value = line[22 + serial_shift : end].strip()
+        if len(value) > 4 and re.fullmatch(r"[-+]?\d+", value):
+            return end - residue_end
+        return 0
+
+    def coordinates_at(shift: int) -> bool:
+        return all(line[point : point + 1] == "." for point in (34 + shift, 42 + shift, 50 + shift))
+
     serial_shift = 0
     while 11 + serial_shift < len(line) and line[11 + serial_shift].isdigit():
         serial_shift += 1
-    residue_shift = 0
-    overflow_end = 26 + serial_shift
-    if overflow_end < len(line) and line[overflow_end].isdigit():
-        while overflow_end < len(line) and line[overflow_end].isdigit():
-            overflow_end += 1
-        overflow_value = line[22 + serial_shift : overflow_end].strip()
-        if re.fullmatch(r"[-+]?\d{5,}", overflow_value):
-            residue_shift = overflow_end - (26 + serial_shift)
+    residue_shift = residue_shift_for(serial_shift)
+    # Some writers fill the space in column 12 with the sixth serial digit.
+    # The decimal points distinguish this layout from shifted coordinate columns.
+    if serial_shift and not coordinates_at(serial_shift + residue_shift):
+        for shift in range(serial_shift - 1, -1, -1):
+            res_shift = residue_shift_for(shift)
+            if coordinates_at(shift + res_shift):
+                return shift, res_shift
     return serial_shift, residue_shift
 
 

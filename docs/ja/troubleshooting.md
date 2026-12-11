@@ -8,7 +8,7 @@
 | 症状 | 最初の対処 | 詳細（節） |
 | --- | --- | --- |
 | **入力 / 抽出** | | |
-| 元素欄が空で `extract` が止まる（`Element symbols are missing in '...'`）。`all` は空の元素欄を自動で埋め、割り当てられない原子が残ると止まる | 元の PDB に `add-elem-info` を適用してください | {ref}`入力 / 抽出の問題 <ja-input--extraction>` |
+| PDB の元素を推定できない、または判定が誤っている | 元の PDB に `add-elem-info` を適用してください | {ref}`入力 / 抽出の問題 <ja-input--extraction>` |
 | `[multi] Atom count mismatch` / `Coordinate shape mismatch` / `Element sequence mismatch` | 同じ前処理ツール・同じ設定で全 PDB を作り直し、計算に使う構造からトポロジーを作り直してください。`mm-parm` の後に原子を並べ替えないでください | {ref}`入力 / 抽出の問題 <ja-input--extraction>`、{ref}`AmberTools / mm-parm の問題 <ja-ambertools--mm-parm>` |
 | **電荷 / スピン** | | |
 | `ML-region charge is unresolved` / `[all] ML-region charge could not be resolved` | `-q/--charge` または `-l/--ligand-charge` を明示してください | {ref}`電荷 / スピンの問題 <ja-charge--spin>` |
@@ -47,7 +47,7 @@
 
 ### `Element symbols are missing in '...'`
 
-- **症状**：`extract` が ``Element symbols are missing in '...'. For PDB input, run `mlmm add-elem-info -i ... --overwrite`, or write a fixed PDB with `-o` and pass that file to extract; ...`` で止まる。`all` は抽出の前に空の元素欄を自動で埋め、割り当てられない原子が残ると同じメッセージで止まる。
+- **症状**：PDB に元素記号がなく、推定できない原子があるか、元素の判定が誤っています。
 - **原因**：PDB の元素欄（77–78 列）が空のことが多く、`extract` は原子の種類を決めるために元素記号を使います。mmCIF の入力では `_atom_site.type_symbol` が必要です。
 - **対処**：`add-elem-info` で元素欄を埋め、新しいファイルで再実行してください。`[add-elem-info] WARNING: Could not confidently assign N atoms; left unchanged.` の後に並んだ原子は、元素記号を手で 77–78 列に右詰めで書いてください。
 

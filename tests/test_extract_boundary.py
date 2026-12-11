@@ -801,3 +801,281 @@ def test_multi_model_input_keeps_its_residue_numbers(tmp_path):
     # The first model is read with its own residue numbers (from 2, LYS 6 kept).
     assert models["ensemble"] == models["single"]
     assert any(" LYS A   6" in atom for atom in models["ensemble"])
+
+
+def _audit_run(tmp_path, rows, *, n_inputs=1, center="LIG", **options):
+    from mlmm.workflows.extract import extract_api
+
+    source = tmp_path / "source.pdb"
+    source.write_text(
+        "".join(_atom_line(record, i, atom, residue, number, xyz, elem)
+                for i, (record, atom, residue, number, xyz, elem) in enumerate(rows, 1)) + "END\n",
+        encoding="utf-8",
+    )
+    output = tmp_path / "model.pdb"
+    result = extract_api([str(source)] * n_inputs, center, [str(output)], add_linkh=True, **options)
+    return output, result
+
+
+def _audit_peptide(rename=None, omit=()):
+    rows = []
+    for row in _PEPTIDE.splitlines():
+        number, residue, atom, x, y, z = row.split()
+        number = int(number)
+        if (number, atom) not in omit:
+            rows.append(("ATOM", atom, (rename or {}).get(number, residue), number,
+                         np.array([float(x), float(y), float(z)]), atom[0]))
+    return rows
+
+
+@pytest.mark.parametrize(("residue", "atoms", "n_caps"), [
+    ("AIB", [("CA", (0, 0, 0)), ("CB1", (1.53, 0, 0)), ("CB2", (0, 1.53, 0))], 2),
+    ("PCA", [("N", (0, 0, 0)), ("CD", (1.46, 0, 0))], 1),
+    ("SAR", [("N", (0, 0, 0)), ("CN", (1.46, 0, 0))], 1),
+    ("NME", [("N", (0, 0, 0)), ("CH3", (1.47, 0, 0))], 1),
+])
+def test_audit_carbon_caps_with_nonstandard_atom_names(tmp_path, residue, atoms, n_caps):
+    rows = [("ATOM", atom, residue, 1, xyz, atom[0]) for atom, xyz in atoms]
+    rows.append(("HETATM", "C1", "LIG", 200, (3.7, 0.8, 0), "C"))
+    output, result = _audit_run(tmp_path, rows, selected_resn=f"A:{residue}:1")
+    assert result["uncapped_boundaries"] == []
+    model, caps = _read_model(output)
+    assert result["n_link_hydrogens"] == n_caps
+    np.testing.assert_allclose(
+        sorted(min(np.linalg.norm(cap - xyz) for _, xyz in model.values()) for cap in caps),
+        [1.09] * n_caps, atol=0.001,
+    )
+
+
+def test_audit_d_proline_keeps_ring_and_previous_peptide_bond(tmp_path):
+    rows = _audit_peptide({4: "DPR"})
+    rows.append(("HETATM", "C1", "LIG", 200, (11.341, 11.601, -2.806), "C"))
+    output, result = _audit_run(tmp_path, rows)
+    atoms, _ = _read_model(output)
+    assert {(3, "C"), *((4, name) for name in ("N", "CA", "CB", "CG", "CD"))} <= atoms.keys()
+    assert result["uncapped_boundaries"] == []
+
+
+@pytest.mark.parametrize("n_inputs", [1, 2])
+@pytest.mark.parametrize("force", [False, True])
+def test_audit_ace_retains_methyl_and_carbonyl(tmp_path, n_inputs, force):
+    rows = [
+        ("ATOM", "CH3", "ACE", 1, (0, 0, 0), "C"),
+        ("ATOM", "C", "ACE", 1, (1.51, 0, 0), "C"),
+        ("ATOM", "O", "ACE", 1, (2.11, 1.05, 0), "O"),
+        ("ATOM", "N", "PRO", 2, (2.17, -1.17, 0), "N"),
+        ("HETATM", "C1", "LIG", 200, (-2.4, 0, 0), "C"),
+    ]
+    options = {"radius": 0.0, "selected_resn": "A:ACE:1", "exclude_backbone": True} if force else {}
+    output, result = _audit_run(tmp_path, rows, n_inputs=n_inputs, **options)
+    atoms, _ = _read_model(output)
+    assert {(1, "CH3"), (1, "C"), (1, "O")} <= atoms.keys()
+    assert result["uncapped_boundaries"] == []
+    assert result["n_link_hydrogens"] == 1
+
+
+@pytest.mark.parametrize("n_inputs", [1, 2])
+def test_audit_emptied_forced_glycine_is_named(tmp_path, capsys, n_inputs):
+    _extract(tmp_path, n_inputs, center="LIG", selected_resn="A:GLY:6", radius=0)
+    assert "--selected-resn residue(s) A:GLY:6 keep no atoms" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("n_inputs", [1, 2])
+@pytest.mark.parametrize(("source_suffix", "suffix"),
+                         [(".cif", ".pdb"), (".cif", ".cif"), (".pdb", ".cif")])
+def test_audit_emptied_glycine_mmcif(tmp_path, capsys, n_inputs, source_suffix, suffix):
+    from Bio.PDB import MMCIFIO, PDBParser
+    from mlmm.workflows.extract import extract_api
+
+    pdb = tmp_path / "peptide.pdb"
+    _write_peptide(pdb)
+    source = pdb
+    if source_suffix == ".cif":
+        source = pdb.with_suffix(".cif")
+        io = MMCIFIO()
+        io.set_structure(PDBParser(QUIET=True).get_structure("peptide", pdb))
+        io.save(str(source))
+    output = tmp_path / f"model{suffix}"
+    result = extract_api([str(source)] * n_inputs, "A:GLY:6", [str(output)], radius=0)
+    assert all(count["kept_atoms"] == 0 for count in result["counts"])
+    assert result["outputs"] == [str(output)]
+    if suffix == ".cif":
+        assert output.read_text(encoding="utf-8") == "data_mlmm\n#\n"
+    else:
+        assert not output.with_suffix(".cif").exists()
+    assert "keep no atoms" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("elements", [("D", "O"), ("O", "D")])
+def test_audit_het2het_excludes_deuterium_on_either_side(tmp_path, elements):
+    rows = [
+        ("HETATM", elements[0], "LIG", 200, (0, 0, 0), elements[0]),
+        ("HETATM", elements[1], "EXT", 201, (3, 0, 0), elements[1]),
+    ]
+    _, result = _audit_run(tmp_path, rows, radius=2, radius_het2het=3.2)
+    assert result["counts"][0]["kept_atoms"] == 1
+
+
+def test_audit_exclude_backbone_counts_proline_ring_contact(tmp_path):
+    rows = _audit_peptide()
+    pro = {atom: xyz for _, atom, _, number, xyz, _ in rows if number == 4}
+    direction = pro["HA"] - pro["CA"]
+    xyz = pro["CA"] + 2.9 * direction / np.linalg.norm(direction)
+    rows.append(("HETATM", "C1", "LIG", 200, xyz, "C"))
+    output, _ = _audit_run(tmp_path, rows, exclude_backbone=True)
+    atoms, _ = _read_model(output)
+    assert {(4, name) for name in ("N", "CA", "CB", "CG", "CD")} <= atoms.keys()
+
+
+@pytest.mark.parametrize("n_inputs", [1, 2])
+def test_audit_zero_radius_skips_expansion_and_preserves_namespace(tmp_path, n_inputs):
+    from argparse import Namespace
+    from mlmm.workflows.extract import extract
+
+    source = tmp_path / "overlap.pdb"
+    source.write_text(
+        _atom_line("HETATM", 1, "C1", "ONE", 1, (0, 0, 0), "C")
+        + _atom_line("HETATM", 2, "C2", "TWO", 2, (0, 0, 0), "C") + "END\n",
+        encoding="utf-8",
+    )
+    args = Namespace(complex_pdb=[str(source)] * n_inputs, substrate_pdb="A:ONE:1",
+                     output_pdb=[str(tmp_path / "model.pdb")], radius=0.0, radius_het2het=0.0,
+                     include_h2o=True, exclude_backbone=False, add_linkh=True,
+                     selected_resn="", modified_residue="", ligand_charge=None, verbose=False)
+    result = extract(args, api=True)
+    assert (args.radius, args.radius_het2het) == (0.0, 0.0)
+    assert all(count["kept_atoms"] == 1 for count in result["counts"])
+
+
+def test_audit_cross_residue_caps_use_same_targets_in_each_model(tmp_path):
+    from mlmm.workflows.extract import extract_api
+
+    sources, outputs = [], []
+    for i, xyz in enumerate(((1.53, 0, 0), (0, 1.8, 0))):
+        source = tmp_path / f"state_{i}.pdb"
+        source.write_text(
+            _atom_line("HETATM", 1, "C1", "ONE", 1, (0, 0, 0), "C")
+            + _atom_line("HETATM", 2, "C2", "TWO", 2, xyz, "C") + "END\n",
+            encoding="utf-8",
+        )
+        sources.append(source)
+        outputs.append(tmp_path / f"model_{i}.pdb")
+    result = extract_api(list(map(str, sources)), "A:ONE:1", list(map(str, outputs)), radius=0, add_linkh=True)
+    assert result["uncapped_boundaries"] == []
+    assert result["n_link_hydrogens"] == 1
+    for output, expected in zip(outputs, ((1.09, 0, 0), (0, 1.09, 0))):
+        np.testing.assert_allclose(_read_model(output)[1][0], expected)
+
+
+@pytest.mark.parametrize("n_inputs", [1, 2])
+@pytest.mark.parametrize("center_xyz", [(11.341, 11.601, -2.806), (11.290, 4.396, -4.188)],
+                         ids=["proline-neighbor", "backbone-neighbor"])
+def test_audit_disulfide_partner_of_added_neighbor_is_kept(tmp_path, n_inputs, center_xyz):
+    rows = _audit_peptide({3: "CYX"}, omit={(3, "OD1"), (3, "OD2")})
+    rows = [r if (r[3], r[1]) != (3, "CG") else ("ATOM", "SG", "CYX", 3, (7.787, 6.096, 0.974), "S")
+            for r in rows]
+    rows.extend([
+        ("ATOM", "CB", "CYX", 20, (4.438, 5.647, -0.145), "C"),
+        ("ATOM", "SG", "CYX", 20, (5.872, 5.392, 0.946), "S"),
+        ("HETATM", "C1", "LIG", 200, center_xyz, "C"),
+    ])
+    output, result = _audit_run(tmp_path, rows, n_inputs=n_inputs)
+    atoms, _ = _read_model(output)
+    assert {(3, "SG"), (20, "SG")} <= atoms.keys()
+    assert not any(cut["kept"].endswith(":SG") and cut["removed"].endswith(":SG")
+                   for cut in result["uncapped_boundaries"])
+
+
+@pytest.mark.parametrize(("center", "sequence", "renames", "charge"), [
+    ("A:1", 1, {"H2": "HN1", "H3": "HN2"}, 1),
+    ("A:3", 3, {"O": "OT1", "OXT": "OT2"}, -1),
+])
+def test_charmm_proline_terminal_names_keep_atoms_and_charge(tmp_path, center, sequence, renames, charge):
+    from mlmm.workflows.extract import extract_api
+
+    source = _write_pro_termini(tmp_path / "charmm", "standard")
+    lines = []
+    for line in source.read_text().splitlines(keepends=True):
+        if line.startswith("ATOM") and int(line[22:26]) == sequence:
+            name = line[12:16].strip()
+            if name in renames:
+                line = line[:12] + f"{renames[name]:>4}" + line[16:]
+        lines.append(line)
+    source.write_text("".join(lines))
+    output = tmp_path / "model.pdb"
+    result = extract_api([str(source)], center, [str(output)], radius=0.0)
+    assert result["charge_summary"]["protein_charge"] == charge
+    atoms, _ = _read_model(output)
+    assert {(sequence, name) for name in renames.values()} <= set(atoms)
+
+
+def test_charmm_primary_ammonium_counts_and_uses_author_number(tmp_path):
+    from mlmm.workflows.extract import extract_api
+
+    source = tmp_path / "complex.pdb"
+    lines = []
+    for serial, name in enumerate(("N", "HT1", "HT2", "HT3", "CB"), 1):
+        lines.append(_atom_line("ATOM", serial, name, "ALA", 42, (float(serial), 0.0, 0.0), name[0]))
+    text = "".join(lines)
+    source.write_text(text[:6] + "A0000" + text[11:] + "END\n")
+    output = tmp_path / "model.pdb"
+    summary = extract_api([str(source)], "A:42", [str(output)], radius=0.0)["charge_summary"]
+    assert summary["protein_charge"] == 1.0
+    assert summary["terminal_corrections"] == [("ALA", 42, 1)]
+
+
+@pytest.mark.parametrize("layout", ["pdb", "cif"])
+def test_extract_nhyp_is_an_amino_acid_with_n_terminal_charge(tmp_path, layout):
+    from Bio.PDB import MMCIFIO, PDBParser
+    from mlmm.workflows.extract import extract_api
+
+    source = _write_pro_termini(tmp_path / "peptide", "standard")
+    if layout == "cif":
+        structure = PDBParser(QUIET=True).get_structure("peptide", source)
+        structure[0]["A"][1].resname = "NHYP"
+        writer = MMCIFIO()
+        writer.set_structure(structure)
+        source = source.with_suffix(".cif")
+        writer.save(str(source))
+    else:
+        lines = [line[:17] + "NHYP" + line[21:]
+                 if line.startswith("ATOM") and int(line[22:26]) == 1 else line
+                 for line in source.read_text().splitlines(keepends=True)]
+        source.write_text("".join(lines))
+    summary = extract_api([str(source)], "A:1", [str(tmp_path / "model.pdb")],
+                          radius=0.0)["charge_summary"]
+    assert summary["protein_charge"] == 1.0
+    assert summary["unknown_residue_charges"] == {}
+
+
+@pytest.mark.parametrize("n_inputs", [1, 2])
+def test_extract_pdb_preserves_four_column_terminal_name(tmp_path, n_inputs):
+    from mlmm.workflows.extract import extract_api
+
+    source = _write_pro_termini(tmp_path / "peptide", "named_18_21")
+    outputs = [tmp_path / f"model{index}.pdb" for index in range(n_inputs)]
+    extract_api([str(source)] * n_inputs, "A:1", [str(path) for path in outputs], radius=0.0)
+    for output in outputs:
+        assert {line[17:21] for line in output.read_text().splitlines()
+                if line.startswith("ATOM") and int(line[22:26]) == 1} == {"NPRO"}
+
+
+def test_extract_generic_terminal_names_match_pdb_and_cif(tmp_path):
+    from Bio.PDB import MMCIFIO, PDBParser
+    from mlmm.workflows.extract import extract_api
+
+    source = _write_pro_termini(tmp_path / "peptide", "standard")
+    structure = PDBParser(QUIET=True).get_structure("peptide", source)
+    structure[0]["A"][3].resname = "CTER"
+    writer = MMCIFIO()
+    writer.set_structure(structure)
+    cif = source.with_suffix(".cif")
+    writer.save(str(cif))
+    lines = [line[:17] + "CTER" + line[21:]
+             if line.startswith("ATOM") and int(line[22:26]) == 3 else line
+             for line in source.read_text().splitlines(keepends=True)]
+    source.write_text("".join(lines))
+    for path in (source, cif):
+        summary = extract_api([str(path)], "A:2", [str(tmp_path / "model.pdb")])["charge_summary"]
+        assert summary["total_charge"] == 0.0
+        assert summary["unknown_residue_charges"] == {}
