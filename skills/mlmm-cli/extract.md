@@ -21,8 +21,9 @@ you expect.
 mlmm extract -i 1abc.pdb -c 'SAM,GPP' -l 'SAM:1,GPP:-3' -r 4.0 -o pocket.pdb
 ```
 
-`-c` takes a PDB path, residue IDs (`'A:44,B:321'`), or names (`'GPP,SAM'`);
-with chain IDs, `A:SAM:44` is the safest form. `-l` takes the total charge of
+`-c` takes a PDB/mmCIF path or a list that can mix residue IDs and names,
+as in `SAM,A:44`. A number without an insertion code matches only residues
+with a blank insertion code. `-l` takes the total charge of
 the unknown residues (ligands) as one number, or a per-residue mapping. With
 link H and `result.json`:
 

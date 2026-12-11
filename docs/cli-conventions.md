@@ -81,12 +81,14 @@ The choice of MLIP backend, precision, and `--uma-workers` is described in [MLIP
 
 | Form | Example | What it selects |
 |---|---|---|
-| Chain + name + number (recommended) | `-c 'A:TYR:44'` / `-c 'A:TYR:44,A:SAM:123'` | Exactly one residue per entry. |
+| Chain + name + number (recommended) | `-c 'A:TYR:44'` / `-c 'A:TYR:44,A:SAM:123'` | Residues matching the chain, name, and number. |
 | Chain + name | `-c 'A:SAM'` | Every SAM in chain A; a warning is logged when more than one matches. |
 | Chain + number | `-c 'A:123'` / `-c 'A:123,B:456'` / `-c 'A:123A'` | Residue 123 of chain A; a trailing letter is the insertion code. |
 | Name only | `-c 'SAM,GPP'` / `-c 'LIG'` | Every residue with that name in any chain; a warning is logged when more than one matches. |
 | Number only | `-c '123,456'` / `-c '123A'` | The residue with that number in every chain. |
 | Structure file | `-c substrate.pdb` / `-c substrate.cif` | The residues whose coordinates match a separate PDB / mmCIF file. |
+
+You can mix forms in one list, for example `SAM,A:44`. A number without an insertion code selects only residues with a blank insertion code.
 
 Long mmCIF chain IDs and residue numbers above 9999 use the same forms. Chain IDs are case-sensitive; residue names are not. For a PDB with an empty chain column, such as the bundled example PDBs, use only the name or number forms (`-c 'SAM,GPP,MG'`, `--selected-resn '44,63,186'`).
 
@@ -315,7 +317,7 @@ built-in defaults  <  --config (YAML)  <  CLI options
 ## Notes
 
 * **Put the chain before a residue name and number.** `TYR:44` is read as chain `TYR`, residue 44, and stops with a "not found" error; write `A:TYR:44`.
-* **Use one kind of residue selector per list.** The forms in the table fall into three kinds: names only (`SAM`), chain + name with or without a number (`A:SAM`, `A:TYR:44`), and numbers with or without a chain (`A:123`, `123`). Kinds cannot be mixed in one list: `A:TYR:44,A:SAM` works, while `A:SAM,SAM`, `A:44,A:SAM`, and `SAM,TYR:44` stop with an error.
+* **Ambiguous selectors.** If a token such as `004` matches both a residue name and a number, use the full form, for example `A:004:503`. For a residue on a blank chain, use its unambiguous number.
 * **Atom selectors on PDB files with an empty chain column** take three fields, such as `'SER:11:HG'` or `'SER 11 HG'`. `_` does not stand for an empty chain, so `'_:SER:11:HG'` matches no atom and stops with an error.
 * **`--model-indices` and the derived charge**: the charge cannot be derived from `--ligand-charge` with `--model-indices`; give `-q`, or define the ML region with `--model-pdb` or the B-factor layers (`--detect-layer`).
 * **`--movable-cutoff` turns off `--detect-layer`**: with `--movable-cutoff`, the MM layers come from the distance cutoff, and the B-factor layers of the input are not read.
