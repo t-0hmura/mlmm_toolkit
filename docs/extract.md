@@ -187,6 +187,8 @@ Residue names treated as amino acids, with their nominal charges. Only these res
 
 **Protonation / tautomer variants** (Amber / CHARMM style): `HIP` (+1, fully protonated His), `HID` (0, Nδ-protonated His), `HIE` (0, Nε-protonated His), `ASH` (0, neutral Asp), `GLH` (0, neutral Glu), `LYN` (0, neutral Lys), `ARN` (0, neutral Arg), `TYM` (−1, deprotonated Tyr phenolate).
 
+Charges follow residue names, so `HIS`, `HID`, and `HIE` count as 0 even when both ring nitrogens carry H. This gives the correct total when His has taken a proton from the ligand and the ligand charge reflects the transfer. For a cationic His, use `HIP` or set the total charge with `-q`.
+
 **Phosphorylated:** dianionic (−2) `SEP`, `TPO`, `PTR`; monoanionic (−1) `S1P`, `T1P`, `Y1P`; phospho-His (phosaa19SB) `H1D` (0), `H2D` (−1), `H1E` (0), `H2E` (−1).
 
 **Cysteine variants:** `CYX` (0, disulfide), `CSO` (0, sulfenic acid), `CSD` (−1, sulfinic acid), `CSX` (0, generic), `OCS` (−1, cysteic acid), `CYM` (−1, deprotonated Cys).
