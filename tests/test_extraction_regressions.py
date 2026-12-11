@@ -23,6 +23,104 @@ def _atom(serial, name, x, *, residue="LIG", element="C"):
     )
 
 
+@pytest.mark.parametrize(("residue", "hydrogens", "cap_atoms", "expected"), [
+    ("NME", ("H1", "H2", "H3"), ("C",), 0),
+    ("ALA", ("HT1", "HT2", "HT3"), ("NT", "HNT", "CAT"), 0),
+    ("ALA", ("HT1", "HT2", "HT3"), (), 1),
+])
+def test_full_structure_charge_distinguishes_termini_from_methyl_caps(
+    tmp_path, residue, hydrogens, cap_atoms, expected,
+):
+    from mlmm.workflows.charge_prep import _derive_charge_from_ligand_charge
+
+    source = tmp_path / "input.pdb"
+    atoms = [("N", "N"), *((name, name[0]) for name in cap_atoms)]
+    atoms.extend((name, "H") for name in hydrogens)
+    source.write_text(
+        "".join(_atom(i, name, float(i), residue=residue, element=element)
+                for i, (name, element) in enumerate(atoms, 1))
+        + _atom(len(atoms) + 1, "C1", 10.0) + "END\n"
+    )
+    charge = _derive_charge_from_ligand_charge(source, "LIG:0", select_bfactor_layer=False)
+    assert charge == expected
+
+
+@pytest.mark.parametrize(("residue", "both", "expected"), [
+    ("HIS", True, 0), ("HID", True, 0), ("HIE", True, 0),
+    ("HIS", False, 0), ("HIP", True, 1),
+])
+def test_extract_warns_for_histidine_counted_as_neutral_by_name(
+    tmp_path, capsys, residue, both, expected,
+):
+    source = tmp_path / "input.pdb"
+    content = _atom(1, "ND1", 1.0, residue=residue, element="N")
+    content += _atom(2, "HD1", 2.0, residue=residue, element="H")
+    content += _atom(3, "NE2", 3.0, residue=residue, element="N")
+    if both:
+        content += _atom(4, "HE2", 4.0, residue=residue, element="H")
+    source.write_text(content + "END\n")
+
+    result = extract.extract_api([str(source)], residue, [str(tmp_path / "out.pdb")], radius=0)
+
+    assert result["charge_summary"]["total_charge"] == expected
+    warning = capsys.readouterr().err
+    if both and expected == 0:
+        assert f"A:1 {residue} has H on both ring nitrogens" in warning
+        assert "counted as 0 from its name" in warning
+        assert "HIP" in warning and "-q" in warning
+    else:
+        assert "both ring nitrogens" not in warning
+
+
+@pytest.mark.parametrize(("input_kind", "input_count", "merged"), [
+    ("plain", 1, False), ("plain", 2, False), ("plain", 2, True),
+    ("mmcif", 1, False), ("normalized", 1, False),
+    ("mmcif", 2, False), ("mmcif", 2, True),
+])
+def test_extract_guards_only_written_cif_companions(tmp_path, input_kind, input_count, merged):
+    from mlmm.io.structure_formats import (
+        CoordinateTemplate, read_pdb_atom_sites, write_mmcif_frames,
+    )
+    import numpy as np
+
+    source = tmp_path / "input.pdb"
+    source.write_text(_atom(1, "C1", 1.0) + "END\n")
+    records, _ = read_pdb_atom_sites(source)
+    template = CoordinateTemplate(tuple(records), source, "pdb", "center")
+    center = tmp_path / "center.cif"
+    coords = np.array([[1.0, 0.0, 0.0]])
+    write_mmcif_frames([coords], template, center)
+    previous = center.read_bytes()
+
+    if input_kind == "mmcif":
+        source = tmp_path / "input.cif"
+        write_mmcif_frames([coords], template, source)
+    elif input_kind == "normalized":
+        source.write_text(_atom(100_000, "C1", 1.0) + "END\n")
+    sources = [source]
+    if input_count == 2:
+        other = source.with_name(f"other{source.suffix}")
+        other.write_bytes(source.read_bytes())
+        sources.append(other)
+
+    output = center.with_suffix(".pdb")
+    outputs = [output]
+    if input_count == 2 and not merged:
+        outputs.insert(0, tmp_path / "first.pdb")
+    result = CliRunner().invoke(cli, [
+        "extract", "-i", *map(str, sources), "-c", str(center), "-o", *map(str, outputs),
+    ])
+
+    if input_kind == "plain":
+        assert result.exit_code == 0, result.output
+        assert all(path.is_file() for path in outputs)
+    else:
+        assert result.exit_code == 2, result.output
+        assert "aliases extract output" in result.output
+        assert all(not path.exists() for path in outputs)
+    assert center.read_bytes() == previous
+
+
 @pytest.mark.parametrize(
     ("route", "expected_bohr"),
     [("", None), ("Units=Ang", None), ("Units=Bohr", 1.4), ("uNiTs(AU)", 1.4),

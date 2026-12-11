@@ -60,7 +60,7 @@ def infer_present_terminal_cap_ids(
     for res in structure.get_residues():
         fid = res.get_full_id()
         rn = standard_resname(res).upper()
-        if fid not in selected_ids or rn not in AMINO_ACIDS or rn == "ACE":
+        if fid not in selected_ids or rn not in AMINO_ACIDS or rn in {"ACE", "NME"}:
             continue
         atom_names = {atom.get_name().strip().upper() for atom in res.get_atoms()}
         if _has_n_terminal_hydrogens(rn, atom_names):

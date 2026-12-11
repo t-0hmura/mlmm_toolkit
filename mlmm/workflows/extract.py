@@ -32,6 +32,7 @@ from pysisyphus.elem_data import COVALENT_RADII
 from mlmm.io.pdb_indexing import INTERNAL_MODEL_IDS
 from mlmm.io.structure_formats import (
     CIF_SUFFIXES,
+    CoordinateTemplate,
     attach_template_metadata,
     atom_site_from_biopython_atom,
     companion_cif_path,
@@ -1515,7 +1516,10 @@ def _parse_ligand_charge_option(ligand_charge: float | str | Dict[str, float] | 
 
 def _has_n_terminal_hydrogens(resname: str, atom_names: Set[str]) -> bool:
     """Recognize Amber and CHARMM names for the terminal ammonium hydrogens."""
-    count = max(len({"H1", "H2", "H3"} & atom_names), len({"HT1", "HT2", "HT3"} & atom_names))
+    amber_count = len({"H1", "H2", "H3"} & atom_names)
+    # CHARMM CT3 uses HT1-HT3 for the C-terminal methyl group on CAT.
+    charmm_count = 0 if {"NT", "CAT"} <= atom_names else len({"HT1", "HT2", "HT3"} & atom_names)
+    count = max(amber_count, charmm_count)
     if resname in PROLINE_RESNAMES:
         return count >= 2 or {"HN1", "HN2"} <= atom_names
     return count == 3
@@ -1577,6 +1581,12 @@ def compute_charge_summary(structure,
             q = 0.0
         elif rn in amino_acids:
             q = float(amino_acids[rn])
+            if rn in {"HIS", "HID", "HIE"} and q == 0 and {"HD1", "HE2"} <= {a.get_name() for a in res}:
+                _echo_warning(
+                    "%s has H on both ring nitrogens; charge counted as 0 from its name "
+                    "(use HIP or -q for a cationic His).",
+                    _fmt_res_id(res),
+                )
             if rn == "NTER" and fid not in keep_ncap_ids:
                 q = 0.0
             elif rn == "CTER" and fid not in keep_ccap_ids:
@@ -1586,7 +1596,7 @@ def compute_charge_summary(structure,
             # truncation logic) carries an ionized-terminus formal charge that
             # the internal AMINO_ACIDS value omits. Mirror the cap atoms the
             # truncation preserves for Amber and CHARMM termini.
-            if rn != "ACE" and (keep_ccap_ids or keep_ncap_ids):
+            if rn not in {"ACE", "NME"} and (keep_ccap_ids or keep_ncap_ids):
                 atom_names = {a.get_name() for a in res}
                 if fid in keep_ccap_ids and atom_names & C_TERMINAL_CARBOXYLATE_O \
                         and rn not in C_TERMINAL_RESNAMES:
@@ -1964,24 +1974,39 @@ def _default_extract_outputs(inputs: Sequence[str]) -> List[str]:
     return names
 
 
-def _guard_extract_output_paths(args: argparse.Namespace) -> None:
+def _guard_extract_output_paths(
+    args: argparse.Namespace, paths: Sequence[str | Path],
+) -> None:
     sources = [Path(path) for path in args.complex_pdb]
     for spec in (args.substrate_pdb, getattr(args, "selected_resn", "")):
         if spec and Path(spec).suffix.lower() in {".pdb", *CIF_SUFFIXES}:
             sources.append(Path(spec))
 
-    for output in map(Path, args.output_pdb):
-        for candidate in (output, companion_cif_path(output)):
-            destination = candidate.resolve()
-            for source in sources:
-                input_path = source.expanduser().resolve()
-                if input_path == destination or (
-                    input_path.exists() and destination.exists()
-                    and input_path.samefile(destination)
-                ):
-                    raise click.UsageError(
-                        f"Input {source} physically aliases extract output {destination}."
-                    )
+    destinations = [Path(path).expanduser().resolve() for path in paths]
+    for source in sources:
+        input_path = source.expanduser().resolve()
+        for destination in destinations:
+            if input_path == destination or (
+                input_path.exists() and destination.exists()
+                and input_path.samefile(destination)
+            ):
+                raise click.UsageError(
+                    f"Input {source} physically aliases extract output {destination}."
+                )
+
+
+def _guard_extract_companions(
+    args: argparse.Namespace, templates: Sequence[CoordinateTemplate | None],
+) -> List[Path]:
+    # The combined multi-model writer uses the first template for its only output.
+    companions = [
+        companion_cif_path(path).resolve()
+        for path, template in zip(map(Path, args.output_pdb), templates)
+        if template is not None and template.natoms and path.suffix.lower() not in CIF_SUFFIXES
+    ]
+    if companions:
+        _guard_extract_output_paths(args, companions)
+    return companions
 
 
 def extract_multi(args: argparse.Namespace, api=False, *, amino_acids: Mapping[str, int] = AMINO_ACIDS) -> Dict[str, Any]:
@@ -2196,15 +2221,11 @@ def extract_multi(args: argparse.Namespace, api=False, *, amino_acids: Mapping[s
         amino_acids=amino_acids,
     )
 
+    companions = _guard_extract_companions(args, output_templates)
     if per_file_outputs:
         destinations = {Path(path).resolve() for path in args.output_pdb}
         if len(destinations) != len(args.output_pdb):
             raise ValueError("[extract:multi] Per-structure output paths must be distinct.")
-        companions = []
-        for path, template in zip(args.output_pdb, output_templates):
-            companion = companion_cif_path(path)
-            if template is not None and template.natoms and companion != Path(path):
-                companions.append(companion.resolve())
         if set(companions) & destinations or len(set(companions)) != len(companions):
             raise ValueError("[extract:multi] Output paths and their .cif companions must be distinct.")
 
@@ -2355,7 +2376,7 @@ def extract(args: argparse.Namespace, api=False) -> Dict[str, Any]:
     if args.output_pdb is None:
         args.output_pdb = _default_extract_outputs(args.complex_pdb)
     args.output_pdb = [os.path.expanduser(path) for path in args.output_pdb]
-    _guard_extract_output_paths(args)
+    _guard_extract_output_paths(args, args.output_pdb)
 
     # Single-structure path
     if len(args.complex_pdb) == 1:
@@ -2466,12 +2487,15 @@ def extract(args: argparse.Namespace, api=False) -> Dict[str, Any]:
             main_pdb_text = INTERNAL_MODEL_IDS + main_pdb_text
 
         output_path = args.output_pdb[0]
+        link_coords = cap_coords[0] if args.add_linkh else []
+        output_template = template_from_selected_structure(
+            complex_struct, selected_ids, skip_map, link_coordinates=link_coords,
+        )
+        _guard_extract_companions(args, [output_template])
         Path(output_path).expanduser().parent.mkdir(parents=True, exist_ok=True)
         outputs: List[str] = []
-        link_coords: List[Tuple[float, float, float]] = []
 
         if args.add_linkh:
-            link_coords = cap_coords[0]
             _echo_info("[extract] Link-H to add: %d", len(link_coords))
 
             lines = [ln for ln in main_pdb_text.splitlines() if ln.strip() != "END"]
@@ -2498,12 +2522,6 @@ def extract(args: argparse.Namespace, api=False) -> Dict[str, Any]:
             _echo_info("[extract] Binding-Pocket (Active Site) saved to %s", output_path, level=1)
             outputs.append(output_path)
 
-        output_template = template_from_selected_structure(
-            complex_struct,
-            selected_ids,
-            skip_map,
-            link_coordinates=link_coords if args.add_linkh else (),
-        )
         cif_path = register_output_template_and_write_cif(
             output_path, output_template, preserve_existing_companion=True,
         )
