@@ -205,31 +205,38 @@ def _coherent_altloc_records(
     if not any(record.altloc.strip() for record in records):
         return list(records), 0
 
-    occurrences: list[list[AtomSiteRecord]] = []
-    previous_key: tuple[str, ...] | None = None
-    for record in records:
+    def group_key(record: AtomSiteRecord) -> tuple[str, ...]:
         het_name = record.resname if record.group_pdb == "HETATM" else ""
-        key = (*record.residue_key, record.group_pdb, record.label_asym_id, het_name)
-        if previous_key != key:
-            occurrences.append([])
-            previous_key = key
-        occurrences[-1].append(record)
+        return (*record.residue_key, record.group_pdb, record.label_asym_id, het_name)
+
+    # A group can resume after records for another variant. A repeated
+    # atom/label pair in a later block starts a new occurrence.
+    seen: dict[tuple[str, ...], tuple[int, set[tuple[str, str]]]] = {}
+    keyed_records = []
+    for key, block_records in groupby(records, key=group_key):
+        block = list(block_records)
+        names = {(record.atom_name, record.altloc) for record in block}
+        occurrence, previous_names = seen.get(key, (0, set()))
+        if names & previous_names:
+            occurrence += 1
+            previous_names = names
+        else:
+            previous_names.update(names)
+        seen[key] = occurrence, previous_names
+        keyed_records.extend(((key, occurrence), record) for record in block)
 
     aliases = residue_altloc_aliases(
-        (record.residue_key, index, record.atom_name.strip(), record.altloc.strip())
-        for index, residue_records in enumerate(occurrences)
-        for record in residue_records
+        ((*record.residue_key, key[1]), key, record.atom_name.strip(), record.altloc.strip())
+        for key, record in keyed_records
         if record.resname.upper() not in WATER_RES
     )
-    if aliases:
-        groups: dict[int, list[AtomSiteRecord]] = {}
-        for index, residue_records in enumerate(occurrences):
-            groups.setdefault(aliases.get(index, index), []).extend(residue_records)
-        occurrences = list(groups.values())
+    groups: dict[tuple[tuple[str, ...], int], list[AtomSiteRecord]] = {}
+    for key, record in keyed_records:
+        groups.setdefault(aliases.get(key, key), []).append(record)
 
     selected: list[AtomSiteRecord] = []
     removed = 0
-    for residue_records in occurrences:
+    for residue_records in groups.values():
         labels: list[str] = []
         for record in residue_records:
             label = record.altloc.strip()
@@ -256,19 +263,19 @@ def _coherent_altloc_records(
             record for record in residue_records if record.altloc.strip() == chosen
         ]
         chosen_site = chosen_records[0]
+        blank_counts = Counter(
+            record.atom_name.strip() for record in residue_records if not record.altloc.strip()
+        )
         if preserve_repeated_names:
-            replacements = Counter(record.atom_name.strip() for record in chosen_records)
+            chosen_names = {record.atom_name.strip() for record in chosen_records}
             before = len(selected)
             for record in residue_records:
                 label = record.altloc.strip()
                 name = record.atom_name.strip()
                 if label == chosen:
                     selected.append(replace(record, altloc=""))
-                elif not label:
-                    if replacements[name]:
-                        replacements[name] -= 1
-                    else:
-                        selected.append(_shared_atom_in_conformer(record, chosen_site))
+                elif not label and (blank_counts[name] != 1 or name not in chosen_names):
+                    selected.append(_shared_atom_in_conformer(record, chosen_site))
             removed += len(residue_records) - (len(selected) - before)
             continue
 
@@ -282,10 +289,7 @@ def _coherent_altloc_records(
             label = record.altloc.strip()
             name = record.atom_name.strip()
             if not label:
-                # A labelled version of the same atom supersedes the shared
-                # record. Otherwise preserve every blank record, including
-                # repeated generic atom names in small-molecule PDB files.
-                if name not in chosen_by_name:
+                if blank_counts[name] != 1 or name not in chosen_by_name:
                     selected.append(_shared_atom_in_conformer(record, chosen_site))
                     kept += 1
                 continue

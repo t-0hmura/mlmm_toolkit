@@ -2898,6 +2898,44 @@ def _prepare_first_model_pdb(
 def prepare_input_structure(
     path: Path, *, preserve_duplicate_names: bool = False
 ) -> PreparedInputStructure:
+    """Prepare coordinates and metadata for downstream structure readers."""
+    prepared = _prepare_input_structure(path, preserve_duplicate_names=preserve_duplicate_names)
+    source = prepared.source_path
+    if source.suffix.lower() != ".pdb" or prepared.structure_template is not None:
+        return prepared
+
+    # Coordinate fields are ASCII. Replace invalid header bytes in the
+    # prepared copy so downstream PDB readers can open it as UTF-8.
+    try:
+        with source.open(encoding="utf-8") as handle:
+            while handle.read(1024 * 1024):
+                pass
+        return prepared
+    except UnicodeDecodeError:
+        pass
+
+    tmp_dir = Path(tempfile.mkdtemp(prefix="pdb_utf8_"))
+    sanitized = tmp_dir / source.name
+    try:
+        with (
+            source.open(encoding="utf-8", errors="replace", newline="") as src,
+            sanitized.open("w", encoding="utf-8", newline="") as dst,
+        ):
+            shutil.copyfileobj(src, dst)
+    except BaseException:
+        shutil.rmtree(tmp_dir, ignore_errors=True)
+        prepared.cleanup()
+        raise
+    prepared.source_path = sanitized
+    if prepared.geom_path == source:
+        prepared.geom_path = sanitized
+    prepared._normalized_structures.append((sanitized, tmp_dir))
+    return prepared
+
+
+def _prepare_input_structure(
+    path: Path, *, preserve_duplicate_names: bool = False
+) -> PreparedInputStructure:
     """Normalize mmCIF and PDB-overflow inputs to an internal safe PDB."""
     path = Path(path)
     registered_template = coordinate_template_for(path)

@@ -52,13 +52,13 @@ mlmm fix-altloc -i ./structures --inplace --recursive
 ## How it works
 
 1. **Detecting altLoc**:
-`fix-altloc` looks for non-blank altLoc characters (column 17) in each file.
+`fix-altloc` looks for non-blank altLoc characters (column 17) in each file. It rejects PDB files whose serial or residue numbers shift the fixed columns.
 2. **Grouping by residue**:
 The chain ID, residue number, insertion code, and segID locate the residue. Alternate forms at the same position can use different record types or residue names. Water residues are handled separately.
 3. **Choosing one label per residue**:
 The label whose atoms have the highest mean occupancy (columns 55–60) is chosen; a tie goes to the label that appears first.
 4. **Writing**:
-Atoms of the chosen label replace matching blank atoms in the same residue. The program trims spaces from atom names before matching and pairs repeated names in file order. It keeps any remaining blank atoms and clears column 17.
+The program trims spaces from atom names before matching. An atom with the chosen label replaces a matching blank atom only if that name occurs once among the blank atoms in the residue. If the name is repeated, all blank atoms with that name are kept. The program clears column 17.
 Shared atoms that remain take the residue name of the chosen conformer.
 
 ANISOU records are kept only for the atoms that remain (same serial number); every other record is written unchanged.

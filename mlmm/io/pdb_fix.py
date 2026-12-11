@@ -161,25 +161,24 @@ def process_block(lines: List[str]) -> List[str]:
         residue: choose_altloc_label(values) for residue, values in observations.items()
     }
 
-    # Pair repeated names by their order within each label. Each selected
-    # record can replace one blank record with the same name in the residue.
-    replacements: Counter[Tuple[_ResidueKey, str]] = Counter()
+    blank_counts = Counter((residue, name) for residue, name, label in atoms.values() if not label)
+    selected_names: set[tuple[_ResidueKey, str]] = set()
     selected_fields: Dict[_ResidueKey, Tuple[str, str]] = {}
     kept: Dict[int, Optional[Tuple[str, str]]] = {}
     for index, (residue, name, label) in atoms.items():
         if label and label == selected_labels[residue]:
-            replacements[residue, name] += 1
+            selected_names.add((residue, name))
             kept[index] = None
             selected_fields.setdefault(residue, (lines[index][:6], lines[index][17:21]))
 
     for index, (residue, name, label) in atoms.items():
         if label:
             continue
-        if replacements[residue, name]:
-            replacements[residue, name] -= 1
-        else:
-            fields = selected_fields.get(residue)
-            kept[index] = fields if fields != (lines[index][:6], lines[index][17:21]) else None
+        key = (residue, name)
+        if blank_counts[key] == 1 and key in selected_names:
+            continue
+        fields = selected_fields.get(residue)
+        kept[index] = fields if fields != (lines[index][:6], lines[index][17:21]) else None
 
     chosen_serials = {atom_serial_5(lines[index]): fields for index, fields in kept.items()}
     out: List[str] = []
@@ -286,9 +285,15 @@ def _run_fix_altloc(
     force: bool,
 ) -> None:
     """Core business logic for fix-altloc (called from Click CLI)."""
+    from mlmm.io.structure_formats import pdb_has_decimal_overflow
+
     pdb_files = collect_pdb_files(input_path, recursive)
     if not pdb_files:
         raise click.BadParameter(f"No .pdb files found in: {input_path}")
+
+    for pdb_file in pdb_files:
+        if pdb_has_decimal_overflow(pdb_file):
+            raise click.BadParameter(f"Cannot fix altLoc in a PDB with shifted columns: {pdb_file}")
 
     skip_if_no_altloc = not force
     processed_count = 0
