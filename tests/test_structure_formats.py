@@ -2436,3 +2436,83 @@ def test_prepared_pdb_reports_original_source_and_first_model_count(
     if multimodel:
         messages = [rec.getMessage() for rec in caplog.records if "coordinate models" in rec.getMessage()]
         assert len(messages) == 1 and str(source) in messages[0]
+
+
+@pytest.mark.parametrize("labelled_backbone", [True, False])
+@pytest.mark.parametrize("winner", ["A", "B"])
+def test_altloc_shared_backbone_uses_selected_residue_name(
+    tmp_path: Path, labelled_backbone: bool, winner: str
+) -> None:
+    from mlmm.core.utils import prepare_input_structure
+    from mlmm.io.pdb_fix import clean_pdb_file
+    from mlmm.io.structure_formats import read_pdb_atom_sites
+
+    backbone = ["N", "CA", "C", "O"]
+    names_a = ["CB", "OG"]
+    names_b = ["CB", "OG1", "CG2"]
+    if labelled_backbone:
+        names_b = backbone + names_b
+    rows = [
+        *((name, "SER", " ", 1.0) for name in backbone),
+        *((name, "SER", "A", 0.8 if winner == "A" else 0.2) for name in names_a),
+        *((name, "THR", "B", 0.8 if winner == "B" else 0.2) for name in names_b),
+    ]
+    source = tmp_path / "alternate_residue.pdb"
+    source.write_text("".join(
+        _audit_pdb_atom(index, name, residue, "A", 106, (index, 0, 0), name[0],
+                        altloc=label, occupancy=occupancy, record="ATOM")
+        for index, (name, residue, label, occupancy) in enumerate(rows, 1)
+    ) + "END\n", encoding="utf-8")
+    output = tmp_path / "fixed.pdb"
+    clean_pdb_file(source, output)
+    clean, _ = read_pdb_atom_sites(output)
+    typed, _ = read_pdb_atom_sites(source)
+    with prepare_input_structure(source) as prepared:
+        resolved, _ = read_pdb_atom_sites(prepared.geom_path)
+
+    expected_name = "SER" if winner == "A" else "THR"
+    expected_atoms = backbone + (names_a if winner == "A" else ["CB", "OG1", "CG2"])
+    for records in (clean, typed, resolved):
+        assert [record.atom_name for record in records] == expected_atoms
+        assert {record.resname for record in records} == {expected_name}
+        assert {record.label_comp_id for record in records} == {expected_name}
+
+
+def test_multi_extract_repeats_proline_neighbor_selection_across_inputs(
+    tmp_path: Path, monkeypatch
+) -> None:
+    from mlmm.workflows import extract
+
+    inputs = []
+    # ALA 2 bonds to PRO 3 only in model 2. PRO 3 bonds to the initially
+    # selected PRO 4 only in model 1. Both residues must enter the union.
+    for index, (n3, n4) in enumerate([(2.0, 5.5), (1.5, 6.0)], 1):
+        path = tmp_path / f"model{index}.pdb"
+        rows = [
+            ("C", "ALA", 2, 0.0, "ATOM"),
+            ("N", "PRO", 3, n3, "ATOM"),
+            ("C", "PRO", 3, 4.0, "ATOM"),
+            ("N", "PRO", 4, n4, "ATOM"),
+            ("CB", "PRO", 4, 8.0, "ATOM"),
+            ("C1", "LIG", 10, 8.25, "HETATM"),
+        ]
+        path.write_text("".join(
+            _audit_pdb_atom(serial, name, resname, "A", residue_id, (x, 0, 0), name[0],
+                            record=record)
+            for serial, (name, resname, residue_id, x, record) in enumerate(rows, 1)
+        ) + "END\n", encoding="utf-8")
+        inputs.append(str(path))
+
+    seen = []
+    mark_atoms_to_skip = extract.mark_atoms_to_skip
+
+    def observe_selection(structure, selected_ids, *args, **kwargs):
+        seen.append({fid[3][1] for fid in selected_ids})
+        return mark_atoms_to_skip(structure, selected_ids, *args, **kwargs)
+
+    monkeypatch.setattr(extract, "mark_atoms_to_skip", observe_selection)
+    # The different peptide cuts are still incompatible. Check the selection
+    # that reaches the topology check in both models.
+    with pytest.raises(RuntimeError, match="Removed atoms differ"):
+        extract.extract_api(inputs, "LIG", [str(tmp_path / "out.pdb")], radius=0.5)
+    assert seen == [{2, 3, 4, 10}, {2, 3, 4, 10}]

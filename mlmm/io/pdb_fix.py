@@ -70,17 +70,19 @@ def ensure_len(core: str, n: int) -> str:
     return core if len(core) >= n else core.ljust(n)
 
 
-def blank_altloc(line: str) -> str:
+def blank_altloc(line: str, *, resname_field: Optional[str] = None) -> str:
     """
-    Blank the altLoc field (column 17, 1-based) with a single space.
+    Blank the altLoc field and optionally write the chosen residue name.
 
     IMPORTANT: This does NOT remove characters; it replaces exactly one character,
     so the fixed-width PDB formatting is preserved.
     """
     core, nl = split_newline(line)
     core = ensure_len(core, ALTLOC_IDX + 1)  # make sure core[ALTLOC_IDX] exists
-    core = core[:ALTLOC_IDX] + " " + core[ALTLOC_IDX + 1:]
-    return core + nl
+    remainder = core[ALTLOC_IDX + 1:]
+    if resname_field is not None:
+        remainder = resname_field + core[21:]
+    return core[:ALTLOC_IDX] + " " + remainder + nl
 
 
 def atom_serial_5(line: str) -> str:
@@ -175,29 +177,34 @@ def process_block(lines: List[str]) -> List[str]:
 
     # Pair repeated names by their order within each label. Each selected
     # record can replace one blank record with the same name in the residue.
-    replacements = Counter(
-        (residue, name) for residue, name, label in atoms.values()
-        if label and label == selected_labels[residue]
-    )
-    kept: Set[int] = set()
+    replacements: Counter[Tuple[_ResidueKey, str]] = Counter()
+    selected_resnames: Dict[_ResidueKey, str] = {}
+    kept: Dict[int, Optional[str]] = {}
+    for index, (residue, name, label) in atoms.items():
+        if label and label == selected_labels[residue]:
+            replacements[residue, name] += 1
+            kept[index] = None
+            selected_resnames.setdefault(residue, lines[index][17:21])
+
     for index, (residue, name, label) in atoms.items():
         if label:
-            if label == selected_labels[residue]:
-                kept.add(index)
-        elif replacements[residue, name]:
+            continue
+        if replacements[residue, name]:
             replacements[residue, name] -= 1
         else:
-            kept.add(index)
+            resname = selected_resnames.get(residue)
+            kept[index] = resname if resname != lines[index][17:21] else None
 
-    chosen_serials = {atom_serial_5(lines[index]) for index in kept}
+    chosen_serials = {atom_serial_5(lines[index]): resname for index, resname in kept.items()}
     out: List[str] = []
     for index, line in enumerate(lines):
         if index in atoms:
             if index in kept:
-                out.append(blank_altloc(line))
+                out.append(blank_altloc(line, resname_field=kept[index]))
         elif line.startswith(ANISOU_RECORD):
-            if atom_serial_5(line) in chosen_serials:
-                out.append(blank_altloc(line))
+            serial = atom_serial_5(line)
+            if serial in chosen_serials:
+                out.append(blank_altloc(line, resname_field=chosen_serials[serial]))
         else:
             out.append(line)
     return out

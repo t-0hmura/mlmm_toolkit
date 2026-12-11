@@ -225,10 +225,11 @@ def _coherent_altloc_records(
         )
 
         if preserve_repeated_names:
-            replacements = Counter(
-                record.atom_name.strip() for record in residue_records
-                if record.altloc.strip() == chosen
-            )
+            chosen_records = [
+                record for record in residue_records if record.altloc.strip() == chosen
+            ]
+            resname = chosen_records[0].resname
+            replacements = Counter(record.atom_name.strip() for record in chosen_records)
             before = len(selected)
             for record in residue_records:
                 label = record.altloc.strip()
@@ -238,6 +239,8 @@ def _coherent_altloc_records(
                 elif not label:
                     if replacements[name]:
                         replacements[name] -= 1
+                    elif record.resname != resname:
+                        selected.append(replace(record, resname=resname, label_comp_id=resname))
                     else:
                         selected.append(record)
             removed += len(residue_records) - (len(selected) - before)

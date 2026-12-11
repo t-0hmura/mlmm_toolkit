@@ -59,6 +59,7 @@ The chain ID, residue number, insertion code, and segID locate the residue. Alte
 The label whose atoms have the highest mean occupancy (columns 55–60) is chosen; a tie goes to the label that appears first.
 4. **Writing**:
 Atoms of the chosen label replace matching blank atoms in the same residue. The program trims spaces from atom names before matching and pairs repeated names in file order. It keeps any remaining blank atoms and clears column 17.
+Shared atoms that remain take the residue name of the chosen conformer.
 
 ANISOU records are kept only for the atoms that remain (same serial number); every other record is written unchanged.
 
@@ -116,7 +117,7 @@ See the [generated CLI reference](reference/commands/fix_altloc.md) for every op
 * **Files without altLoc**: a file whose column 17 is blank everywhere is skipped and nothing is written. `--force` processes it anyway.
 * **`--inplace` and `-o`**: with `--inplace`, `-o` is ignored. An existing `.bak` file is not replaced, so it keeps the file from before the first in-place run.
 * **Serial numbers** are not renumbered, so gaps can remain where atoms were removed. `CONECT` and other connectivity or annotation records are not updated.
-* **Kept records** are written unchanged except for column 17, so coordinates, occupancies, B-factors, charges, insertion codes, and order stay as they were.
+* **Kept records** retain their coordinates, occupancies, B-factors, charges, insertion codes, and order.
 * **MODEL/ENDMDL blocks** are processed one by one.
 * **The occupancy rule is a heuristic**: when the active-site conformer must be chosen by chemical contacts or by how the deposited ensemble is interpreted, choose it yourself in a structure editor and check it.
 * **Exit codes**: see {ref}`Exit codes <exit-codes>`.
