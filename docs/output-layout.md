@@ -37,7 +37,7 @@ This page lists the main files that the commands write, the default output direc
 | `path-opt` | `./result_path_opt/` |
 | `path-search` | `./result_path_search/` |
 | `sp` | `./result_sp/` |
-| `extract` | `./` (writes `pocket.pdb`, or `pocket_<input>.pdb` for multiple inputs) |
+| `extract` | `./` (`pocket.pdb` for one input, `pocket_<input>.pdb` for multiple inputs, with suffixes such as `_01` for repeated names) |
 | `mm-parm` | `./` (writes `<prefix>.parm7` and `<prefix>.rst7`; the prefix defaults to the input file name without `.pdb`) |
 | `define-layer` | next to the input file (writes `<input>_layered.pdb`) |
 

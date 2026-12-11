@@ -292,23 +292,6 @@ def cli(
     if len(input_list) == 1 and output_list is not None and len(output_list) != 1:
         raise click.UsageError("A single input requires exactly one output path.")
 
-    effective_outputs = output_list or _default_extract_outputs(input_list)
-    protected = [Path(path) for path in input_list]
-    center_path = Path(substrate_pdb)
-    if center_path.suffix.lower() in ({".pdb"} | set(CIF_SUFFIXES)):
-        protected.append(center_path)
-    resolved_outputs = [Path(path).expanduser().resolve() for path in effective_outputs]
-    for source in protected:
-        source_resolved = source.expanduser().resolve()
-        for destination in resolved_outputs:
-            aliases = source_resolved == destination
-            if not aliases and source_resolved.exists() and destination.exists():
-                aliases = os.path.samefile(source_resolved, destination)
-            if aliases:
-                raise click.UsageError(
-                    f"Input {source} physically aliases extract output {destination}."
-                )
-
     ns = argparse.Namespace(
         complex_pdb=input_list,
         substrate_pdb=substrate_pdb,
@@ -1971,13 +1954,33 @@ def _default_extract_outputs(inputs: Sequence[str]) -> List[str]:
             continue
         stem = Path(name).stem
         number = index
-        candidate = f"{stem}_{number}.pdb"
+        candidate = f"{stem}_{number:02d}.pdb"
         while candidate in reserved:
             number += 1
-            candidate = f"{stem}_{number}.pdb"
+            candidate = f"{stem}_{number:02d}.pdb"
         names[index - 1] = candidate
         reserved.add(candidate)
     return names
+
+
+def _guard_extract_output_paths(args: argparse.Namespace) -> None:
+    sources = [Path(path) for path in args.complex_pdb]
+    for spec in (args.substrate_pdb, getattr(args, "selected_resn", "")):
+        if spec and Path(spec).suffix.lower() in {".pdb", *CIF_SUFFIXES}:
+            sources.append(Path(spec))
+
+    for output in map(Path, args.output_pdb):
+        for candidate in (output, companion_cif_path(output)):
+            destination = candidate.resolve()
+            for source in sources:
+                input_path = source.expanduser().resolve()
+                if input_path == destination or (
+                    input_path.exists() and destination.exists()
+                    and input_path.samefile(destination)
+                ):
+                    raise click.UsageError(
+                        f"Input {source} physically aliases extract output {destination}."
+                    )
 
 
 def extract_multi(args: argparse.Namespace, api=False, *, amino_acids: Mapping[str, int] = AMINO_ACIDS) -> Dict[str, Any]:
@@ -2347,6 +2350,7 @@ def extract(args: argparse.Namespace, api=False) -> Dict[str, Any]:
     if args.output_pdb is None:
         args.output_pdb = _default_extract_outputs(args.complex_pdb)
     args.output_pdb = [os.path.expanduser(path) for path in args.output_pdb]
+    _guard_extract_output_paths(args)
 
     # Single-structure path
     if len(args.complex_pdb) == 1:

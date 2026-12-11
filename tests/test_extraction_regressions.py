@@ -183,22 +183,21 @@ def test_extract_expands_quoted_tilde(tmp_path, expand):
 
 def test_extract_numbers_repeated_input_basenames(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
-    for path, x in (("a/complex.pdb", 1.0), ("b/complex.pdb", 2.0), ("complex_1.pdb", 3.0)):
+    for path, x in (("a/complex.pdb", 1.0), ("b/complex.pdb", 2.0), ("complex_01.pdb", 3.0)):
         source = tmp_path / path
         source.parent.mkdir(exist_ok=True)
         source.write_text(_atom(1, "C1", x) + "END\n")
 
     result = CliRunner().invoke(cli, [
-        "extract", "-i", "a/complex.pdb", "b/complex.pdb", "complex_1.pdb",
+        "extract", "-i", "a/complex.pdb", "b/complex.pdb", "complex_01.pdb",
         "-c", "LIG", "--out-json",
     ])
     assert result.exit_code == 0, result.output or repr(result.exception)
     files = json.loads((tmp_path / "result.json").read_text())["files"]
-    assert files["pocket_complex_1.pdb"] == "pocket_complex_1.pdb"
-    assert len(files) == 3
-    assert sorted(float(Path(path).read_text().splitlines()[0][30:38]) for path in files.values()) == [
-        1.0, 2.0, 3.0,
-    ]
+    expected = {"pocket_complex_01.pdb": 3.0, "pocket_complex_02.pdb": 1.0, "pocket_complex_03.pdb": 2.0}
+    assert files == {name: name for name in expected}
+    for name, x in expected.items():
+        assert float((tmp_path / name).read_text().splitlines()[0][30:38]) == x
 
 
 def test_extract_uses_distinct_cif_companion_names(tmp_path):

@@ -68,7 +68,7 @@ mlmm define-layer -i system.pdb --model-pdb ml_region.pdb \
 └─ <input>_layered.cif   # mmCIF の入力か、PDB の桁に収まらない PDB の入力のとき
 ```
 
-PDB は入力のレコードをすべて保ち、B-factor だけを変えます。`-o` の名前が `.cif` か `.mmcif` で終わっても、拡張子を `.pdb` にした名前の PDB で書きます。端末には `Layer Summary` の下に、`Layer 1 (ML, B=0):`・`Layer 2 (Movable MM, B=10):`・`Layer 3 (Frozen MM, B=20):` の行で各層の原子数が出て、続いて `Total atoms:` が出ます。ビューアで出力を B-factor で色分けすると、3 つの層が見えます。
+PDB は入力のレコードをすべて保ち、B-factor だけを変えます。`-o` の名前が `.cif` か `.mmcif` で終わっても、拡張子を `.pdb` にした名前の PDB で書きます。付随する CIF には、全系や ML 領域の入力とは別のファイルを使います。端末には `Layer Summary` の下に、`Layer 1 (ML, B=0):`・`Layer 2 (Movable MM, B=10):`・`Layer 3 (Frozen MM, B=20):` の行で各層の原子数が出て、続いて `Total atoms:` が出ます。ビューアで出力を B-factor で色分けすると、3 つの層が見えます。
 
 ---
 

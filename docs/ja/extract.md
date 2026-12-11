@@ -105,13 +105,13 @@ mlmm extract -i complex.pdb -c 'A:SUB:301' -o pocket.pdb \
 | 入力 | `-o` | 出力 |
 | --- | --- | --- |
 | 1 つ | なし | `pocket.pdb` |
-| 複数 | なし | 入力ごとに `pocket_<入力の名前>.pdb`。名前が重なる場合は番号を追加 |
+| 複数 | なし | 入力ごとに `pocket_<入力の名前>.pdb`。名前が重なる場合は `_01` などの連番を追加 |
 | 複数 | 1 つ | 複数のモデルを収めたファイル 1 つ |
 | 複数 | 入力と同じ数 | 入力ごとにファイル 1 つ |
 
 出力先を `.cif` または `.mmcif` にすると、mmCIF 形式で保存します。原子が残ったモデルを PDB 形式で保存するときは、{ref}`入力が mmCIF <ja-mmcif-input>` なら元の ID を保った `.cif` も出力します。PDB 入力でも、残基数が 10,000 以上、原子数が 99,999 以上、PDB の桁を超える値がある、同じ残基内に同名の原子がある、残基 ID の違いがセグメント ID（segID）だけである、のいずれかに当てはまれば `.cif` も出力します。別位置の配座（altLoc）や複数のモデルがある PDB では、先頭モデルで選んだ配座に同じ条件を適用します。付随ファイルの名前は、出力名の末尾が `.pdb` なら `.cif` に置き換え、それ以外の名前には `.cif` を付けます。原子が残らないモデルを mmCIF 形式で保存すると、原子レコードを含まないデータブロックを書き出します。
 
-`-o` がこれ以外の数のときと、出力先が入力のファイルそのもののときは、エラーで止まります。出力先の親ディレクトリは自動で作られます。`result.json` には、原子数（`n_atoms_raw`、`n_atoms_extracted`、`n_link_hydrogens`）、電荷（`total_charge`、`protein_charge`、`ligand_total_charge`、`ion_total_charge`）と使った設定が入ります。各欄は [JSON 出力の一覧](json-output.md) にあります。
+`-o` がこれ以外の数だとエラーで止まります。出力先と付随する CIF には、入力構造や中心・追加残基を指定した構造とは別のファイルを使います。出力先の親ディレクトリは自動で作られます。`result.json` には、原子数（`n_atoms_raw`、`n_atoms_extracted`、`n_link_hydrogens`）、電荷（`total_charge`、`protein_charge`、`ligand_total_charge`、`ion_total_charge`）と使った設定が入ります。各欄は [JSON 出力の一覧](json-output.md) にあります。
 
 ---
 
