@@ -1950,3 +1950,35 @@ def test_pdb_atoms_do_not_use_ase_element_guesses(tmp_path: Path) -> None:
         assert apply_ref_pdb_override(prepared, source) is not None
     finally:
         prepared.cleanup()
+
+
+def test_multimodel_pdb_keeps_the_input_identifiers(tmp_path: Path) -> None:
+    from mlmm.core.utils import prepare_input_structure
+
+    source = tmp_path / "ensemble.pdb"
+    source.write_text(
+        "MODEL        1\n"
+        "ATOM      1  C   MOL B 103       0.000   0.000   0.000  1.00  0.00           C\n"
+        "ENDMDL\n"
+        "MODEL        2\n"
+        "ATOM      1  C   MOL B 103       9.000   0.000   0.000  1.00  0.00           C\n"
+        "ENDMDL\nEND\n",
+        encoding="utf-8",
+    )
+
+    prepared = prepare_input_structure(source)
+    geometry_dir = prepared.geom_path.parent
+    try:
+        assert prepared.structure_template is None
+        assert prepared.original_path == source.resolve()
+        atoms = [
+            line
+            for line in prepared.geom_path.read_text(encoding="utf-8").splitlines()
+            if line.startswith("ATOM")
+        ]
+        assert atoms == [
+            "ATOM      1  C   MOL B 103       0.000   0.000   0.000  1.00  0.00           C"
+        ]
+    finally:
+        prepared.cleanup()
+    assert not geometry_dir.exists()

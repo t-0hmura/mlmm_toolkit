@@ -593,6 +593,15 @@ def read_pdb_atom_sites(
     return records, nonstandard
 
 
+def pdb_model_count(path: Path | str) -> int:
+    count = 0
+    with Path(path).open("r", encoding="utf-8", errors="replace") as handle:
+        for line in handle:
+            if line[:6].strip() == "MODEL":
+                count += 1
+    return count
+
+
 def pdb_requires_normalization(
     path: Path | str, *, preserve_duplicate_names: bool = False
 ) -> bool:

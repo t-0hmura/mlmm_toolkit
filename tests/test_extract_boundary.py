@@ -772,3 +772,32 @@ def test_proline_after_proline_keeps_its_preceding_residue(tmp_path):
     atoms = _model_atoms(output)
     assert any(" PRO A   3" in atom for atom in atoms)
     assert any(" C   ALA A   2" in atom for atom in atoms)
+
+
+def test_multi_model_input_keeps_its_residue_numbers(tmp_path):
+    from mlmm.workflows.extract import extract_api
+
+    single = tmp_path / "single.pdb"
+    _write_numbered_peptide(single, altloc=False)
+    body = [line for line in single.read_text(encoding="utf-8").splitlines(True) if line != "END\n"]
+    shifted = [
+        line[:30] + f"{float(line[30:38]) + 5.0:8.3f}" + line[38:]
+        if line.startswith(("ATOM", "HETATM"))
+        else line
+        for line in body
+    ]
+    ensemble = tmp_path / "ensemble.pdb"
+    ensemble.write_text(
+        "MODEL        1\n" + "".join(body) + "ENDMDL\n"
+        "MODEL        2\n" + "".join(shifted) + "ENDMDL\nEND\n",
+        encoding="utf-8",
+    )
+    models = {}
+    for source in (single, ensemble):
+        output = tmp_path / f"out_{source.stem}.pdb"
+        extract_api([str(source)], output=[str(output)], center="A:LYS:6", radius=2.6)
+        models[source.stem] = _model_atoms(output)
+        assert not output.with_suffix(".cif").exists()
+    # The first model is read with its own residue numbers (from 2, LYS 6 kept).
+    assert models["ensemble"] == models["single"]
+    assert any(" LYS A   6" in atom for atom in models["ensemble"])
