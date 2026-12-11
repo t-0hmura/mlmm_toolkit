@@ -727,18 +727,19 @@ def pdb_requires_normalization(
         if "No ATOM/HETATM records" in str(exc):
             return False
         raise
-    nres = len(dict.fromkeys(record.residue_key for record in records))
+    residue_keys = set()
+    seen_residues = set()
+    for key, residue in groupby(records, key=lambda record: record.residue_key):
+        residue_keys.add(key)
+        bio_ids = {_biopython_pdb_residue_id(record) for record in residue}
+        if not seen_residues.isdisjoint(bio_ids):
+            return True
+        seen_residues.update(bio_ids)
     if preserve_duplicate_names:
-        bio_to_input = {}
-        for record in records:
-            bio_id = _biopython_pdb_residue_id(record)
-            previous = bio_to_input.setdefault(bio_id, record.residue_key)
-            if previous != record.residue_key:
-                return True
         atom_keys = {(record.residue_key, record.atom_name.strip()) for record in records}
         if len(atom_keys) < len(records):
             return True
-    return nonstandard or nres >= 10_000 or len(records) >= 99_999
+    return nonstandard or len(residue_keys) >= 10_000 or len(records) >= 99_999
 
 
 def read_pdb_ase_atoms(path: Path | str) -> Any:

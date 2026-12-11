@@ -113,15 +113,13 @@ Pass `system_layered.pdb` with `--parm7 system.parm7` and `--model-pdb model.pdb
 (model-pdb-selection)=
 ### How to construct a reliable `model.pdb`
 
-`model.pdb` is not a cluster rebuilt on its own, but an **atom-selection file** that picks atoms from the full-system PDB and `parm7`. Keep the atom names, the residue names and numbers, the chain IDs, and the full-system atom order. Do not renumber or reorder atoms, add link hydrogens by hand, or write out a model with hydrogens added separately.
+`model.pdb` is an **atom-selection file** for the full-system PDB and `parm7`. Keep the atom names, residue names and numbers, and chain IDs. `--model-pdb` accepts atoms in any order, including a pocket written by `extract` from the same structure. Leave link hydrogens and any separately added hydrogens out of the selection.
 
 - Put the whole reactive center, the covalently bound cofactors and partners, and every atom whose protonation or bonding changes along the path in the ML region.
 - When you keep a fragment of the protein main chain, choose a span whose two main-chain ends both stop at an alpha carbon (`CA`). The ML/MM link-atom treatment takes care of the valences at the boundary.
 - Put the boundary of a side chain, ligand, or cofactor on an aliphatic **C–C single bond** where you can (`CA–CB`, or farther from the reactive center). Do not cut a peptide C–N bond, a polar C–N or C–O bond, an aromatic or conjugated bond, a disulfide bond, or a metal-coordination bond; include the bonded partner or move the boundary.
 - Use the same full-system atoms in the same order, and the same `model.pdb` selection, for the reactant, intermediates, and product. A model built separately for each state breaks the atom mapping and the barrier comparison.
 - Before production runs, look at every boundary and check the charge and multiplicity of the ML region. `define-layer` only assigns the layers; it does not fix a chemically poor boundary.
-
-When you save `model.pdb` from PyMOL, tick **Original atom order** in the export dialog.
 
 (freeze-atoms-and-restraints)=
 ## Freeze atoms and restrain distances

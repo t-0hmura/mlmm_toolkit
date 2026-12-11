@@ -252,10 +252,8 @@ def _resolve_model_indices(
     return tuple(resolved)
 
 
-def resolve_model_selection(
-    input_pdb: Path, model_path: Path, *, allow_reordering: bool = False
-) -> tuple[list[int], bool]:
-    """Return zero-based input ordinals and whether the model needs rewriting."""
+def resolve_model_selection(input_pdb: Path, model_path: Path) -> tuple[list[int], bool]:
+    """Return sorted zero-based input ordinals and whether the model needs rewriting."""
     input_template = coordinate_template_for(input_pdb)
     model_template = coordinate_template_for(model_path)
     model_is_cif = is_cif_path(model_path)
@@ -270,31 +268,31 @@ def resolve_model_selection(
     internal_records, _ = read_pdb_atom_sites(input_pdb, normalize_altloc=False)
     internal_atoms = _ordinal_atoms_from_sites(internal_records)
     model_atoms = _ordinal_atoms_from_sites(records)
-    reorder = allow_reordering or input_template is not None
     if input_template is not None and not internal_model:
         author_atoms = _ordinal_atoms_from_sites(input_template.records)
         if model_template is not None:
             model_atoms = _ordinal_atoms_from_sites(model_template.records)
         try:
-            indices = _resolve_model_indices(author_atoms, model_atoms, allow_reordering=reorder)
+            indices = _resolve_model_indices(author_atoms, model_atoms, allow_reordering=True)
         except _ModelAtomNotFound as author_error:
             # Earlier extract versions could write a PDB wholly in bridge
             # numbering. Resolve the whole file in one namespace.
             if model_is_cif or model_template is not None:
                 raise
             try:
-                indices = _resolve_model_indices(internal_atoms, model_atoms, allow_reordering=reorder)
+                indices = _resolve_model_indices(internal_atoms, model_atoms, allow_reordering=True)
             except _ModelAtomNotFound:
                 raise author_error from None
     else:
         if model_template is not None and input_template is None and not internal_model:
             model_atoms = _ordinal_atoms_from_sites(model_template.records)
             model_needs_bridge = True
-        indices = _resolve_model_indices(internal_atoms, model_atoms, allow_reordering=reorder)
+        indices = _resolve_model_indices(internal_atoms, model_atoms, allow_reordering=True)
+    ordered_indices = tuple(sorted(indices))
     return (
-        [index - 1 for index in indices],
+        [index - 1 for index in ordered_indices],
         model_needs_bridge or (input_template is not None and not internal_model)
-        or indices != tuple(sorted(indices)),
+        or indices != ordered_indices,
     )
 
 
