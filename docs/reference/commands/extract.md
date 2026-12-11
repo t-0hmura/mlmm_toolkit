@@ -4,8 +4,8 @@
 Usage: mlmm extract [OPTIONS]
 
   Extract an active site model around extraction centers (from PDB/mmCIF or
-  residue IDs/names), with biochemically aware truncation and optional link-H;
-  mmCIF inputs also produce mmCIF outputs.
+  residue IDs/names), with biochemically aware truncation and optional link-H.
+  For mmCIF input, nonempty models also get mmCIF output.
 
 Options:
   -v, --verbose LEVEL             Console verbosity 0-3 (default 2). 0=silent;
@@ -31,25 +31,25 @@ Options:
                                   chain A) / 'A:SAM:123' (one residue). Each
                                   match starts radius expansion.  [required]
   -o, --output TEXT               Output PDB path(s). For mmCIF or oversized-PDB
-                                  input, a .cif companion with the original
-                                  chain/residue IDs is written automatically.
-                                  One path creates multi-MODEL output; N paths
-                                  create one output per input.
+                                  input, nonempty models get a .cif companion
+                                  with the original chain/residue IDs. One path
+                                  creates multi-MODEL output; N paths create one
+                                  output per input.
   -r, --radius FLOAT RANGE        Cutoff (Å) around center atoms for active-site
                                   inclusion. 0 disables radius-based expansion.
                                   [default: 2.6; x>=0.0]
-  --radius-het2het FLOAT RANGE    Cutoff (Å) for center heteroatom (non-C/H) to
-                                  neighbor heteroatom proximity. 0 is treated as
-                                  0.001 Å (effectively off).  [default: 0;
-                                  x>=0.0]
+  --radius-het2het FLOAT RANGE    Cutoff (Å) for center heteroatom (excluding C,
+                                  H, and D) to neighbor heteroatom proximity. 0
+                                  is treated as 0.001 Å (effectively off).
+                                  [default: 0; x>=0.0]
   --include-h2o / --no-include-h2o
                                   Include waters (HOH/WAT/H2O/DOD/TIP/TIP3/SOL).
                                   [default: include-h2o]
   --exclude-backbone / --no-exclude-backbone
-                                  Delete main-chain atoms from amino acids; only
-                                  the main chain between peptide-bonded
-                                  extraction centers is kept.  [default: no-
-                                  exclude-backbone]
+                                  Delete main-chain atoms from amino acids.
+                                  Retain proline rings, ACE caps, and the main
+                                  chain between peptide-bonded extraction
+                                  centers.  [default: no-exclude-backbone]
   --add-linkh / --no-add-linkh    Add link hydrogens (carbon boundaries only) at
                                   1.09 Å along cut-bond directions.  [default:
                                   no-add-linkh]

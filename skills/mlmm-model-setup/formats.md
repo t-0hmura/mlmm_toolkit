@@ -100,9 +100,8 @@ summed charge, and select such a residue by the name written in the file
 
 ### Link hydrogens
 
-With `--add-linkh` (off by default), when `extract` cuts an amino-acid CB–CA,
-CA–N, or CA–C bond (only CA–C for proline and hydroxyproline), it adds a
-hydrogen 1.09 Å from the kept carbon toward the removed partner. It is
+With `--add-linkh` (off by default), `extract` adds a hydrogen 1.09 Å from each retained
+carbon toward each heavy atom that it was bonded to before the cut. It is
 written as `HETATM` atom `HL` in residue
 `LKH`, chain `L`, and carries no charge. This is for standalone pocket models;
 a `--model-pdb` for mlmm does not need it, because the ML/MM calculator adds

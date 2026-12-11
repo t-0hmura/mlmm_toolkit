@@ -132,7 +132,7 @@ def test_zero_radius_cuts_isolated_amino_acid_center_like_other_residues(
 @pytest.mark.parametrize("add_linkh", [True, False])
 @pytest.mark.parametrize(
     ("kept_element", "other_element", "expect_warning"),
-    [("C", "N", True), ("C", "C", True), ("N", "ZN", False)],
+    [("N", "C", True), ("C", "N", False), ("C", "C", False), ("N", "ZN", False)],
 )
 def test_model_boundary_warns_for_covalent_cut_outside_link_positions(
     tmp_path, capsys, kept_element, other_element, expect_warning, add_linkh
@@ -163,6 +163,7 @@ def test_model_boundary_warns_for_covalent_cut_outside_link_positions(
     warning = capsys.readouterr().err
     assert ("outside the carbon cut positions" in warning) is expect_warning
     assert len(result["uncapped_boundaries"]) == int(expect_warning)
+    assert result["n_link_hydrogens"] == int(add_linkh and kept_element == "C")
     if expect_warning:
         assert result["uncapped_boundaries"][0]["kept"] == f"A:ONE:1:{kept_element}"
 
