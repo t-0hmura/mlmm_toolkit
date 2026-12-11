@@ -23,13 +23,14 @@ Options:
                                   must have identical atom counts and ordering.
                                   [required]
   -c, --center TEXT               Centers (normally substrate + catalytic
-                                  residues): a PDB/mmCIF path, a comma/space-
-                                  separated residue-ID list like '123,124' or
-                                  'A:123,B:456' (insertion codes supported), a
-                                  residue-name list like 'GPP,SAM', or a chain-
-                                  qualified name like 'A:SAM' (all matches in
-                                  chain A) / 'A:SAM:123' (one residue). Each
-                                  match starts radius expansion.  [required]
+                                  residues): a PDB/mmCIF path or a comma/space-
+                                  separated list mixing numbers and names, such
+                                  as 'SAM,A:123'. A number without an insertion
+                                  code matches only residues with a blank
+                                  insertion code. Chain-qualified forms include
+                                  'A:SAM' (all matches in chain A) / 'A:SAM:123'
+                                  (one residue). Each match starts radius
+                                  expansion.  [required]
   -o, --output TEXT               Output PDB path(s). For mmCIF or oversized-PDB
                                   input, nonempty models get a .cif companion
                                   with the original chain/residue IDs. One path

@@ -1982,3 +1982,76 @@ def test_multimodel_pdb_keeps_the_input_identifiers(tmp_path: Path) -> None:
     finally:
         prepared.cleanup()
     assert not geometry_dir.exists()
+
+
+@pytest.mark.parametrize(("residue", "center", "options", "atoms", "charge"), [
+    ("A1AAA", "LIG", {"modified_residue": "A1AAA:-1", "exclude_backbone": True}, {"CB"}, -1.0),
+    ("ALA01", "LIG", {"exclude_backbone": True}, {"N", "CA", "C", "O", "CB"}, 0.0),
+    ("HOH01", "LIG", {"include_h2o": False}, {"N", "CA", "C", "O", "CB"}, 0.0),
+])
+def test_extract_uses_full_mmcif_name_for_residue_class(tmp_path, residue, center, options, atoms, charge):
+    from mlmm.io.structure_formats import read_mmcif_atom_sites
+    from mlmm.workflows.extract import extract_api
+
+    source = tmp_path / "complex.cif"
+    _write_minimal_cif(source)
+    records = [
+        f"HETATM {i} {element} {name} . {residue} A 1 20 ? {x} {y} 0 1 0 . 20 {residue} A {name} 1\n"
+        for i, (element, name, x, y) in enumerate([
+            ("N", "N", 0, 0), ("C", "CA", 1.4, 0), ("C", "C", 2.9, 0),
+            ("O", "O", 4.0, 0), ("C", "CB", 1.4, 1.4),
+        ], 1)
+    ]
+    records.append("HETATM 6 C C1 . LIG A 1 21 ? 1.4 3.8 0 1 0 . 21 LIG A C1 1\n")
+    source.write_text(source.read_text().split("HETATM", 1)[0] + "".join(records) + "#\n")
+    output = tmp_path / "model.pdb"
+    summary = extract_api([str(source)], center, [str(output)], **options)["charge_summary"]
+    kept = read_mmcif_atom_sites(output.with_suffix(".cif"))
+    assert {record.atom_name for record in kept if record.resname == residue} == atoms
+    assert summary["protein_charge"] == charge
+
+
+def test_structure_formats_classifies_mixed_case_magnesium_by_full_name(tmp_path):
+    from mlmm.io.structure_formats import standard_resname
+    from mlmm.workflows.extract import load_structure
+
+    source = tmp_path / "ion.cif"
+    _write_minimal_cif(source)
+    source.write_text(source.read_text().split("HETATM", 1)[0] +
+                      "HETATM 1 Mg MG . Mg A 1 1 ? 0 0 0 1 0 . 1 Mg A MG 1\n#\n")
+    atom = next(load_structure(str(source), "ion").get_atoms())
+    assert standard_resname(atom.get_parent()) == "MG"
+
+
+@pytest.mark.parametrize("cif_first", [False, True])
+def test_extract_matches_repeated_residues_in_pdb_and_mmcif(tmp_path, cif_first):
+    from mlmm.workflows.extract import extract_api
+
+    rows = [
+        ("HETATM", "C1", "LIG", 1, 0.0, ""),
+        ("ATOM", "CB", "ASP", 2, 2.0, "ONE"),
+        ("ATOM", "CB", "ALA", 9999, 70.0, ""),
+        ("ATOM", "CB", "ASP", 2, 80.0, "TWO"),
+    ]
+    pdb = tmp_path / "with_segid.pdb"
+    cif = tmp_path / "without_segid.cif"
+    pdb.write_text("".join(
+        f"{group:<6}{i:5d} {atom:4s} {name:3s} A{number:4d}    "
+        f"{x:8.3f}{0:8.3f}{0:8.3f}  1.00  0.00      {segid:4s} C\n"
+        for i, (group, atom, name, number, x, segid) in enumerate(rows, 1)
+    ) + "END\n")
+    _write_minimal_cif(cif)
+    header = cif.read_text().split("HETATM", 1)[0]
+    cif.write_text(header + "".join(
+        f"{group} {i} C {atom} . {name} A 1 {number} ? {x} 0 0 1 0 . "
+        f"{number} {name} A {atom} 1\n"
+        for i, (group, atom, name, number, x, _) in enumerate(rows, 1)
+    ) + "#\n")
+    inputs = [cif, pdb] if cif_first else [pdb, cif]
+    outputs = [tmp_path / f"model{i}.pdb" for i in range(2)]
+    summary = extract_api([str(path) for path in inputs], "LIG",
+                          [str(path) for path in outputs])["charge_summary"]
+    assert summary["protein_charge"] == -1.0
+    for path in outputs:
+        assert [float(line[30:38]) for line in path.read_text().splitlines()
+                if line.startswith("ATOM") and line[17:20] == "ASP"] == [2.0]

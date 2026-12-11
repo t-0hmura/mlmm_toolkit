@@ -471,3 +471,162 @@ def test_extract_cli_executes_real_command_path(tmp_path):
     assert result.exit_code == 0, result.output
     assert output_path.is_file()
     assert "GPP" in output_path.read_text(encoding="utf-8")
+
+
+def _audit_structure(tmp_path, rows, name="input"):
+    lines = []
+    for serial, (atom, residue, number, x, element, record, chain, icode, segid) in enumerate(rows, 1):
+        line = _atom_line(serial, atom, residue[:3], chain, number, x, 0.0, 0.0, element, record)
+        line = line[:17] + f"{residue:>3}" + (" " if len(residue) < 4 else "") + line[21:]
+        lines.append(line[:21] + chain + line[22:26] + icode + line[27:72] + f"{segid:4}" + line[76:])
+    path = tmp_path / f"{name}.pdb"
+    path.write_text("".join(lines) + "END\n", encoding="utf-8")
+    return path
+
+
+def test_extract_mixed_center_and_forced_selectors(tmp_path):
+    from mlmm.workflows.extract import extract_api
+
+    source = _audit_structure(tmp_path, [
+        ("C1", "SAM", 1, 0.0, "C", "HETATM", "A", " ", ""),
+        ("C1", "LIG", 2, 10.0, "C", "HETATM", "A", " ", ""),
+        ("C1", "DRG", 3, 20.0, "C", "HETATM", "A", " ", ""),
+        ("C1", "XXX", 4, 30.0, "C", "HETATM", "A", " ", ""),
+    ])
+    for n_inputs in (1, 2):
+        outputs = [tmp_path / f"out{index}.pdb" for index in range(n_inputs)]
+        extract_api(
+            [str(source)] * n_inputs, "SAM,A:2", [str(path) for path in outputs],
+            selected_resn="DRG,A:4", radius=0.0,
+        )
+        for output in outputs:
+            assert {line[17:20] for line in output.read_text().splitlines()
+                    if line.startswith("HETATM")} == {"SAM", "LIG", "DRG", "XXX"}
+
+
+@pytest.mark.parametrize(("selector", "expected"), [("12A", "12A"), ("A:12A", "12A"), ("13P", "13P")])
+def test_extract_digit_prefixed_residue_names(tmp_path, selector, expected):
+    from mlmm.workflows.extract import load_structure, resolve_substrate_residues
+
+    source = _audit_structure(tmp_path, [
+        ("C1", "12A", 51, 0.0, "C", "HETATM", "A", " ", ""),
+        ("C1", "13P", 52, 5.0, "C", "HETATM", "A", " ", ""),
+    ])
+    residues = resolve_substrate_residues(load_structure(str(source), "test"), selector)
+    assert [res.get_resname() for res in residues] == [expected]
+
+
+def test_extract_ambiguous_numeric_residue_name(tmp_path):
+    from mlmm.workflows.extract import load_structure, resolve_substrate_residues
+
+    source = _audit_structure(tmp_path, [
+        ("C1", "004", 51, 0.0, "C", "HETATM", "A", " ", ""),
+        ("CB", "PRO", 4, 5.0, "C", "ATOM", "A", " ", ""),
+    ])
+    structure = load_structure(str(source), "test")
+    with pytest.raises(ValueError, match="matches residue number.*and residue name.*A:004:51"):
+        resolve_substrate_residues(structure, "004")
+    assert [res.get_resname() for res in resolve_substrate_residues(structure, "A:004:51")] == ["004"]
+
+
+def test_extract_rejects_empty_center_list(tmp_path):
+    import click
+
+    from mlmm.workflows.extract import extract_api
+
+    source = _audit_structure(tmp_path, [("C1", "LIG", 1, 0.0, "C", "HETATM", "A", " ", "")])
+    output = tmp_path / "empty_model.pdb"
+    with pytest.raises(click.BadParameter, match="names no residue"):
+        extract_api([str(source)], ",", [str(output)])
+    assert not output.exists()
+
+
+@pytest.mark.parametrize("selector", ["A:SER:60", "A:60", "60"])
+def test_extract_omitted_insertion_code_selects_blank(tmp_path, selector):
+    from mlmm.workflows.extract import load_structure, resolve_substrate_residues
+
+    source = _audit_structure(tmp_path, [
+        ("CB", "SER", 60, 0.0, "C", "ATOM", "A", " ", ""),
+        ("CB", "SER", 60, 5.0, "C", "ATOM", "A", "A", ""),
+    ])
+    structure = load_structure(str(source), "test")
+    assert [res.id[2] for res in resolve_substrate_residues(structure, selector)] == [" "]
+    assert [res.id[2] for res in resolve_substrate_residues(structure, "A:SER:60A")] == ["A"]
+
+
+def test_extract_insertion_code_required_for_blank_chain(tmp_path):
+    from mlmm.workflows.extract import load_structure, resolve_substrate_residues
+
+    source = _audit_structure(tmp_path, [("CB", "SER", 60, 5.0, "C", "ATOM", " ", "A", "")])
+    structure = load_structure(str(source), "test")
+    with pytest.raises(ValueError, match="Add the insertion code, for example '60A'"):
+        resolve_substrate_residues(structure, "60")
+
+
+@pytest.mark.parametrize("normalize", [False, True])
+def test_extract_distinct_segments_keep_both_aspartates_with_charge_override(tmp_path, normalize):
+    from mlmm.workflows.extract import extract_api
+
+    source = _audit_structure(tmp_path, [
+        ("C1", "LIG", 9, 0.0, "C", "HETATM", " ", " ", ""),
+        ("CB", "ASP", 1, 2.0, "C", "ATOM", " ", " ", "ONE"),
+        ("CB", "ASP", 1, -2.0, "C", "ATOM", " ", " ", "TWO"),
+    ])
+    if normalize:
+        text = source.read_text()
+        source.write_text(text[:6] + "A0000" + text[11:])
+    for ligand_charge in (None, "LIG:0"):
+        output = tmp_path / "single.pdb"
+        result = extract_api([str(source)], "LIG", [str(output)], ligand_charge=ligand_charge)
+        assert result["charge_summary"]["total_charge"] == -2.0
+        assert sum(line.startswith("ATOM") for line in output.read_text().splitlines()) == 2
+    outputs = [tmp_path / f"multi{index}.pdb" for index in range(2)]
+    result = extract_api([str(source)] * 2, "LIG", [str(path) for path in outputs])
+    assert result["charge_summary"]["protein_charge"] == -2.0
+    for output in outputs:
+        assert sum(line.startswith("ATOM") for line in output.read_text().splitlines()) == 2
+
+
+def test_extract_multiple_inputs_keep_the_near_copy_of_repeated_residue(tmp_path):
+    from mlmm.workflows.extract import extract_api
+
+    inputs = [
+        _audit_structure(tmp_path, [
+            ("C1", "LIG", 1, 0.0, "C", "HETATM", "A", " ", ""),
+            ("CB", "ASP", 2, 2.0, "C", "ATOM", "A", " ", segment),
+            ("CB", "ALA", 9999, 70.0, "C", "ATOM", "A", " ", ""),
+            ("CB", "ASP", 2, 80.0, "C", "ATOM", "A", " ", segment),
+        ], name=f"input{index}")
+        for index, segment in enumerate(("PROA", ""))
+    ]
+    outputs = [tmp_path / f"model{index}.pdb" for index in range(2)]
+    extract_api([str(path) for path in inputs], "LIG", [str(path) for path in outputs])
+    for output in outputs:
+        assert [float(line[30:38]) for line in output.read_text().splitlines()
+                if line.startswith("ATOM") and line[17:20] == "ASP"] == [2.0]
+
+
+def test_extract_mixed_case_aspartate_retains_protein_charge_with_override(tmp_path):
+    from mlmm.workflows.extract import extract_api
+
+    source = _audit_structure(tmp_path, [
+        ("C1", "LIG", 1, 0.0, "C", "HETATM", "A", " ", ""),
+        ("CB", "Asp", 2, 2.0, "C", "ATOM", "A", " ", ""),
+    ])
+    result = extract_api([str(source)], "LIG", [str(tmp_path / "model.pdb")], ligand_charge="LIG:-2")
+    assert result["charge_summary"]["protein_charge"] == -1.0
+    assert result["charge_summary"]["total_charge"] == -3.0
+
+
+def test_extract_charge_summary_distinguishes_charged_and_neutral_sam(tmp_path):
+    from mlmm.workflows.extract import extract_api
+
+    source = _audit_structure(tmp_path, [
+        ("C1", "SAM", 1, 0.0, "C", "HETATM", "A", " ", ""),
+        ("C1", "SAM", 2, 5.0, "C", "HETATM", "A", " ", ""),
+    ])
+    result = extract_api(
+        [str(source)], "A:SAM:1", [str(tmp_path / "model.pdb")],
+        selected_resn="A:SAM:2", ligand_charge=1,
+    )
+    assert result["charge_summary"]["unknown_residue_charges"] == {"A:1 SAM": 1.0, "A:2 SAM": 0.0}

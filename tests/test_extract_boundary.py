@@ -984,3 +984,98 @@ def test_audit_disulfide_partner_of_added_neighbor_is_kept(tmp_path, n_inputs, c
     assert {(3, "SG"), (20, "SG")} <= atoms.keys()
     assert not any(cut["kept"].endswith(":SG") and cut["removed"].endswith(":SG")
                    for cut in result["uncapped_boundaries"])
+
+
+@pytest.mark.parametrize(("center", "sequence", "renames", "charge"), [
+    ("A:1", 1, {"H2": "HN1", "H3": "HN2"}, 1),
+    ("A:3", 3, {"O": "OT1", "OXT": "OT2"}, -1),
+])
+def test_charmm_proline_terminal_names_keep_atoms_and_charge(tmp_path, center, sequence, renames, charge):
+    from mlmm.workflows.extract import extract_api
+
+    source = _write_pro_termini(tmp_path / "charmm", "standard")
+    lines = []
+    for line in source.read_text().splitlines(keepends=True):
+        if line.startswith("ATOM") and int(line[22:26]) == sequence:
+            name = line[12:16].strip()
+            if name in renames:
+                line = line[:12] + f"{renames[name]:>4}" + line[16:]
+        lines.append(line)
+    source.write_text("".join(lines))
+    output = tmp_path / "model.pdb"
+    result = extract_api([str(source)], center, [str(output)], radius=0.0)
+    assert result["charge_summary"]["protein_charge"] == charge
+    atoms, _ = _read_model(output)
+    assert {(sequence, name) for name in renames.values()} <= set(atoms)
+
+
+def test_charmm_primary_ammonium_counts_and_uses_author_number(tmp_path):
+    from mlmm.workflows.extract import extract_api
+
+    source = tmp_path / "complex.pdb"
+    lines = []
+    for serial, name in enumerate(("N", "HT1", "HT2", "HT3", "CB"), 1):
+        lines.append(_atom_line("ATOM", serial, name, "ALA", 42, (float(serial), 0.0, 0.0), name[0]))
+    text = "".join(lines)
+    source.write_text(text[:6] + "A0000" + text[11:] + "END\n")
+    output = tmp_path / "model.pdb"
+    summary = extract_api([str(source)], "A:42", [str(output)], radius=0.0)["charge_summary"]
+    assert summary["protein_charge"] == 1.0
+    assert summary["terminal_corrections"] == [("ALA", 42, 1)]
+
+
+@pytest.mark.parametrize("layout", ["pdb", "cif"])
+def test_extract_nhyp_is_an_amino_acid_with_n_terminal_charge(tmp_path, layout):
+    from Bio.PDB import MMCIFIO, PDBParser
+    from mlmm.workflows.extract import extract_api
+
+    source = _write_pro_termini(tmp_path / "peptide", "standard")
+    if layout == "cif":
+        structure = PDBParser(QUIET=True).get_structure("peptide", source)
+        structure[0]["A"][1].resname = "NHYP"
+        writer = MMCIFIO()
+        writer.set_structure(structure)
+        source = source.with_suffix(".cif")
+        writer.save(str(source))
+    else:
+        lines = [line[:17] + "NHYP" + line[21:]
+                 if line.startswith("ATOM") and int(line[22:26]) == 1 else line
+                 for line in source.read_text().splitlines(keepends=True)]
+        source.write_text("".join(lines))
+    summary = extract_api([str(source)], "A:1", [str(tmp_path / "model.pdb")],
+                          radius=0.0)["charge_summary"]
+    assert summary["protein_charge"] == 1.0
+    assert summary["unknown_residue_charges"] == {}
+
+
+@pytest.mark.parametrize("n_inputs", [1, 2])
+def test_extract_pdb_preserves_four_column_terminal_name(tmp_path, n_inputs):
+    from mlmm.workflows.extract import extract_api
+
+    source = _write_pro_termini(tmp_path / "peptide", "named_18_21")
+    outputs = [tmp_path / f"model{index}.pdb" for index in range(n_inputs)]
+    extract_api([str(source)] * n_inputs, "A:1", [str(path) for path in outputs], radius=0.0)
+    for output in outputs:
+        assert {line[17:21] for line in output.read_text().splitlines()
+                if line.startswith("ATOM") and int(line[22:26]) == 1} == {"NPRO"}
+
+
+def test_extract_generic_terminal_names_match_pdb_and_cif(tmp_path):
+    from Bio.PDB import MMCIFIO, PDBParser
+    from mlmm.workflows.extract import extract_api
+
+    source = _write_pro_termini(tmp_path / "peptide", "standard")
+    structure = PDBParser(QUIET=True).get_structure("peptide", source)
+    structure[0]["A"][3].resname = "CTER"
+    writer = MMCIFIO()
+    writer.set_structure(structure)
+    cif = source.with_suffix(".cif")
+    writer.save(str(cif))
+    lines = [line[:17] + "CTER" + line[21:]
+             if line.startswith("ATOM") and int(line[22:26]) == 3 else line
+             for line in source.read_text().splitlines(keepends=True)]
+    source.write_text("".join(lines))
+    for path in (source, cif):
+        summary = extract_api([str(path)], "A:2", [str(tmp_path / "model.pdb")])["charge_summary"]
+        assert summary["total_charge"] == 0.0
+        assert summary["unknown_residue_charges"] == {}

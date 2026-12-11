@@ -198,14 +198,14 @@ Residue names treated as amino acids, with their nominal charges. Only these res
 **N-terminal variants** (`N` prefix): `NALA` (+1), `NARG` (+2), `NASP` (0), `NGLU` (0), `NLYS` (+2), … plus `ACE` (0), `NTER` (+1, generic).
 **C-terminal variants** (`C` prefix): `CALA` (−1), `CARG` (0), `CASP` (−2), `CGLU` (−2), `CLYS` (0), … plus `NHE` (0), `NME` (0), `CTER` (−1, generic).
 
-The `N`- and `C`-prefixed Amber names are read as the standard residue (`NALA` → `ALA`); the terminal charge is counted only while the model keeps the N-terminal H1–H3 (H2 and H3 for proline) or OXT.
+Amber terminal names such as `NALA` are treated as the standard residue for extraction and kept in the output PDB. A retained N terminus with `H1`–`H3` (or `HT1`–`HT3` in CHARMM) adds +1. For proline and hydroxyproline (`HYP`, `NHYP`), two terminal hydrogens suffice, for example `H2` and `H3` or `HN1` and `HN2`. A retained C terminus with `OXT` or `OT2` adds −1.
 
 ### Main-chain atoms
 
 Atom names treated as the main chain of an amino acid. Step 3 describes which of these atoms `--exclude-backbone` retains:
 
 ```
-N, C, O, CA, OXT, H, H1, H2, H3, HN, HA, HA2, HA3
+N, C, O, CA, OXT, OT1, OT2, H, H1, H2, H3, HT1, HT2, HT3, HN, HN1, HN2, HA, HA2, HA3
 ```
 
 ### Ions
