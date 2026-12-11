@@ -21,9 +21,8 @@ Options:
                                   Amber parm7 topology of the full enzyme.
                                   [required]
   --model-pdb FILE                PDB or mmCIF selection of ML-region atoms,
-                                  without link H. Keep the full-system atom
-                                  order for PDB input. --detect-layer still
-                                  reads valid movable/frozen MM B-factors.
+                                  without link H. --detect-layer still reads
+                                  valid movable/frozen MM B-factors.
   --model-indices TEXT            Comma-separated atom indices for the ML region
                                   (ranges allowed like 1-5). Used when --model-
                                   pdb is omitted.

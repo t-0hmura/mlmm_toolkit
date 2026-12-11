@@ -764,8 +764,8 @@ def _prepare_frequency_output_paths(
     "model_pdb",
     type=click.Path(path_type=Path, exists=True, dir_okay=False),
     required=False,
-    help="PDB or mmCIF selection of ML-region atoms, without link H. Keep the "
-         "full-system atom order for PDB input. --detect-layer still reads valid "
+    help="PDB or mmCIF selection of ML-region atoms, without link H. "
+         "--detect-layer still reads valid "
          "movable/frozen MM B-factors.",
 )
 @click.option(
