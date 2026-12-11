@@ -134,11 +134,12 @@ def atom_identity_key(line: str) -> Tuple[str, str, str, str, str, str, str]:
     return (record, atom_name, res_name, chain_id, res_seq, i_code, seg_id)
 
 
-def residue_identity_key(line: str) -> Tuple[str, str, str, str]:
+def residue_identity_key(line: str) -> Tuple[str, str, str, str, str]:
     """Return the residue identity used for coherent altLoc selection."""
     core, _ = split_newline(line)
     core = ensure_len(core, 76)
     return (
+        core[:6] if core.startswith("ATOM  ") else core[:6] + core[17:20],
         core[21:22],
         core[22:26],
         core[26:27],
@@ -170,7 +171,7 @@ def process_block(lines: List[str]) -> List[str]:
     deposited conformers into a hybrid residue.
     """
     label_observations: Dict[
-        Tuple[str, str, str, str],
+        Tuple[str, str, str, str, str],
         List[Tuple[str, Optional[float], int]],
     ] = {}
 
@@ -185,7 +186,7 @@ def process_block(lines: List[str]) -> List[str]:
             (label, parse_occupancy(line), idx)
         )
 
-    selected_labels: Dict[Tuple[str, str, str, str], str] = {}
+    selected_labels: Dict[Tuple[str, str, str, str, str], str] = {}
     for residue, observations in label_observations.items():
         selected_labels[residue] = choose_altloc_label(observations)
 

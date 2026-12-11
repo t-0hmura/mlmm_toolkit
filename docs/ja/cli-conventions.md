@@ -199,7 +199,7 @@ mlmm scan -i r.pdb --parm7 real.parm7 --model-pdb ml_region.pdb -q 0 \
 
 ## 入力ファイル要件
 
-- **PDB** — 水素原子を含み（`reduce`、`pdb2pqr`、Open Babel、`mlmm mm-parm --add-h` で追加）、列 77–78 に元素記号が必要です（欠けている場合は `mlmm add-elem-info`）。複数の PDB は同じ原子を同じ順序で持つ必要があります。
+- **PDB** — 水素原子を含み（`reduce`、`pdb2pqr`、Open Babel、`mlmm mm-parm --add-h` で追加）、77–78 列に元素記号を記入します。`extract` は空欄から元素を推定します。元素欄を書き出すには `mlmm add-elem-info` を使います。複数の PDB は同じ原子を同じ順序で持つ必要があります。
 - **mmCIF** — 下の {ref}`mmCIF と大きな構造 <ja-mmcif-input>` に挙げた 14 のコマンドが受け付けます。
 - **XYZ** — 計算コマンド（`all` を含む）は、XYZ を `--ref-pdb` と一緒に受け付けます。`--ref-pdb` が原子の順序と残基の情報を与えます。
 - **Amber parm7（`--parm7`）** — 全系の力場パラメータです。原子は、どの座標入力とも同じものが同じ順序で並んでいる必要があります。

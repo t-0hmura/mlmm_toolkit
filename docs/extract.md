@@ -158,7 +158,7 @@ See the [generated CLI reference](reference/commands/extract.md) for every optio
 * [mm-parm](mm-parm.md) — build the Amber topology and the matching PDB to extract from
 * [define-layer](define-layer.md) — assign the ML, Movable-MM, and Frozen-MM layers from the extracted region
 * [fix-altloc](fix-altloc.md) — write a PDB with one alternate location per residue
-* [add-elem-info](add-elem-info.md) — fill missing element columns before extraction
+* [add-elem-info](add-elem-info.md) — write element symbols to a PDB file
 * [Common options and selectors](cli-conventions.md) — residue selectors and charge
 * [Troubleshooting](troubleshooting.md) — extraction errors
 * [Glossary](glossary.md) — ML region, link atom

@@ -167,7 +167,7 @@ EXACT_EPS = 1e-3         # Å tolerance for exact match
 
 # Cross-structure residue identity: (chain, hetflag, resseq, icode, resname).
 # The runtime key is built with ``str(resseq)`` (all fields are strings).
-ResidueKey = Tuple[str, str, str, str, str]
+ResidueKey = Tuple[str, str, str, str, str, int]
 
 # Public read-only views of the mutable source tables above.  Mutating either
 # proxy raises ``TypeError``; consumers that must extend the catalog copy into a

@@ -1982,3 +1982,167 @@ def test_multimodel_pdb_keeps_the_input_identifiers(tmp_path: Path) -> None:
     finally:
         prepared.cleanup()
     assert not geometry_dir.exists()
+
+
+def _audit_pdb_atom(serial, name, resname, chain, number, xyz, element, *, altloc=" ", occupancy=1.0, record="HETATM"):
+    coords = "".join(f"{value:8.3f}" for value in xyz)
+    return (f"{record:6}{serial:5} {name:4}{altloc}{resname:>3} {chain}{number:4}    "
+            f"{coords}{occupancy:6.2f}{0:6.2f}          {element:>2}\n")
+
+
+def _audit_cif(path, rows):
+    path.write_text(
+        "data_audit\nloop_\n_atom_site.group_PDB\n_atom_site.type_symbol\n"
+        "_atom_site.label_atom_id\n_atom_site.label_comp_id\n_atom_site.label_asym_id\n"
+        "_atom_site.label_seq_id\n_atom_site.Cartn_x\n_atom_site.Cartn_y\n_atom_site.Cartn_z\n"
+        "_atom_site.B_iso_or_equiv\n" + "\n".join(" ".join(map(str, row)) for row in rows) + "\n",
+        encoding="utf-8",
+    )
+
+
+@pytest.mark.parametrize("input_count", [2])
+def test_extract_wrapped_water_residue_number(tmp_path, input_count):
+    from mlmm.workflows.extract import extract_api
+
+    src = tmp_path / "snapshot.pdb"
+    lines = [_audit_pdb_atom(1, " O1 ", "LIG", "A", 200, (30, 30, 30), "O")]
+    for number, x, y in [(1, 30, 32.4), (0, 60, 60), (1, 90, 90)]:
+        for name, element, dx, dy in [(" OW ", "O", 0, 0), (" HW1", "H", 0, .95), (" HW2", "H", .9, -.3)]:
+            lines.append(_audit_pdb_atom(len(lines) + 1, name, "SOL", "W", number,
+                                         (x + dx, y + dy, 30), element, record="ATOM"))
+    src.write_text("".join(lines) + "END\n", encoding="utf-8")
+    models = [tmp_path / f"model-{i}.pdb" for i in range(input_count)]
+    extract_api([str(src)] * input_count, "LIG", [str(path) for path in models])
+    for model in models:
+        waters = [line for line in model.read_text().splitlines()
+                  if line.startswith("ATOM  ") and line[17:20] == "SOL"]
+        assert [float(line[30:38]) for line in waters] == [30.0, 30.0, 30.9]
+
+
+def test_extract_peptide_at_internal_chain_boundary(tmp_path):
+    from mlmm.workflows.extract import extract_api
+
+    src = tmp_path / "many_residues.cif"
+    waters = [("HETATM", "O", "O", "HOH", "WATERS", number, 100, 100, 100, 0)
+              for number in range(1, 9999)]
+    peptide = [
+        ("ATOM", "N", "N", "ASP", "PROTEIN", 3, -2.5, 0, 0, 0),
+        ("ATOM", "C", "CA", "ASP", "PROTEIN", 3, -1.5, 0, 0, 0),
+        ("ATOM", "C", "C", "ASP", "PROTEIN", 3, 0, 0, 0, 0),
+        ("ATOM", "O", "O", "ASP", "PROTEIN", 3, 0, -1.2, 0, 0),
+        ("ATOM", "N", "N", "PRO", "PROTEIN", 4, 1.35, 0, 0, 0),
+        ("ATOM", "C", "CA", "PRO", "PROTEIN", 4, 2.8, 0, 0, 0),
+        ("ATOM", "C", "C", "PRO", "PROTEIN", 4, 4.2, 0, 0, 0),
+        ("ATOM", "O", "O", "PRO", "PROTEIN", 4, 4.2, 1.2, 0, 0),
+        ("ATOM", "C", "CB", "PRO", "PROTEIN", 4, 2.8, 1.5, 0, 0),
+    ]
+    ligand = [("HETATM", "C", "C1", "LIG", "LIGAND", 1, 2.8, 2.6, 0, 0)]
+    _audit_cif(src, waters + peptide + ligand)
+    model = tmp_path / "model.pdb"
+    extract_api([str(src)], "LIG", [str(model)], radius=1.2)
+    atoms = {(line[17:20], line[12:16].strip()) for line in model.read_text().splitlines()
+             if line.startswith("ATOM  ")}
+    assert {("ASP", "C"), ("PRO", "N")} <= atoms
+
+
+@pytest.mark.parametrize("protein_record", ["ATOM", "HETATM"])
+def test_extract_altloc_water_sharing_protein_residue_number(tmp_path, protein_record):
+    from mlmm.workflows.extract import extract_api
+
+    src = tmp_path / "altloc.pdb"
+    src.write_text("".join([
+        _audit_pdb_atom(1, " CA ", "ALA", "A", 2, (10, 0, 0), "C", altloc="A", occupancy=.8, record=protein_record),
+        _audit_pdb_atom(2, " CA ", "ALA", "A", 2, (11, 0, 0), "C", altloc="B", occupancy=.2, record=protein_record),
+        _audit_pdb_atom(3, " O  ", "HOH", "A", 2, (0, 0, 2), "O", altloc="B"),
+        _audit_pdb_atom(4, " O1 ", "LIG", "A", 3, (0, 0, 0), "O"),
+    ]) + "END\n", encoding="utf-8")
+    model = tmp_path / "model.pdb"
+    extract_api([str(src)], "LIG", [str(model)])
+    assert [line[17:27] for line in model.read_text().splitlines() if line[17:20] == "HOH"] == ["HOH A   2 "]
+
+
+def test_extract_infers_blank_elements_from_ligand_atom_names(tmp_path):
+    from mlmm.workflows.extract import extract_api
+
+    src = tmp_path / "no_elements.pdb"
+    rows = [("CAA1", "", "C"), ("NB1A", "", "N"), ("HG1 ", "", "H"),
+            ("CL12", "", "CL"), ("CA  ", "CA", "CA"), ("HG2 ", "HG", "HG")]
+    src.write_text("".join(
+        _audit_pdb_atom(index, name, "LIG", "A", 1, (index, 0, 0), element)
+        for index, (name, element, _) in enumerate(rows, 1)
+    ) + "END\n", encoding="utf-8")
+    model = tmp_path / "model.pdb"
+    extract_api([str(src)], "LIG", [str(model)])
+    assert {line[12:16].strip(): line[76:78].strip() for line in model.read_text().splitlines()
+            if line.startswith("HETATM")} == {name.strip(): expected for name, _, expected in rows}
+
+
+@pytest.mark.parametrize("line,resname,resseq", [
+    ("ATOM      2  CA  ALA A-1000       1.000   2.000   3.000  1.00  0.00           C\n", "ALA", "-1000"),
+    ("HETATM100000 O   HOH A   1       1.000   2.000   3.000  1.00  0.00           O\n", "HOH", "1"),
+])
+def test_extract_reads_pdb_decimal_overflow(tmp_path, line, resname, resseq):
+    from mlmm.io.structure_formats import residue_auth_identity
+    from mlmm.workflows.extract import load_structure
+
+    src = tmp_path / "overflow.pdb"
+    src.write_text(line + "END\n", encoding="utf-8")
+    residue, = load_structure(str(src), "overflow").get_residues()
+    assert residue_auth_identity(residue) == ("A", resseq, "", resname)
+    atom, = residue.get_atoms()
+    assert tuple(atom.coord) == (1.0, 2.0, 3.0)
+
+
+def test_extract_cif_without_auth_seq_keeps_ligand_and_water_whole(tmp_path):
+    from mlmm.workflows.extract import extract_api
+
+    src = tmp_path / "no_auth_seq.cif"
+    _audit_cif(src, [
+        ("HETATM", "C", "C1", "SAM", "LIGAND", ".", 0, 0, 0, 0),
+        ("HETATM", "O", "O1", "SAM", "LIGAND", ".", 1.4, 0, 0, 0),
+        ("HETATM", "N", "N1", "SAM", "LIGAND", ".", 2.4, 1, 0, 0),
+        ("HETATM", "O", "O", "HOH", "WATER", ".", 2.4, 3, 0, 0),
+        ("HETATM", "H", "H1", "HOH", "WATER", ".", 2.4, 3.9, 0, 0),
+        ("HETATM", "H", "H2", "HOH", "WATER", ".", 3.3, 3, 0, 0),
+    ])
+    model = tmp_path / "model.pdb"
+    result = extract_api([str(src)], "SAM", [str(model)], ligand_charge="SAM:1")
+    assert result["charge_summary"]["ligand_total_charge"] == 1
+    waters = [(line[12:16].strip(), line[21:27]) for line in model.read_text().splitlines()
+              if line.startswith("HETATM") and line[17:20] == "HOH"]
+    assert [name for name, _ in waters] == ["O", "H1", "H2"]
+    assert len({residue_id for _, residue_id in waters}) == 1
+
+
+def test_extract_cif_reports_input_boundary_identifiers(tmp_path, capsys):
+    from mlmm.workflows.extract import extract_api
+
+    src = tmp_path / "boundary.cif"
+    _audit_cif(src, [
+        ("HETATM", "N", "N1234", "ONE", "AUTH", 500, 0, 0, 0, 0),
+        ("HETATM", "C", "C2", "TWO", "AUTH", 501, 1.45, 0, 0, 0),
+    ])
+    result = extract_api([str(src)], "AUTH:ONE:500", [str(tmp_path / "model.pdb")], radius=0)
+    assert result["uncapped_boundaries"] == [
+        {"kept": "AUTH:ONE:500:N1234", "removed": "AUTH:TWO:501:C2", "distance": 1.45},
+    ]
+    captured = capsys.readouterr()
+    assert "AUTH:ONE:500:N1234--AUTH:TWO:501:C2" in captured.out + captured.err
+
+
+
+def test_extract_cif_reports_input_terminal_number(tmp_path):
+    from mlmm.workflows.extract import extract_api
+
+    src = tmp_path / "terminus.cif"
+    _audit_cif(src, [
+        ("ATOM", element, name, "ALA", "PROTEIN", 500, *xyz, 0)
+        for name, element, xyz in [
+            ("N", "N", (0, 0, 0)), ("H1", "H", (-1, 0, 0)),
+            ("H2", "H", (0, 1, 0)), ("H3", "H", (0, 0, 1)),
+            ("CA", "C", (1.5, 0, 0)), ("C", "C", (3, 0, 0)),
+            ("O", "O", (3, 1.2, 0)), ("CB", "C", (1.5, -1.5, 0)),
+        ]
+    ])
+    result = extract_api([str(src)], "PROTEIN:ALA:500", [str(tmp_path / "model.pdb")])
+    assert result["charge_summary"]["terminal_corrections"] == [("ALA", 500, 1)]

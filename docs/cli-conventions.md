@@ -201,7 +201,7 @@ A four-element tuple is therefore a distance range in `scan` and an angle target
 
 ## Input file requirements
 
-- **PDB** — must contain hydrogens (add via `reduce` / `pdb2pqr` / Open Babel / `mlmm mm-parm --add-h`) and element symbols in cols 77–78 (`mlmm add-elem-info` if missing). Multiple PDBs must share identical atoms in the same order.
+- **PDB** — must contain hydrogens (add via `reduce` / `pdb2pqr` / Open Babel / `mlmm mm-parm --add-h`) and should contain element symbols in columns 77–78. `extract` can infer missing elements. Use `mlmm add-elem-info` to write them to a file. Multiple PDBs must share identical atoms in the same order.
 - **mmCIF** — accepted by the 14 commands listed in {ref}`mmCIF and large structures <mmcif-input>` below.
 - **XYZ** — the calculation commands, including `all`, accept XYZ together with `--ref-pdb`, which gives the atom order and residue information.
 - **Amber parm7 (`--parm7`)** — force-field parameters of the full system; its atoms must be the same, in the same order, as in every coordinate input.

@@ -63,7 +63,7 @@ AlphaFold 3、Boltz-2、OpenFold3 などの構造予測や、各種のドッキ�
 | **Open Babel** | `obabel input.pdb -O output.pdb -h` | 汎用的な化学情報処理ツール |
 | **mm-parm --add-h** | `mlmm mm-parm -i input.pdb --add-h` | PDBFixer で `--ph`（デフォルト 7.0）に合わせて水素を付加 |
 
-`all` は空の元素欄（77–78 列）を自動で埋めます。`extract` などのコマンドを単独で使う前には、[`add-elem-info`](add-elem-info.md) で埋めてください。PDB に代替位置（altLoc）があるときは、[`fix-altloc`](fix-altloc.md) で残基ごとに 1 つを残してください。
+`all` と `extract` は、PDB の元素欄（77–78 列）が空の場合に元素を推定します。[`add-elem-info`](add-elem-info.md) で PDB の元素欄を書き出せます。PDB に代替位置（altLoc）があるときは、[`fix-altloc`](fix-altloc.md) で残基ごとに 1 つを残してください。
 
 ### 原子の並び順をそろえる（複数構造のとき）
 

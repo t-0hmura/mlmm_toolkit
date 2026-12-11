@@ -68,9 +68,10 @@ print(d["total_charge"], d["n_atoms_extracted"], d["n_link_hydrogens"])
   the same atom identity/order as `system.parm7`, and `mm-parm` fills missing
   element columns.
 - When `-c` is a PDB path, its atom names must match the complex exactly
-  (case-sensitive). Run `mlmm add-elem-info` first
-  on a PDB from PyMOL or Maestro. `extract` keeps one altLoc per residue
-  itself; run `fix-altloc` only when you need the cleaned file.
+  (case-sensitive). `extract` infers elements when PDB columns 77–78 are
+  blank and keeps one altLoc per residue. To save a PDB with the element
+  columns filled, use `mlmm add-elem-info`. To save the chosen locations, use
+  `fix-altloc`.
 - `--add-linkh` is for standalone pockets, not for an mlmm `--model-pdb`. The
   calculator caps the ML/MM boundary with link H from the `--parm7`
   topology; extract's link H is distance-based and can misfire on unusual

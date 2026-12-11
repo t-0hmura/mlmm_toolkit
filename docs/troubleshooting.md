@@ -8,7 +8,7 @@ Find your symptom in the quick table, then read the fix in the section it points
 | Symptom | Start here | Then read |
 | --- | --- | --- |
 | **Input & extraction** | | |
-| Blank element columns stop `extract` (`Element symbols are missing in '...'`); `all` fills them itself and stops when some atoms cannot be assigned | Run `add-elem-info` on the original PDB | {ref}`Input / extraction <input--extraction>` |
+| An element is missing or incorrect in a PDB | Run `add-elem-info` on the original PDB | {ref}`Input / extraction <input--extraction>` |
 | `[multi] Atom count mismatch` / `Coordinate shape mismatch` / `Element sequence mismatch` | Regenerate all PDBs with the same preparation tool and settings, build the topology again from the structure you compute with, and never reorder atoms after `mm-parm` | {ref}`Input / extraction <input--extraction>`, {ref}`AmberTools / mm-parm <ambertools--mm-parm>` |
 | **Charge & spin** | | |
 | `ML-region charge is unresolved` / `[all] ML-region charge could not be resolved` | Set `-q/--charge` or `-l/--ligand-charge` explicitly | {ref}`Charge / spin <charge--spin>` |
@@ -47,7 +47,7 @@ Before a long run, check that:
 
 ### `Element symbols are missing in '...'`
 
-- **Symptom**: `extract` stops with ``Element symbols are missing in '...'. For PDB input, run `mlmm add-elem-info -i ... --overwrite`, or write a fixed PDB with `-o` and pass that file to extract; ...``. `all` fills blank element columns itself before extraction, and stops with the same message when some atoms cannot be assigned.
+- **Symptom**: the PDB has a blank element column and an element cannot be inferred, or an atom has the wrong element.
 - **Cause**: many PDBs leave the element column (columns 77–78) blank, and `extract` needs the elements to type the atoms. mmCIF input must provide `_atom_site.type_symbol`.
 - **Fix**: fill the column with `add-elem-info` and rerun with the new file. For each atom listed after `[add-elem-info] WARNING: Could not confidently assign N atoms; left unchanged.`, type its element symbol into columns 77–78 by hand, right-aligned.
 
