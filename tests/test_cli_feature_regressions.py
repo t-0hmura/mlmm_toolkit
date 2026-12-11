@@ -356,6 +356,7 @@ def test_start_header_uses_registered_subcommand_name(monkeypatch) -> None:
     context = SimpleNamespace(
         invoked_subcommand=None,
         command=SimpleNamespace(name="cli"),
+        meta={},
     )
 
     app._emit_start_header(context, subcommand_name="sp")
@@ -377,6 +378,7 @@ def test_start_header_is_silent_for_legacy_json_true(monkeypatch) -> None:
     context = SimpleNamespace(
         invoked_subcommand=None,
         command=SimpleNamespace(name="cli"),
+        meta={},
     )
 
     app._emit_start_header(context, subcommand_name="bond-summary")
