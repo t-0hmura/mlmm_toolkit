@@ -343,7 +343,7 @@ are listed in [`summary.json` (`path-search` / `all`)](#summary-json-path-search
 | `input_files` | string[] | Input PDB paths |
 | `n_atoms_raw` | int | Atoms in the selected residues before backbone/truncation filtering (not the whole input structure) |
 | `n_link_hydrogens` | int | Link H atoms added at severed bonds |
-| `files` | object | Map of written files (pocket PDB per input, etc.) |
+| `files` | object | Output paths keyed by filename. For repeated filenames, keys are paths relative to the JSON file's directory. |
 | `exclude_backbone` | bool | Value of `--exclude-backbone` for the run |
 | `include_h2o` | bool | Value of `--include-h2o` for the run |
 | `ligand_charge_input` | string | The `-l/--ligand-charge` argument as given |

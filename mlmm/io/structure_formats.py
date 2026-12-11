@@ -1282,17 +1282,45 @@ def write_pdb_as_mmcif(
     )
 
 
+def companion_cif_path(output_path: Path | str) -> Path:
+    """Return the CIF destination for an extract output path."""
+    path = Path(output_path)
+    if is_cif_path(path):
+        return path
+    if path.suffix.lower() == ".pdb":
+        return path.with_suffix(".cif")
+    return path.with_name(path.name + ".cif")
+
+
 def register_output_template_and_write_cif(
     pdb_path: Path | str,
     template: Optional[CoordinateTemplate],
+    *,
+    preserve_existing_companion: bool = False,
 ) -> Optional[Path]:
-    """Register an internal PDB output and write its public mmCIF companion."""
+    """Write mmCIF and return the path only when it is a separate companion."""
 
     pdb_path = Path(pdb_path)
-    out_cif = pdb_path.with_suffix(".cif")
+    out_cif = companion_cif_path(pdb_path)
+    if out_cif == pdb_path:
+        unregister_coordinate_template(pdb_path)
+        if template is None:
+            with pdb_path.open(encoding="utf-8") as handle:
+                has_atoms = any(line.startswith(("ATOM  ", "HETATM")) for line in handle)
+            if not has_atoms:
+                pdb_path.write_text("data_mlmm\n#\n", encoding="utf-8")
+                return None
+            records, _ = read_pdb_atom_sites(pdb_path, warn_altloc=False)
+            template = CoordinateTemplate(tuple(records), pdb_path, "pdb", "mmCIF output")
+        if template.natoms:
+            write_pdb_as_mmcif(pdb_path, template, out_cif)
+        else:
+            pdb_path.write_text("data_mlmm\n#\n", encoding="utf-8")
+        return None
     if template is None:
         unregister_coordinate_template(pdb_path)
-        out_cif.unlink(missing_ok=True)
+        if not preserve_existing_companion:
+            out_cif.unlink(missing_ok=True)
         return None
     try:
         write_pdb_as_mmcif(pdb_path, template, out_cif)

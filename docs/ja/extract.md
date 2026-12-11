@@ -97,7 +97,7 @@ mlmm extract -i complex.pdb -c 'A:SUB:301' -o pocket.pdb \
 ```text
 ./
 ├─ pocket.pdb    # 切り出した領域（キャップ水素は --add-linkh のときだけ、TER の後）
-├─ pocket.cif    # mmCIF の入力か、PDB の桁に収まらない PDB の入力のとき
+├─ pocket.cif    # 条件を満たす入力に付随する mmCIF
 ├─ result.json   # --out-json のとき。最初の出力ファイルと同じディレクトリ
 └─ summary.json  # result.json と同じ内容（--out-json 指定時）
 ```
@@ -105,11 +105,13 @@ mlmm extract -i complex.pdb -c 'A:SUB:301' -o pocket.pdb \
 | 入力 | `-o` | 出力 |
 | --- | --- | --- |
 | 1 つ | なし | `pocket.pdb` |
-| 複数 | なし | 入力ごとに `pocket_<入力の名前>.pdb` |
-| 複数 | 1 つ | マルチ MODEL の PDB 1 つ |
-| 複数 | 入力と同じ数 | 入力ごとに PDB 1 つ |
+| 複数 | なし | 入力ごとに `pocket_<入力の名前>.pdb`。名前が重なる場合は番号を追加 |
+| 複数 | 1 つ | 複数のモデルを収めたファイル 1 つ |
+| 複数 | 入力と同じ数 | 入力ごとにファイル 1 つ |
 
-`-o` がこれ以外の数のときと、出力先が入力のファイルそのもののときは、エラーで止まります。出力先の親ディレクトリは自動で作られます。`result.json` には、原子数（`n_atoms_raw`、`n_atoms_extracted`、`n_link_hydrogens`）、電荷（`total_charge`、`protein_charge`、`ligand_total_charge`、`ion_total_charge`）と使った設定が入ります。各欄は [JSON 出力の一覧](json-output.md) にあります。{ref}`mmCIF の入力 <ja-mmcif-input>` の場合は、元の ID を残した `.cif` も出力します。PDB の桁に収まらない入力や、同じ残基内に同名の原子がある PDB も同様です。
+出力先を `.cif` または `.mmcif` にすると、mmCIF 形式で保存します。PDB 形式で保存するときは、入力が mmCIF なら元の ID を保った `.cif` も出力します。PDB 入力でも、残基数が 10,000 以上、原子数が 99,999 以上、PDB の桁を超える値がある、同じ残基内に同名の原子がある、のいずれかに当てはまれば `.cif` も出力します。別位置の配座（altLoc）や複数のモデルがある PDB では、先頭モデルで選んだ配座に同じ条件を適用します。付随ファイルの名前は、出力名の末尾が `.pdb` なら `.cif` に置き換え、それ以外の名前には `.cif` を付けます。
+
+`-o` がこれ以外の数のときと、出力先が入力のファイルそのもののときは、エラーで止まります。出力先の親ディレクトリは自動で作られます。`result.json` には、原子数（`n_atoms_raw`、`n_atoms_extracted`、`n_link_hydrogens`）、電荷（`total_charge`、`protein_charge`、`ligand_total_charge`、`ion_total_charge`）と使った設定が入ります。各欄は [JSON 出力の一覧](json-output.md) にあります。
 
 ---
 
@@ -119,7 +121,7 @@ mlmm extract -i complex.pdb -c 'A:SUB:301' -o pocket.pdb \
 | --- | --- | --- | --- |
 | `-i, --input` | パス（複数可） | （必須） | タンパク質–リガンドの PDB/mmCIF。1 つの `-i` の後に並べても、`-i` を繰り返してもよい。原子が同じ順に並んでいること |
 | `-c, --center` | 文字列 | （必須） | 中心の残基か、基質の PDB/mmCIF ファイル（例: `'A:TYR:44,A:SAM:301'`） |
-| `-o, --output` | パス（複数可） | 上の表 | 出力する PDB のパス |
+| `-o, --output` | パス（複数可） | 上の表 | 出力する PDB または mmCIF のパス |
 | `-r, --radius` | 浮動小数点数 | `2.6` | 中心の原子からの距離のしきい値（Å）。`0` では距離で隣の残基を足さない（[使用上の注意点](#使用上の注意点)） |
 | `--radius-het2het` | 浮動小数点数 | `0`（無効） | C・H 以外の原子どうしの 2 つ目のしきい値（Å） |
 | `--selected-resn` | 文字列 | `""` | 距離で探さずに足す残基。`-c` と同じ形 |

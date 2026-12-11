@@ -1,5 +1,10 @@
 """CPU regressions for structure preparation and extraction."""
 
+import json
+import os
+import subprocess
+import sys
+from pathlib import Path
 from concurrent.futures import ThreadPoolExecutor
 from threading import Event, current_thread
 
@@ -115,3 +120,158 @@ def test_extract_preserves_duplicate_atom_names(tmp_path):
     assert result["counts"][0]["kept_atoms"] == 2
     records = read_mmcif_atom_sites(output.with_suffix(".cif"))
     assert [(atom.atom_name, atom.x) for atom in records] == [("C1", 1.0), ("C1", 2.0)]
+
+
+def test_link_h_serial_fits_pdb_columns():
+    line = extract._format_linkH_block([(1.25, 2.5, -3.75)], 99_999).splitlines()[0]
+    assert line[6:12] == "    1 "
+    assert line[12:16].strip() == "HL"
+    assert float(line[30:38]) == 1.25
+
+
+@pytest.mark.parametrize(("suffix", "empty"), [(".cif", False), (".mmcif", False), (".cif", True)])
+def test_extract_explicit_cif_output(tmp_path, monkeypatch, suffix, empty):
+    from mlmm.io.structure_formats import read_mmcif_atom_sites
+
+    source = tmp_path / "input.pdb"
+    source.write_text(_atom(1, "C1", 1.0) + "END\n")
+    output = tmp_path / f"model{suffix}"
+    if empty:
+        monkeypatch.setattr(extract.AS_Select, "accept_atom", lambda self, atom: False)
+
+    result = extract.extract_api([str(source)], "LIG", [str(output)])
+    assert result["outputs"] == [str(output)]
+    assert not output.with_suffix(".pdb").exists()
+    if empty:
+        assert output.read_text() == "data_mlmm\n#\n"
+    else:
+        assert [(atom.atom_name, atom.x) for atom in read_mmcif_atom_sites(output)] == [("C1", 1.0)]
+
+
+def test_extract_leaves_unwritten_cif_alone(tmp_path):
+    source = tmp_path / "input.pdb"
+    source.write_text(_atom(1, "C1", 1.0) + "END\n")
+    output = tmp_path / "model.pdb"
+    companion = output.with_suffix(".cif")
+    companion.write_text("data_existing\n")
+
+    result = extract.extract_api([str(source)], "LIG", [str(output)])
+    assert result["outputs"] == [str(output)]
+    assert companion.read_text() == "data_existing\n"
+
+
+@pytest.mark.parametrize("expand", ["input", "output", "center", "selected"])
+def test_extract_expands_quoted_tilde(tmp_path, expand):
+    source = tmp_path / "input.pdb"
+    source.write_text(_atom(1, "C1", 1.0) + "END\n")
+    output = tmp_path / "out" / "model.pdb"
+    paths = {
+        "input": str(source),
+        "output": str(output),
+        "center": str(source) if expand == "center" else "LIG",
+        "selected": str(source) if expand == "selected" else "",
+    }
+    paths[expand] = "~/" + os.path.relpath(paths[expand], Path.home())
+    args = ["-i", paths["input"], "-c", paths["center"], "-o", paths["output"]]
+    if paths["selected"]:
+        args.extend(["--selected-resn", paths["selected"]])
+    result = CliRunner().invoke(cli, ["extract", *args, "--out-json"])
+    assert result.exit_code == 0, result.output or repr(result.exception)
+    assert output.is_file()
+    assert output.with_name("result.json").is_file()
+
+
+def test_extract_numbers_repeated_input_basenames(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    for path, x in (("a/complex.pdb", 1.0), ("b/complex.pdb", 2.0), ("complex_1.pdb", 3.0)):
+        source = tmp_path / path
+        source.parent.mkdir(exist_ok=True)
+        source.write_text(_atom(1, "C1", x) + "END\n")
+
+    result = CliRunner().invoke(cli, [
+        "extract", "-i", "a/complex.pdb", "b/complex.pdb", "complex_1.pdb",
+        "-c", "LIG", "--out-json",
+    ])
+    assert result.exit_code == 0, result.output or repr(result.exception)
+    files = json.loads((tmp_path / "result.json").read_text())["files"]
+    assert files["pocket_complex_1.pdb"] == "pocket_complex_1.pdb"
+    assert len(files) == 3
+    assert sorted(float(Path(path).read_text().splitlines()[0][30:38]) for path in files.values()) == [
+        1.0, 2.0, 3.0,
+    ]
+
+
+def test_extract_uses_distinct_cif_companion_names(tmp_path):
+    from mlmm.io.structure_formats import (
+        CoordinateTemplate,
+        read_mmcif_atom_sites,
+        read_pdb_atom_sites,
+        write_mmcif_frames,
+    )
+    import numpy as np
+
+    pdb = tmp_path / "input.pdb"
+    pdb.write_text(_atom(1, "C1", 1.0) + "END\n")
+    records, _ = read_pdb_atom_sites(pdb)
+    template = CoordinateTemplate(tuple(records), pdb, "pdb", "test")
+    inputs = [tmp_path / "a.cif", tmp_path / "b.cif"]
+    for path, x in zip(inputs, (1.0, 2.0)):
+        write_mmcif_frames([np.array([[x, 0.0, 0.0]])], template, path)
+    outputs = [tmp_path / "out.pdb1", tmp_path / "out.pdb2"]
+
+    result = extract.extract_api([str(path) for path in inputs], "LIG", [str(path) for path in outputs])
+    companions = [tmp_path / "out.pdb1.cif", tmp_path / "out.pdb2.cif"]
+    assert result["outputs"] == [str(path) for pair in zip(outputs, companions) for path in pair]
+    assert [read_mmcif_atom_sites(path)[0].x for path in companions] == [1.0, 2.0]
+
+
+def test_extract_result_files_keep_equal_basenames(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    source = tmp_path / "input.pdb"
+    source.write_text(_atom(1, "C1", 1.0) + "END\n")
+    result = CliRunner().invoke(cli, [
+        "extract", "-i", "input.pdb", "input.pdb", "input.pdb", "-c", "LIG",
+        "-o", "a/model.pdb", "-o", "b/model.pdb", "-o", "b/unique.pdb", "--out-json",
+    ])
+    assert result.exit_code == 0, result.output or repr(result.exception)
+    assert json.loads((tmp_path / "a" / "result.json").read_text())["files"] == {
+        "model.pdb": "a/model.pdb", "../b/model.pdb": "b/model.pdb", "unique.pdb": "b/unique.pdb",
+    }
+
+
+def test_extract_log_preserves_sibling_path(tmp_path, monkeypatch):
+    work_dir = tmp_path / "job"
+    work_dir.mkdir()
+    monkeypatch.chdir(work_dir)
+    source = work_dir / "input.pdb"
+    source.write_text(_atom(1, "C1", 1.0) + "END\n")
+    output = tmp_path / "job_out" / "model.pdb"
+
+    result = CliRunner().invoke(cli, ["extract", "-i", "input.pdb", "-c", "LIG", "-o", str(output)])
+    assert result.exit_code == 0, result.output or repr(result.exception)
+    assert f"saved to {output}" in result.output
+
+
+def test_extract_api_rejects_empty_input():
+    with pytest.raises(ValueError, match="at least one input"):
+        extract.extract_api([], "LIG")
+
+
+@pytest.mark.parametrize("verbosity", ["1", "2"])
+def test_extract_uppercase_help_omits_version_header(tmp_path, verbosity):
+    result = subprocess.run(
+        [sys.executable, "-m", "mlmm", "extract", "-v", verbosity, "--HELP"],
+        cwd=tmp_path, capture_output=True, text=True, check=True,
+    )
+    assert result.stdout.lstrip().startswith("Usage:")
+    assert "ver. " not in result.stdout
+
+
+
+def test_extract_help_describes_cif_output():
+    result = CliRunner().invoke(cli, ["extract", "--help"])
+    assert result.exit_code == 0, result.output or repr(result.exception)
+    help_text = " ".join(result.output.split())
+    assert ".cif or .mmcif" in help_text
+    assert "repeated atom names" in help_text
+    assert "after choosing alternate locations and the first MODEL" in help_text

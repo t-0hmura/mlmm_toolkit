@@ -97,7 +97,7 @@ With several inputs, each structure selects its residues, and the union of the s
 ```text
 ./
 ├─ pocket.pdb    # the cut-out region (cap hydrogens after a TER record only with --add-linkh)
-├─ pocket.cif    # mmCIF input, or PDB input too large for the PDB columns
+├─ pocket.cif    # mmCIF companion when applicable
 ├─ result.json   # with --out-json, next to the first output file
 └─ summary.json  # Same content as result.json (with --out-json)
 ```
@@ -105,11 +105,13 @@ With several inputs, each structure selects its residues, and the union of the s
 | Inputs | `-o` | Output |
 | --- | --- | --- |
 | One | not given | `pocket.pdb` |
-| Several | not given | `pocket_<input name>.pdb` for each input |
-| Several | one path | one multi-MODEL PDB |
-| Several | one path per input | one PDB per input |
+| Several | not given | `pocket_<input name>.pdb` for each input, with numbers added when names repeat |
+| Several | one path | one multi-model file |
+| Several | one path per input | one file per input |
 
-Any other number of `-o` paths stops with an error, and so does an output path that is the input file itself. Missing parent directories are created. `result.json` holds the atom counts (`n_atoms_raw`, `n_atoms_extracted`, `n_link_hydrogens`), the charges (`total_charge`, `protein_charge`, `ligand_total_charge`, `ion_total_charge`), and the settings used; see [JSON Output Reference](json-output.md). {ref}`mmCIF input <mmcif-input>`, and PDB input that exceeds the PDB field widths or has repeated atom names within a residue, also get `.cif` files that keep the original identifiers.
+Use a `.cif` or `.mmcif` output path for an mmCIF file. When writing PDB, `extract` also writes a `.cif` with the original identifiers for mmCIF input or for a PDB that has 10,000 or more residues, 99,999 or more atoms, values beyond the PDB field widths, or repeated atom names within a residue. For a PDB with alternate locations or several models, the same rules apply to the chosen conformers of the first model. The companion replaces a `.pdb` suffix with `.cif` or appends `.cif` to other PDB output names.
+
+Any other number of `-o` paths stops with an error, and so does an output path that is the input file itself. Missing parent directories are created. `result.json` holds the atom counts (`n_atoms_raw`, `n_atoms_extracted`, `n_link_hydrogens`), the charges (`total_charge`, `protein_charge`, `ligand_total_charge`, `ion_total_charge`), and the settings used; see [JSON Output Reference](json-output.md).
 
 ---
 
@@ -119,7 +121,7 @@ Any other number of `-o` paths stops with an error, and so does an output path t
 | --- | --- | --- | --- |
 | `-i, --input` | path(s) | (required) | Protein–ligand PDB/mmCIF files. List several after one `-i`, or repeat `-i`; they must have the same atoms in the same order |
 | `-c, --center` | text | (required) | Center residues or a PDB/mmCIF file of the substrate (e.g. `'A:TYR:44,A:SAM:301'`) |
-| `-o, --output` | path(s) | see [Output files](#output-files) | Output PDB path(s) |
+| `-o, --output` | path(s) | see [Output files](#output-files) | Output path(s) for PDB or mmCIF |
 | `-r, --radius` | float | `2.6` | Distance cutoff (Å) around center atoms. `0` adds no neighbors by distance (see [Notes](#notes)) |
 | `--radius-het2het` | float | `0` (off) | Second cutoff (Å) between atoms other than C and H |
 | `--selected-resn` | text | `""` | Residues to add without a distance search, in the same forms as `-c` |

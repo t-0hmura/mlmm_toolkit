@@ -16,6 +16,7 @@ import io as _io
 import math
 import os
 import time
+from collections import Counter
 from pathlib import Path
 import re
 from typing import Dict, List, Set, Tuple, Iterable, Any, Optional, Sequence, Mapping
@@ -31,6 +32,7 @@ from pysisyphus.elem_data import COVALENT_RADII
 from mlmm.io.structure_formats import (
     CIF_SUFFIXES,
     attach_template_metadata,
+    companion_cif_path,
     coordinate_template_for,
     register_output_template_and_write_cif,
     residue_auth_identity,
@@ -172,9 +174,11 @@ _MAX_BOUNDARY_BOND_DISTANCE = _BOUNDARY_BOND_SCALE * 2.0 * max(
     "-o", "--output", "output_pdb",
     type=str, multiple=True, default=(),
     help=(
-        "Output PDB path(s). For mmCIF or oversized-PDB input, a .cif companion with "
-        "the original chain/residue IDs is written automatically. One path creates multi-MODEL "
-        "output; N paths create one output per input."
+        "Output path(s). Use .cif or .mmcif for mmCIF output. PDB output gets a .cif "
+        "companion for mmCIF input or PDB input that reaches PDB size limits, overflows its "
+        "fields, or has repeated atom names in a residue. These rules apply after choosing "
+        "alternate locations and the first MODEL of a PDB. For several inputs, one path "
+        "writes a multi-model file."
     ),
 )
 @click.option(
@@ -239,7 +243,7 @@ _MAX_BOUNDARY_BOND_DISTANCE = _BOUNDARY_BOND_SCALE * 2.0 * max(
     "out_json",
     default=False,
     show_default=True,
-    help="Write result.json next to the output PDB.",
+    help="Write result.json next to the first output file.",
 )
 @click.pass_context
 def cli(
@@ -280,13 +284,7 @@ def cli(
     if len(input_list) == 1 and output_list is not None and len(output_list) != 1:
         raise click.UsageError("A single input requires exactly one output path.")
 
-    effective_outputs = output_list
-    if effective_outputs is None:
-        effective_outputs = (
-            [f"pocket_{Path(path).stem}.pdb" for path in input_list]
-            if len(input_list) > 1
-            else ["pocket.pdb"]
-        )
+    effective_outputs = output_list or _default_extract_outputs(input_list)
     protected = [Path(path) for path in input_list]
     center_path = Path(substrate_pdb)
     if center_path.suffix.lower() in ({".pdb"} | set(CIF_SUFFIXES)):
@@ -323,9 +321,9 @@ def cli(
         from pathlib import Path as _Path
         from mlmm.core.utils import write_result_json
 
-        # Determine output directory from the first output PDB path
-        first_output = (output_list or ["pocket.pdb"])[0]
-        out_dir = _Path(first_output).resolve().parent
+        out_dir = _Path(ns.output_pdb[0]).resolve().parent
+        output_paths = [_Path(path) for path in result["outputs"]]
+        basename_counts = Counter(path.name for path in output_paths)
 
         counts = result.get("counts", [{}])
         first_counts = counts[0] if counts else {}
@@ -342,7 +340,11 @@ def cli(
             "ion_charges": charge_summary.get("ion_charges"),
             "unknown_residue_charges": charge_summary.get("unknown_residue_charges"),
             "n_link_hydrogens": result.get("n_link_hydrogens", 0),
-            "files": {_Path(o).name: str(o) for o in result.get("outputs", [])},
+            "files": {
+                (path.name if basename_counts[path.name] == 1
+                 else os.path.relpath(path.absolute(), out_dir)): original
+                for path, original in zip(output_paths, result["outputs"])
+            },
             "center": substrate_pdb,
             "radius": radius,
             "exclude_backbone": exclude_backbone,
@@ -364,7 +366,7 @@ def load_structure(path: str, name: str) -> PDB.Structure.Structure:
     from pathlib import Path
     from mlmm.core.utils import prepare_input_structure
 
-    prepared = prepare_input_structure(Path(path), preserve_duplicate_names=True)
+    prepared = prepare_input_structure(Path(path).expanduser(), preserve_duplicate_names=True)
     try:
         parser = PDB.PDBParser(QUIET=True)
         structure = parser.get_structure(name, str(prepared.geom_path))
@@ -1396,7 +1398,7 @@ def _format_linkH_block(link_coords: List[Tuple[float, float, float]],
     serial = start_serial
     resseq = 1
     for (x, y, z) in link_coords:
-        serial += 1
+        serial = serial % 99_999 + 1
         line = (
             f"HETATM{serial:5d} "
             f"{'HL':>4s} "
@@ -1900,6 +1902,26 @@ def _compute_linkH_defs(structure,
     return out
 
 
+def _default_extract_outputs(inputs: Sequence[str]) -> List[str]:
+    if len(inputs) == 1:
+        return ["pocket.pdb"]
+    names = [f"pocket_{Path(path).stem}.pdb" for path in inputs]
+    counts = Counter(names)
+    reserved = set(names)
+    for index, name in enumerate(names, start=1):
+        if counts[name] == 1:
+            continue
+        stem = Path(name).stem
+        number = index
+        candidate = f"{stem}_{number}.pdb"
+        while candidate in reserved:
+            number += 1
+            candidate = f"{stem}_{number}.pdb"
+        names[index - 1] = candidate
+        reserved.add(candidate)
+    return names
+
+
 def extract_multi(args: argparse.Namespace, api=False, *, amino_acids: Mapping[str, int] = AMINO_ACIDS) -> Dict[str, Any]:
     """
     Multi‑structure driver.
@@ -2120,6 +2142,18 @@ def extract_multi(args: argparse.Namespace, api=False, *, amino_acids: Mapping[s
         amino_acids=amino_acids,
     )
 
+    if per_file_outputs:
+        destinations = {Path(path).resolve() for path in args.output_pdb}
+        if len(destinations) != len(args.output_pdb):
+            raise ValueError("[extract:multi] Per-structure output paths must be distinct.")
+        companions = []
+        for path, template in zip(args.output_pdb, output_templates):
+            companion = companion_cif_path(path)
+            if template is not None and companion != Path(path):
+                companions.append(companion.resolve())
+        if set(companions) & destinations or len(set(companions)) != len(companions):
+            raise ValueError("[extract:multi] Output paths and their .cif companions must be distinct.")
+
     outputs: List[str] = []
     if per_file_outputs:
         for idx, text in enumerate(model_texts):
@@ -2135,6 +2169,7 @@ def extract_multi(args: argparse.Namespace, api=False, *, amino_acids: Mapping[s
             cif_path = register_output_template_and_write_cif(
                 out_path,
                 output_templates[idx],
+                preserve_existing_companion=True,
             )
             if cif_path is not None:
                 outputs.append(str(cif_path))
@@ -2158,6 +2193,7 @@ def extract_multi(args: argparse.Namespace, api=False, *, amino_acids: Mapping[s
         cif_path = register_output_template_and_write_cif(
             out_path,
             output_templates[0] if output_templates else None,
+            preserve_existing_companion=True,
         )
         if cif_path is not None:
             outputs.append(str(cif_path))
@@ -2263,16 +2299,9 @@ def extract(args: argparse.Namespace, api=False) -> Dict[str, Any]:
                getattr(args, 'add_linkh', False),
                getattr(args, 'selected_resn', ''))
 
-    # default output names
     if args.output_pdb is None:
-        if len(args.complex_pdb) > 1:
-            # multiple inputs → per-file outputs: pocket_{original_filename}.pdb
-            args.output_pdb = [
-                f"pocket_{os.path.splitext(os.path.basename(p))[0]}.pdb"
-                for p in args.complex_pdb
-            ]
-        else:
-            args.output_pdb = ['pocket.pdb']
+        args.output_pdb = _default_extract_outputs(args.complex_pdb)
+    args.output_pdb = [os.path.expanduser(path) for path in args.output_pdb]
 
     # Single-structure path
     if len(args.complex_pdb) == 1:
@@ -2421,7 +2450,9 @@ def extract(args: argparse.Namespace, api=False) -> Dict[str, Any]:
             skip_map,
             link_coordinates=link_coords if args.add_linkh else (),
         )
-        cif_path = register_output_template_and_write_cif(output_path, output_template)
+        cif_path = register_output_template_and_write_cif(
+            output_path, output_template, preserve_existing_companion=True,
+        )
         if cif_path is not None:
             outputs.append(str(cif_path))
             _echo_info("[extract] mmCIF active-site model saved to %s", cif_path, level=1)
@@ -2498,6 +2529,8 @@ def extract_api(complex_pdb: List[str],
     dict
         Same structure as `extract(..., api=True)`.
     """
+    if not complex_pdb:
+        raise ValueError("complex_pdb must list at least one input structure.")
     if not output:
         output = ['pocket.pdb']
     ns = argparse.Namespace(

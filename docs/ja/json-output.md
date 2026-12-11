@@ -317,7 +317,7 @@ IRC は `execution_status` と `scientific_status` を出し、方向ごとの�
 | `input_files` | string[] | 入力 PDB パス |
 | `n_atoms_raw` | int | 主鎖の除外や切り詰めの前の、選んだ残基の原子数（入力構造全体ではない） |
 | `n_link_hydrogens` | int | 切断結合に付加したリンク H 原子数 |
-| `files` | object | 書き出したファイルのマップ（入力ごとのポケット PDB 等） |
+| `files` | object | 出力ファイル名とパスの対応。同名のファイルがある場合は、JSON ファイルのディレクトリからの相対パスをキーにします。 |
 | `exclude_backbone` | bool | 実行時の `--exclude-backbone` の値 |
 | `include_h2o` | bool | 実行時の `--include-h2o` の値 |
 | `ligand_charge_input` | string | 与えた `-l/--ligand-charge` の引数 |

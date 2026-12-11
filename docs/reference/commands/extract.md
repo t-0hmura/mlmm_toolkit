@@ -30,11 +30,14 @@ Options:
                                   qualified name like 'A:SAM' (all matches in
                                   chain A) / 'A:SAM:123' (one residue). Each
                                   match starts radius expansion.  [required]
-  -o, --output TEXT               Output PDB path(s). For mmCIF or oversized-PDB
-                                  input, a .cif companion with the original
-                                  chain/residue IDs is written automatically.
-                                  One path creates multi-MODEL output; N paths
-                                  create one output per input.
+  -o, --output TEXT               Output path(s). Use .cif or .mmcif for mmCIF
+                                  output. PDB output gets a .cif companion for
+                                  mmCIF input or PDB input that reaches PDB size
+                                  limits, overflows its fields, or has repeated
+                                  atom names in a residue. These rules apply
+                                  after choosing alternate locations and the
+                                  first MODEL of a PDB. For several inputs, one
+                                  path writes a multi-model file.
   -r, --radius FLOAT RANGE        Cutoff (Å) around center atoms for active-site
                                   inclusion. 0 disables radius-based expansion.
                                   [default: 2.6; x>=0.0]
@@ -64,7 +67,7 @@ Options:
                                   may omit its charge. Example: 'HD1:0,SEP'.
   -l, --ligand-charge TEXT        Total ligand charge (number) or per-resname
                                   mapping like 'GPP:-3,SAM:1'.
-  --out-json / --no-out-json      Write result.json next to the output PDB.
-                                  [default: no-out-json]
+  --out-json / --no-out-json      Write result.json next to the first output
+                                  file.  [default: no-out-json]
   -h, --help                      Show this message and exit.
 ```

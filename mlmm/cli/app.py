@@ -46,8 +46,8 @@ def _quoted_argv(argv: list[str]) -> str:
     return shlex.join([str(arg) for arg in _command_argv(argv)])
 
 
-def _has_help_or_version_request(argv: list[str]) -> bool:
-    return any(arg in {"-h", "--help", "--version", "--help-advanced"} for arg in argv[1:])
+def _has_help_or_version_request(args: list[str]) -> bool:
+    return any(arg in {"-h", "--help", "--version", "--help-advanced"} for arg in args)
 
 
 def _toggle_enabled(args: list[str], flag: str) -> bool:
@@ -90,11 +90,16 @@ def _emit_start_header(
     *,
     subcommand_name: str | None = None,
 ) -> None:
-    from mlmm.core.utils import is_child_mode, verbose_level
+    from mlmm.core.utils import (
+        current_cli_args, is_child_mode, set_console_gating, verbose_level,
+    )
+
+    if _has_help_or_version_request(current_cli_args(ctx)):
+        set_console_gating(False)
+        return
 
     if (
         is_child_mode()
-        or _has_help_or_version_request(sys.argv)
         or _requests_stdout_json(sys.argv)
     ):
         return

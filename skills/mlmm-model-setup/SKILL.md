@@ -78,8 +78,10 @@ first, with PDBFixer or a modeling program:
 | `oniom-export` | PDB in | — | ✓ out | required |
 | `oniom-import` | PDB out | XYZ out | ✓ in | — |
 
-For an mmCIF input, `extract` and `define-layer` also write `.cif` files that
-restore the original chain IDs and residue numbers.
+For an mmCIF input, `extract` and `define-layer` also write `.cif` files with
+the original chain IDs and residue numbers. `extract` also writes a companion
+for PDB input beyond the format's size or field limits or with repeated atom
+names within a residue. Use a `.cif` or `.mmcif` extract output path for mmCIF.
 
 ## Selecting residues and atoms
 

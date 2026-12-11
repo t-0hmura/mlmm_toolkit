@@ -746,6 +746,17 @@ def pretty_block(title: str, content: Dict[str, Any], *, force: bool = False) ->
 _base_dir: Path | None = None
 _original_click_echo = None
 
+
+def _shorten_display_paths(message: str, base_dir: Path) -> str:
+    base = str(base_dir)
+    if base == "/" or base not in message:
+        return message
+    return re.sub(
+        r"""(?<![^\s'"=([{<])""" + re.escape(base) + r"""(/|(?=$|[\s'")\]},:;>]))""",
+        lambda match: "" if match[1] == "/" else ".",
+        message,
+    )
+
 # Raw-stdout verbosity tap for bundled optimizers whose per-cycle tables and
 # summaries are written via sys.stdout (bypassing the click.echo gate). At -v 1
 # only convergence verdicts are kept. At -v 2 optimizer tables are kept but
@@ -854,9 +865,7 @@ def _patch_click_echo() -> None:
                 if _VERBOSE_LEVEL < required:
                     return
         if not raw_path and message is not None and _base_dir is not None and isinstance(message, str):
-            bd = str(_base_dir)
-            if bd in message:
-                message = message.replace(bd + "/", "").replace(bd, ".")
+            message = _shorten_display_paths(message, _base_dir)
         if isinstance(message, str):
             first_visible = next((line.strip() for line in message.splitlines() if line.strip()), "")
             prev_visible = _last_visible_line[0]
@@ -951,9 +960,7 @@ def _patch_click_echo() -> None:
                         _last_was_blank[0] = True
                         self._current_line_has_content = False
             if _raw_path_echo_depth[0] <= 0 and _base_dir is not None and isinstance(s, str):
-                bd = str(_base_dir)
-                if bd in s:
-                    s = s.replace(bd + "/", "").replace(bd, ".")
+                s = _shorten_display_paths(s, _base_dir)
             if isinstance(s, str):
                 if (
                     self._last_was_blank

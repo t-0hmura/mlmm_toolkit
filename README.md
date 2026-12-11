@@ -148,7 +148,7 @@ Intermediate files go to `_work/`; keep it if you might redo the post-processing
 |---|---|---|
 | `all` (default) | End-to-end: extract → MM topology/layers → MEP → TS → IRC → freq → DFT | [all](docs/all.md) |
 | `mm-parm` | Generate parm7/rst7 via AmberTools | [mm-parm](docs/mm-parm.md) |
-| `extract` | Extract active-site pocket | [extract](docs/extract.md) |
+| `extract` | Extract active-site pocket as PDB or mmCIF | [extract](docs/extract.md#output-files) |
 | `define-layer` | Assign 3-layer ML/MM B-factor encoding | [define-layer](docs/define-layer.md) |
 | `fix-altloc` | Resolve PDB alternate conformations | [fix-altloc](docs/fix-altloc.md) |
 | `add-elem-info` | Repair PDB element columns (77–78) | [add-elem-info](docs/add-elem-info.md) |
