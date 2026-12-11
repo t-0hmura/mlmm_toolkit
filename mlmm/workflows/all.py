@@ -943,9 +943,7 @@ def _write_ml_region_definition(
     return dest.resolve()
 
 
-def _resolve_all_ml_region(
-    input_pdb: Path, selection: Path, work_dir: Path, *, from_extract: bool
-) -> None:
+def _resolve_all_ml_region(input_pdb: Path, selection: Path, work_dir: Path) -> None:
     """Keep the all-stage selection in full-system order and numbering."""
     resolved, _ = resolve_ml_layer_assignment(
         source_path=input_pdb,
@@ -957,7 +955,6 @@ def _resolve_all_ml_region(
         movable_cutoff=None,
         calc_cfg={},
         protected_inputs=(),
-        allow_model_reordering=from_extract,
     )
     if resolved != selection:
         shutil.copyfile(resolved, selection)
@@ -6083,10 +6080,7 @@ def cli(
                 internal_ids=coordinate_template_for(_dry_sources[0]) is not None,
             )
 
-        _resolve_all_ml_region(
-            _dry_sources[0], _dry_model_source, _dry_root,
-            from_extract=not _dry_skip_extract and model_pdb_override is None,
-        )
+        _resolve_all_ml_region(_dry_sources[0], _dry_model_source, _dry_root)
 
         if charge_override is not None:
             _dry_charge = int(charge_override)
@@ -6505,10 +6499,7 @@ def cli(
             )  # reusable deliverable (--model-pdb input for follow-up runs)
             _echo_detail(f"[all] ML region definition → {_shown_path(ml_region_pdb)}{_ml_region_summary_suffix(ml_region_pdb)}")
 
-    _resolve_all_ml_region(
-        first_full_input, ml_region_pdb, work_dir,
-        from_extract=not skip_extract and model_pdb_override is None,
-    )
+    _resolve_all_ml_region(first_full_input, ml_region_pdb, work_dir)
 
     # mm_parm: use --parm if provided, otherwise run tleap
     if parm7_override is not None:

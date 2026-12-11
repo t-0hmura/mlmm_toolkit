@@ -10,13 +10,14 @@ from click.testing import CliRunner
 
 from mlmm.cli import cli
 from mlmm.core.utils import prepare_input_structure, resolve_ml_layer_assignment
+from mlmm.io.pdb_indexing import resolve_mlmm_atoms
 from mlmm.io.structure_formats import (
     CoordinateTemplate,
     read_pdb_atom_sites,
     write_mmcif_frames,
 )
 from mlmm.workflows import all as all_workflow
-from mlmm.workflows import dft
+from mlmm.workflows import dft, path_search
 
 
 def _carbon(serial, chain, residue, x):
@@ -175,3 +176,79 @@ def test_internal_model_path_is_stable_on_repeated_resolution(structures, tmp_pa
         second = _resolve(prepared.source_path, model, out)
     assert first == second
     assert list(out.iterdir()) == [first]
+
+
+def test_path_search_indices_follow_prepared_reference(structures, tmp_path, monkeypatch):
+    pdb, _, _, parm = structures
+    first, *rest = pdb.read_text().splitlines(keepends=True)
+    reference = tmp_path / "alternate.pdb"
+    alternate_rows = [first[:16] + label + first[17:] for label in ("A", "B")]
+    reference.write_text("".join([*alternate_rows, *rest]))
+    xyz = tmp_path / "geometry.xyz"
+    xyz.write_text("3\n\nC 0 0 0\nC 10 0 0\nC 20 0 0\n")
+    selected = []
+    resolve = path_search.resolve_ml_layer_assignment
+
+    def record_selection(**kwargs):
+        model, layers = resolve(**kwargs)
+        with prepare_input_structure(reference) as prepared:
+            selected.extend(resolve_mlmm_atoms(prepared.source_path, model, []).model_indices)
+        return model, layers
+
+    monkeypatch.setattr(path_search, "resolve_ml_layer_assignment", record_selection)
+    result = CliRunner().invoke(cli, [
+        "path-search", "-i", str(xyz), str(xyz), "--ref-pdb", str(reference), str(reference),
+        "--parm", str(parm), "--model-indices", "3", "--model-indices-one-based",
+        "-q", "0", "-m", "1", "--dry-run", "--out-dir", str(tmp_path / "path"),
+    ])
+    assert result.exit_code == 0, (result.output, result.exception)
+    assert selected == [3]
+
+
+def test_sp_derives_charge_from_cif_model(structures, tmp_path):
+    _, cif, _, parm = structures
+    model = tmp_path / "selection.cif"
+    runner = CliRunner()
+    result = runner.invoke(cli, [
+        "extract", "-i", str(cif), "-c", "A:LIG:101", "-l", "LIG:2", "-o", str(model),
+    ])
+    assert result.exit_code == 0, (result.output, result.exception)
+    result = runner.invoke(cli, [
+        "sp", "-i", str(cif), "--parm", str(parm), "--model-pdb", str(model),
+        "-l", "LIG:2", "-m", "1", "--dry-run", "--out-dir", str(tmp_path / "sp"),
+    ])
+    assert result.exit_code == 0, (result.output, result.exception)
+    assert "Total: +2" in result.output
+
+
+def test_wrapped_pdb_accepts_extracted_model(tmp_path):
+    pdb = tmp_path / "wrapped.pdb"
+    pdb.write_text(
+        _carbon(1, "A", 101, 0) + _carbon(2, "A", 102, 10)
+        + _carbon(3, "A", 101, 20) + "END\n"
+    )
+    model = tmp_path / "pocket.pdb"
+    result = CliRunner().invoke(cli, [
+        "extract", "-i", str(pdb), "-c", "A:LIG:102", "-r", "11", "-l", "LIG:0",
+        "-o", str(model),
+    ])
+    assert result.exit_code == 0, (result.output, result.exception)
+    assert "REMARK 999 MLMM INTERNAL ATOM IDENTIFIERS" in model.read_text()
+    with prepare_input_structure(pdb) as prepared:
+        resolved = _resolve(prepared.source_path, model, tmp_path / "model")
+        assert resolve_mlmm_atoms(prepared.source_path, resolved, []).model_indices == (1, 2, 3)
+
+
+def test_single_command_reorders_extracted_model(structures, tmp_path):
+    pdb, _, _, _ = structures
+    model = tmp_path / "pocket.pdb"
+    result = CliRunner().invoke(cli, [
+        "extract", "-i", str(pdb), "-c", "A:LIG:101,B:LIG:102,A:LIG:103", "-l", "LIG:0",
+        "-o", str(model),
+    ])
+    assert result.exit_code == 0, (result.output, result.exception)
+    records, _ = read_pdb_atom_sites(model)
+    assert [record.resseq for record in records] == ["101", "103", "102"]
+    with prepare_input_structure(pdb) as prepared:
+        resolved = _resolve(prepared.source_path, model, tmp_path / "model")
+        assert resolve_mlmm_atoms(prepared.source_path, resolved, []).model_indices == (1, 2, 3)

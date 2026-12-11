@@ -2360,12 +2360,7 @@ def cli(
                 click.echo("[layer] movable_cutoff is set; disabling detect-layer.", err=True)
             detect_layer_effective = False
 
-        # For layer detection, prefer --ref-pdb (which carries B-factor layers)
-        # over the first input (which may be XYZ).
-        if ref_list and ref_list[0]:
-            layer_source_pdb = Path(ref_list[0]).resolve()
-        else:
-            layer_source_pdb = prepared_inputs[0].source_path.resolve()
+        layer_source_pdb = prepared_inputs[0].source_path.resolve()
         if detect_layer_effective and layer_source_pdb.suffix.lower() != ".pdb":
             click.echo("ERROR: --detect-layer requires a PDB input (or --ref-pdb).", err=True)
             sys.exit(2)

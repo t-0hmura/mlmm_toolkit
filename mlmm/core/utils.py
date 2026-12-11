@@ -3411,7 +3411,6 @@ def resolve_ml_layer_assignment(
     protected_inputs: Sequence[Optional[Path]],
     echo_fn=None,
     collision_out_dir: Optional[Path] = None,
-    allow_model_reordering: bool = False,
 ) -> Tuple[Path, Optional[Dict[str, List[int]]]]:
     """Resolve the ML-region model PDB path + layer_info dict.
 
@@ -3462,7 +3461,6 @@ def resolve_ml_layer_assignment(
                 explicit_model_indices, needs_bridge = resolve_model_selection(
                     layer_source_pdb,
                     model_pdb_path,
-                    allow_reordering=allow_model_reordering,
                 )
                 if needs_bridge:
                     model_pdb_path = build_model_pdb_from_indices(

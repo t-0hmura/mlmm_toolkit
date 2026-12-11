@@ -87,22 +87,27 @@ def _derive_charge_from_ligand_charge(
     from mlmm.io.structure_formats import (
         attach_template_metadata,
         coordinate_template_for,
+        is_cif_path,
         restore_pdb_terminal_resnames,
     )
     # Lazy: keep the heavy ``extract`` module out of the import chain until a
     # ligand-charge derivation actually runs (workflow -> workflow edge).
     from mlmm.workflows.extract import (
         compute_charge_summary,
+        load_structure,
         log_charge_summary,
     )
 
-    parser = BioPDB.PDBParser(QUIET=True)
-    complex_struct = parser.get_structure("complex", str(pdb_path))
-    template = coordinate_template_for(pdb_path)
-    if template is not None:
-        attach_template_metadata(complex_struct, template)
+    if is_cif_path(pdb_path):
+        complex_struct = load_structure(str(pdb_path), "complex")
     else:
-        restore_pdb_terminal_resnames(complex_struct, pdb_path)
+        parser = BioPDB.PDBParser(QUIET=True)
+        complex_struct = parser.get_structure("complex", str(pdb_path))
+        template = coordinate_template_for(pdb_path)
+        if template is not None:
+            attach_template_metadata(complex_struct, template)
+        else:
+            restore_pdb_terminal_resnames(complex_struct, pdb_path)
     residues = list(complex_struct.get_residues())
     all_residue_ids = {res.get_full_id() for res in residues}
     if select_bfactor_layer:
