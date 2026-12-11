@@ -2390,7 +2390,7 @@ def test_altloc_keeps_ordered_occurrences_of_repeated_ligand_atom_names(
     source = tmp_path / "repeated.pdb"
     output = tmp_path / "fixed.pdb"
     labels = "AABB" if layout == "labelled" else "     AB"
-    expected = [1, 2] if layout == "labelled" else [2, 3, 4, 5, 6]
+    expected = [1, 2] if layout == "labelled" else [1, 2, 3, 4, 5, 6]
     source.write_text("".join(
         _audit_pdb_atom(serial, " C  ", "LIG", "A", 200, (serial, 0, 0), "C",
                         altloc=label, occupancy=.4 if label == "B" else .6)
@@ -2658,3 +2658,109 @@ def test_extract_writes_wrapped_water_insertion_code(tmp_path):
     waters = [line for line in output.read_text().splitlines()
               if line.startswith(("ATOM  ", "HETATM")) and line[17:20] == "SOL"]
     assert [line[21:27] for line in waters] == ["W   1 ", "W   1A"]
+
+
+def test_altloc_keeps_calcium_at_same_position_as_protein(tmp_path):
+    from mlmm.io.pdb_fix import clean_pdb_file
+    from mlmm.io.structure_formats import read_pdb_atom_sites
+    from mlmm.workflows.extract import extract_api
+
+    source = tmp_path / "calcium.pdb"
+    source.write_text("".join([
+        _audit_pdb_atom(1, " N  ", "GLU", " ", 5, (0, 0, 0), "N", record="ATOM"),
+        _audit_pdb_atom(2, " CA ", "GLU", " ", 5, (1.4, 0, 0), "C", record="ATOM"),
+        _audit_pdb_atom(3, " C  ", "GLU", " ", 5, (2, 1.4, 0), "C", record="ATOM"),
+        _audit_pdb_atom(4, " CB ", "GLU", " ", 5, (2, -1, 0), "C", altloc="A", occupancy=.6, record="ATOM"),
+        _audit_pdb_atom(5, " CB ", "GLU", " ", 5, (2, -1, .3), "C", altloc="B", occupancy=.4, record="ATOM"),
+        _audit_pdb_atom(6, "CA  ", "CA", " ", 5, (4, -1, 0), "Ca"),
+        _audit_pdb_atom(7, " C1 ", "LIG", " ", 1, (5, -1, 0), "C"),
+    ]) + "END\n")
+    cleaned = tmp_path / "fixed.pdb"
+    clean_pdb_file(source, cleaned)
+    for path in (source, cleaned):
+        records, _ = read_pdb_atom_sites(path)
+        assert [(r.group_pdb, r.resname, r.element) for r in records if r.element == "Ca"] == [
+            ("HETATM", "CA", "Ca"),
+        ]
+    summary = extract_api([str(source)], "LIG", [str(tmp_path / "model.pdb")], radius=8)["charge_summary"]
+    assert (summary["ion_total_charge"], summary["total_charge"]) == (2, 1)
+
+
+def test_typed_altloc_coheres_interleaved_residue_variants(tmp_path):
+    from mlmm.io.pdb_fix import clean_pdb_file
+    from mlmm.io.structure_formats import read_mmcif_atom_sites, read_pdb_atom_sites
+
+    rows = [
+        ("ATOM", "N", "N", "CYS", ".", 1),
+        ("ATOM", "C", "CA", "CYS", ".", 1),
+        ("ATOM", "C", "C", "CYS", ".", 1),
+        ("ATOM", "C", "CB", "CYS", "A", .6),
+        ("HETATM", "C", "CB", "CSO", "B", .4),
+        ("ATOM", "S", "SG", "CYS", "A", .6),
+        ("HETATM", "S", "SG", "CSO", "B", .4),
+        ("HETATM", "O", "OD", "CSO", "B", .4),
+    ]
+    pdb = tmp_path / "interleaved.pdb"
+    pdb.write_text("".join(
+        _audit_pdb_atom(i, f" {name:<3}", rn, "A", 10, (i, 0, 0), element,
+                        altloc=" " if label == "." else label, occupancy=occ, record=group)
+        for i, (group, element, name, rn, label, occ) in enumerate(rows, 1)
+    ) + "END\n")
+    cif = tmp_path / "interleaved.cif"
+    fields = ("group_PDB type_symbol label_atom_id label_comp_id label_asym_id label_seq_id "
+              "label_alt_id auth_asym_id auth_seq_id Cartn_x Cartn_y Cartn_z occupancy")
+    cif.write_text(
+        "data_interleaved\nloop_\n" + "".join(f"_atom_site.{field}\n" for field in fields.split())
+        + "".join(f"{group} {element} {name} {rn} A 1 {label} A 10 {i} 0 0 {occ}\n"
+                  for i, (group, element, name, rn, label, occ) in enumerate(rows, 1))
+    )
+    cleaned = tmp_path / "fixed.pdb"
+    clean_pdb_file(pdb, cleaned)
+    expected = [("CYS", name, x) for name, x in zip(("N", "CA", "C", "CB", "SG"), (1, 2, 3, 4, 6))]
+    for records in (read_pdb_atom_sites(cleaned)[0], read_pdb_atom_sites(pdb)[0], read_mmcif_atom_sites(cif)):
+        assert [(r.resname, r.atom_name, r.x) for r in records] == expected
+
+
+def test_fix_altloc_rejects_shifted_columns_before_writing(tmp_path):
+    from click.testing import CliRunner
+    from mlmm.cli import cli as root_cli
+
+    source = tmp_path / "shifted.pdb"
+    original = "".join(
+        _audit_pdb_atom(serial, f" {name:<3}", "VAL", "A", 1, (i, 0, 0), name[0], record="ATOM")
+        for i, (serial, name) in enumerate(zip(range(99998, 100003), ("N", "CA", "CB", "CG1", "CG2")))
+    ) + "END\n"
+    source.write_text(original)
+    output = tmp_path / "fixed.pdb"
+    result = CliRunner().invoke(root_cli, ["fix-altloc", "-i", str(source), "-o", str(output)])
+    assert result.exit_code == 2, (result.output, result.exception)
+    assert "PDB with shifted columns" in result.output
+    assert not output.exists()
+    assert source.read_text() == original
+
+
+@pytest.mark.parametrize("layout", ["plain", "altloc", "multimodel"])
+def test_prepare_pdb_replaces_invalid_utf8_without_changing_coordinates(tmp_path, layout):
+    from mlmm.core.utils import prepare_input_structure
+
+    source = tmp_path / "latin.pdb"
+    atom = _audit_pdb_atom(1, " CA ", "ALA", "A", 3, (1.25, 2.5, 3.75), "C", record="ATOM")
+    header = b"REMARK   1 SOURCE: \xc5NGSTROM\r\n"
+    if layout == "altloc":
+        coordinates = atom[:16] + "A" + atom[17:]
+    elif layout == "multimodel":
+        coordinates = f"MODEL        1\n{atom}ENDMDL\nMODEL        2\n{atom}ENDMDL\n"
+    else:
+        coordinates = atom
+    original = header + coordinates.encode("ascii") + b"END\n"
+    source.write_bytes(original)
+    with prepare_input_structure(source) as prepared:
+        assert prepared.display_path == source
+        assert prepared.geom_path == prepared.source_path
+        copy = prepared.source_path
+        assert copy != source
+        result = copy.read_bytes().decode("utf-8")
+        assert "\ufffdNGSTROM" in result
+        assert [line + "\n" for line in result.splitlines() if line.startswith("ATOM  ")] == [atom]
+    assert source.read_bytes() == original
+    assert not copy.exists()

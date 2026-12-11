@@ -93,12 +93,10 @@ def residue_altloc_aliases(
         if not assigned or len(assigned) != sum(map(len, labels)):
             continue
         if not all(labels):
-            # A shared-only group belongs to the variant only if the two
-            # groups have an atom in common.
-            if len(groups) != 2:
-                continue
-            (_, left_names), (_, right_names) = groups.values()
-            if not left_names & right_names:
+            # A blank group can share a polymer backbone with a labelled
+            # variant. A coincident atom name alone does not identify it.
+            backbone = {"N", "CA", "C"}
+            if len(groups) != 2 or not all(backbone <= names for _, names in groups.values()):
                 continue
         first, *others = groups
         aliases.update((group, first) for group in others)
