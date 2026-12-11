@@ -4467,9 +4467,9 @@ def _configure_all_help_visibility(command: click.Command) -> None:
     "-c", "--center", "center_spec",
     type=str, required=False, default=None,
     help=("Extraction centers (normally substrate + catalytic residues): "
-          "a PDB path, a residue-ID list like '123,124' or 'A:123,B:456' "
-          "(insertion codes OK: '123A' / 'A:123A'), "
-          "or a residue-name list like 'GPP,MMT'. Each match starts radius expansion. "
+          "a PDB/mmCIF path or a list mixing residue numbers and names, such as 'SAM,A:123'. "
+          "A number without an insertion code matches only residues with a blank insertion code. "
+          "Each match starts radius expansion. "
           "When omitted, extraction is skipped and full structures are used directly.")
 )
 @click.option(

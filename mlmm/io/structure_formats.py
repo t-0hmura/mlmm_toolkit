@@ -25,10 +25,12 @@ from mlmm.io.altloc import (
     occupancy_choice_key,
     parsed_occupancy,
 )
-from mlmm.core.residue_data import TERMINAL_RESNAME_BASE
+from mlmm.core.residue_data import C_TERMINAL_RESNAMES, N_TERMINAL_RESNAMES, TERMINAL_RESNAME_BASE
 
 
 logger = logging.getLogger(__name__)
+
+_FOUR_CHAR_RESNAMES = N_TERMINAL_RESNAMES | C_TERMINAL_RESNAMES
 
 CIF_SUFFIXES = frozenset({".cif", ".mmcif"})
 _CHAIN_IDS = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789"
@@ -475,7 +477,7 @@ def read_pdb_atom_sites(
             altloc = line[16 + offset : 17 + offset].strip()
             # Amber terminal names (NPRO) may fill columns 18-21.
             resname = line[17 + offset : 21 + offset].strip()
-            if resname not in TERMINAL_RESNAME_BASE:
+            if resname.upper() not in _FOUR_CHAR_RESNAMES:
                 resname = line[17 + offset : 20 + offset].strip()
             chain = line[21 + offset : 22 + offset].strip()
 
@@ -620,6 +622,15 @@ def pdb_model_count(path: Path | str) -> int:
     return count
 
 
+def _biopython_pdb_residue_id(record: AtomSiteRecord) -> tuple[str, str, str, str]:
+    """Return the identity used by Bio.PDB before internal normalization."""
+    hetflag = " "
+    if record.group_pdb == "HETATM":
+        resname = record.resname[:3]
+        hetflag = "W" if resname in {"HOH", "WAT"} else f"H_{resname}"
+    return record.chain_id, hetflag, record.resseq, record.icode
+
+
 def pdb_requires_normalization(
     path: Path | str, *, preserve_duplicate_names: bool = False
 ) -> bool:
@@ -636,6 +647,12 @@ def pdb_requires_normalization(
         raise
     nres = len(dict.fromkeys(record.residue_key for record in records))
     if preserve_duplicate_names:
+        bio_to_input = {}
+        for record in records:
+            bio_id = _biopython_pdb_residue_id(record)
+            previous = bio_to_input.setdefault(bio_id, record.residue_key)
+            if previous != record.residue_key:
+                return True
         atom_keys = {(record.residue_key, record.atom_name.strip()) for record in records}
         if len(atom_keys) < len(records):
             return True
@@ -693,7 +710,21 @@ def _base36_name(value: int) -> str:
     return "".join(reversed(chars))
 
 
-def _internal_atom_names(records: Sequence[AtomSiteRecord]) -> list[str]:
+def _residue_occurrence_indices(records: Sequence[AtomSiteRecord]) -> list[int]:
+    indices: list[int] = []
+    previous_key: Optional[tuple[str, str, str, str]] = None
+    index = -1
+    for record in records:
+        if record.residue_key != previous_key:
+            index += 1
+            previous_key = record.residue_key
+        indices.append(index)
+    return indices
+
+
+def _internal_atom_names(
+    records: Sequence[AtomSiteRecord], occurrence_indices: Sequence[int]
+) -> list[str]:
     """Return PDB-safe names that are unique within every internal residue.
 
     mmCIF permits atom identifiers that become non-unique after conversion to
@@ -707,15 +738,14 @@ def _internal_atom_names(records: Sequence[AtomSiteRecord]) -> list[str]:
         (record.atom_name.strip() or record.element.strip() or "X")[:4]
         for record in records
     ]
-    reserved: dict[tuple[str, str, str, str], set[str]] = {}
-    for record, candidate in zip(records, candidates):
-        reserved.setdefault(record.residue_key, set()).add(candidate)
+    reserved: dict[int, set[str]] = {}
+    for key, candidate in zip(occurrence_indices, candidates):
+        reserved.setdefault(key, set()).add(candidate)
 
-    used: dict[tuple[str, str, str, str], set[str]] = {}
-    counters: dict[tuple[str, str, str, str], int] = {}
+    used: dict[int, set[str]] = {}
+    counters: dict[int, int] = {}
     names: list[str] = []
-    for record, candidate in zip(records, candidates):
-        key = record.residue_key
+    for candidate, key in zip(candidates, occurrence_indices):
         residue_used = used.setdefault(key, set())
         if candidate not in residue_used:
             name = candidate
@@ -762,23 +792,27 @@ def write_internal_pdb(records: Sequence[AtomSiteRecord], path: Path | str) -> N
     """Write records using safe one-character chains and four-digit residue IDs."""
 
     path = Path(path)
-    residue_keys = [key for key, _ in groupby(record.residue_key for record in records)]
-    residue_count = len(residue_keys)
+    occurrence_indices = _residue_occurrence_indices(records)
+    residue_count = occurrence_indices[-1] + 1 if occurrence_indices else 0
     if residue_count > _MAX_RESIDUES:
         raise ValueError(
             f"Structure has {residue_count} residues; internal PDB bridge supports "
             f"at most {_MAX_RESIDUES:,}."
         )
-    residue_ids = iter(_bridge_residue_ids(residue_keys))
+    residue_keys = [
+        record.residue_key
+        for index, (record, occurrence) in enumerate(zip(records, occurrence_indices))
+        if index == 0 or occurrence != occurrence_indices[index - 1]
+    ]
+    residue_ids = list(_bridge_residue_ids(residue_keys))
 
-    internal_atom_names = _internal_atom_names(records)
+    internal_atom_names = _internal_atom_names(records, occurrence_indices)
     lines: list[str] = []
     previous_chain: Optional[str] = None
-    previous_key = None
-    for index, (record, internal_atom_name) in enumerate(zip(records, internal_atom_names)):
-        if record.residue_key != previous_key:
-            chain, resseq = next(residue_ids)
-            previous_key = record.residue_key
+    for index, (record, internal_atom_name, occurrence) in enumerate(
+        zip(records, internal_atom_names, occurrence_indices)
+    ):
+        chain, resseq = residue_ids[occurrence]
         if previous_chain is not None and chain != previous_chain:
             lines.append("TER\n")
         previous_chain = chain
@@ -865,7 +899,7 @@ def attach_template_metadata(structure: Any, template: CoordinateTemplate) -> No
             f"Internal PDB atom count ({len(atoms)}) does not match retained template "
             f"({template.natoms}) from {template.source_path}."
         )
-    expected_names = _internal_atom_names(template.records)
+    expected_names = _internal_atom_names(template.records, _residue_occurrence_indices(template.records))
     for index, (atom, record, expected_name) in enumerate(
         zip(atoms, template.records, expected_names), start=1
     ):
@@ -892,13 +926,14 @@ def attach_template_metadata(structure: Any, template: CoordinateTemplate) -> No
         residue.xtra.setdefault("mlmm_auth_resseq", record.resseq)
         residue.xtra.setdefault("mlmm_auth_icode", record.icode)
         residue.xtra.setdefault("mlmm_auth_resname", record.resname)
+    # Pair repeated author IDs by file order, independent of PDB segment IDs.
     occurrences: dict[tuple[str, ...], int] = {}
     for residue in structure.get_residues():
         key = (residue.id[0], *residue_auth_identity(residue))
-        count = occurrences.get(key, 0)
-        if count:
-            residue.xtra["auth_residue_occurrence"] = count
-        occurrences[key] = count + 1
+        occurrence = occurrences.get(key, 0)
+        if occurrence:
+            residue.xtra["auth_residue_occurrence"] = occurrence
+        occurrences[key] = occurrence + 1
 
 
 def residue_auth_identity(residue: Any) -> tuple[str, str, str, str]:
@@ -923,8 +958,8 @@ def residue_auth_number(residue: Any) -> int | str:
 def standard_resname(residue: Any) -> str:
     """Return the residue name used for chemistry; Amber terminal names read as the standard residue."""
 
-    auth = str(residue.xtra.get("mlmm_auth_resname", "")).upper()
-    return TERMINAL_RESNAME_BASE.get(auth, residue.get_resname())
+    auth = str(residue.xtra.get("mlmm_auth_resname", residue.get_resname())).strip().upper()
+    return TERMINAL_RESNAME_BASE.get(auth, auth)
 
 
 def restore_pdb_terminal_resnames(structure: Any, pdb_path: Path | str) -> None:
@@ -939,7 +974,7 @@ def restore_pdb_terminal_resnames(structure: Any, pdb_path: Path | str) -> None:
             if not line.startswith(("ATOM  ", "HETATM")):
                 continue
             name = line[17:21].strip()
-            if name not in TERMINAL_RESNAME_BASE:
+            if name.upper() not in _FOUR_CHAR_RESNAMES:
                 continue
             try:
                 names[(line[21:22] or " ", int(line[22:26]), line[26:27] or " ")] = name
@@ -1336,8 +1371,14 @@ def register_output_template_and_write_cif(
 
     pdb_path = Path(pdb_path)
     out_cif = pdb_path.with_suffix(".cif")
-    if template is None:
+    if template is None or not template.records:
         unregister_coordinate_template(pdb_path)
+        if pdb_path == out_cif and pdb_path.is_file():
+            with pdb_path.open(encoding="utf-8", errors="replace") as handle:
+                has_atoms = any(line.startswith(("ATOM", "HETATM")) for line in handle)
+            if not has_atoms:
+                pdb_path.write_text("data_mlmm\n#\n", encoding="utf-8")
+                return None
         out_cif.unlink(missing_ok=True)
         return None
     try:
