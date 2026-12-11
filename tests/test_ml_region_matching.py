@@ -147,6 +147,7 @@ def test_manual_links_use_author_identifiers(structures, tmp_path):
 
 
 def test_dft_pdb_companions_keep_input_residue_number(structures, tmp_path, monkeypatch):
+    pytest.importorskip("pyscf")
     import pyscf.gto
 
     pdb, _, model, parm = structures
