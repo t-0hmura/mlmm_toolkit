@@ -6,6 +6,27 @@ The format follows [Keep a Changelog](https://keepachangelog.com/).
 
 ## [Unreleased]
 
+## [0.9.2] — 2026-12-12
+
+### Fixed
+
+- Previously, a PDB with several MODELs was read with the atoms of every model, so `sp`, `opt` and the other commands stopped (for example, "model_pdb atom ... matches 2 input atoms"). The first model is now used, with a warning.
+- Previously, `path-search` with an altLoc `--ref-pdb` and `--model-indices` silently selected the atoms one position off after the altLoc atom. The indices now select the intended atoms.
+- Previously, `--model-pdb` failed for a pocket that `extract` wrote from an input with recurring chains (such as 1NEY) or repeated residue numbers, for the PDB or mmCIF that `extract` writes for mmCIF input, and for residue numbers of 10000 or more; `all -c` stopped at stage 1b when chains recur, and `-l` without `-q` failed with an mmCIF `--model-pdb`. These models are now accepted, and the atoms of `--model-pdb` may be in any order.
+- Previously, `dft` could write renumbered residue numbers to its PDB outputs. They now keep the input's numbers.
+- Previously, PDBs whose atom serials or residue numbers overflow their columns were read as alternate locations, so atoms were dropped or renamed, and `--ref-pdb` failed with an altLoc PDB. These inputs are now read correctly, and `fix-altloc` stops with an error on such a file instead of writing a wrong one.
+- Previously, when the alternate locations of a residue were different residue types (such as CYS and CSO), the atoms of both were kept. Now only the chosen residue is kept.
+- Previously, a PDB with non-UTF-8 bytes in its header stopped `fix-altloc` and the calculation commands. Such PDBs are now read.
+- Previously, `extract` added a link hydrogen only at four fixed atom pairs, so carbons cut elsewhere (in ACE and NME caps, between HETATM residues, in residues such as AIB) were left uncapped. Every cut carbon now gets a link hydrogen.
+- Previously, an ACE kept before a proline lost atoms, `--exclude-backbone` dropped a proline touched only through its ring, deuterium counted as a heteroatom for `--radius-het2het`, and `-r 0` did not turn off the radius expansion. These are fixed, and a GLY added with `--selected-resn` that ends up with no atoms is now warned about.
+- Previously, with several inputs, `extract` could still cut the model at the ring N of a proline that followed another proline. This is now fixed for several inputs too.
+- Previously, the CHARMM terminal names (HT1–HT3, HN1/HN2, OT1/OT2) did not count the terminal charges, the charge of the whole structure (as in `all` without `-c`) missed an OT2 C terminus that `extract` counted, and the methyl hydrogens of ACE, NME and CT3 caps were counted as a charged N terminus. These are now counted correctly.
+- Previously, a HIS, HID or HIE with H on both ring nitrogens was counted as 0 without notice. It is still counted by its name, and a warning now names the residue (use HIP or `-q` for a cationic His).
+- Previously, residues told apart only by segID collided in the charges, `A:SER:60` also selected 60A, `-c 'SAM,A:3'` stopped with an error, and NHYP and mixed-case or long mmCIF residue names were misread. These selections and charges are now correct.
+- Previously, mmCIF chains longer than 9999 residues lost peptide bonds, waters numbered like an altLoc residue were dropped, mmCIF without `auth_seq_id` split ligands into one residue per atom, residue −1000 and six-digit serials were misread, and elements were misread without the element column. These inputs are now read correctly.
+- Previously, `extract -i x.cif -o x.pdb` wrote its `.cif` companion over the input, and `define-layer` could do the same; `-o model.cif` deleted its own output and unrelated `.cif` files, quoted `~` paths failed, a second `-o` for one input was ignored, inputs with the same file name stopped `extract`, and link-hydrogen serials above 99999 overflowed their column. Outputs that would overwrite an input are now rejected, other outputs are kept and numbered apart (`pocket_x_01.pdb`), and two `-o` paths for one input are an error.
+- Previously, the installation guide did not say what to do when the system gcc is too old for C++20, and the hessian_ff build failed. It now gives the check and two remedies.
+
 ## [0.9.1] — 2026-12-11
 
 ### Fixed

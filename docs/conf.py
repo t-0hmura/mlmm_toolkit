@@ -18,7 +18,7 @@ copyright = '2025, Takuto Ohmura'
 author = 'Takuto Ohmura'
 
 # Hardcoded release version (setuptools_scm is unavailable in the docs build env)
-release = '0.9.1'
+release = '0.9.2'
 
 version = release
 
