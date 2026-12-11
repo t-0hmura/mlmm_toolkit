@@ -93,6 +93,8 @@ BACKBONE_ATOMS: Set[str] = {
 }
 # When --exclude-backbone true, remove the full main-chain set:
 BACKBONE_ALL: Set[str] = BACKBONE_ATOMS
+PROLINE_RESNAMES = frozenset({"PRO", "HYP", "DPR"})
+PROLINE_RING_MAIN_CHAIN = {"N", "CA", "HA", "H", "H1", "H2", "H3"}
 
 # --- Residue / ion / water catalog (single source of truth) ---------------
 # The canonical tables live in mlmm.core.residue_data (foundation-tier,
@@ -139,7 +141,7 @@ _MAX_BOUNDARY_BOND_DISTANCE = _BOUNDARY_BOND_SCALE * 2.0 * max(
     help=(
         "Extract an active site model around extraction centers (from PDB/mmCIF or "
         "residue IDs/names), with biochemically aware truncation and optional "
-        "link-H; mmCIF inputs also produce mmCIF outputs."
+        "link-H. For mmCIF input, nonempty models also get mmCIF output."
     ),
     context_settings={
         "help_option_names": ["-h", "--help"],
@@ -172,8 +174,8 @@ _MAX_BOUNDARY_BOND_DISTANCE = _BOUNDARY_BOND_SCALE * 2.0 * max(
     "-o", "--output", "output_pdb",
     type=str, multiple=True, default=(),
     help=(
-        "Output PDB path(s). For mmCIF or oversized-PDB input, a .cif companion with "
-        "the original chain/residue IDs is written automatically. One path creates multi-MODEL "
+        "Output PDB path(s). For mmCIF or oversized-PDB input, nonempty models get a .cif companion "
+        "with the original chain/residue IDs. One path creates multi-MODEL "
         "output; N paths create one output per input."
     ),
 )
@@ -188,7 +190,7 @@ _MAX_BOUNDARY_BOND_DISTANCE = _BOUNDARY_BOND_SCALE * 2.0 * max(
 @click.option(
     "--radius-het2het",
     type=click.FloatRange(min=0.0), default=0, show_default=True,
-    help="Cutoff (Å) for center heteroatom (non-C/H) to neighbor heteroatom proximity. 0 is treated as 0.001 Å (effectively off).",
+    help="Cutoff (Å) for center heteroatom (excluding C, H, and D) to neighbor heteroatom proximity. 0 is treated as 0.001 Å (effectively off).",
 )
 @click.option(
     "--include-h2o/--no-include-h2o",
@@ -200,8 +202,8 @@ _MAX_BOUNDARY_BOND_DISTANCE = _BOUNDARY_BOND_SCALE * 2.0 * max(
     "--exclude-backbone/--no-exclude-backbone",
     default=False, show_default=True,
     help=(
-        "Delete main-chain atoms from amino acids; only the main chain between "
-        "peptide-bonded extraction centers is kept."
+        "Delete main-chain atoms from amino acids. Retain proline rings, ACE caps, and the main chain "
+        "between peptide-bonded extraction centers."
     ),
 )
 @click.option(
@@ -701,6 +703,8 @@ def are_peptide_adjacent(prev_res: PDB.Residue.Residue,
 
 def _is_amino_backbone_atom(atom: PDB.Atom.Atom, *, amino_acids: Mapping[str, int] = AMINO_ACIDS) -> bool:
     res = atom.get_parent()
+    if standard_resname(res) in PROLINE_RESNAMES and atom.get_name() in PROLINE_RING_MAIN_CHAIN:
+        return False
     return (standard_resname(res) in amino_acids) and (atom.get_name() in BACKBONE_ATOMS)
 
 
@@ -752,14 +756,14 @@ def select_residues(complex_struct,
                              (Waters ignored; only relevant when exclude_backbone == False)
     """
     substrate_atoms = [a for lig in substrate_res_list for a in lig]
-    substrate_het = [a for a in substrate_atoms if a.element not in ("C", "H")]
+    substrate_het = [a for a in substrate_atoms if _normalized_element(a) not in ("C", "H")]
     ns = NeighborSearch(list(complex_struct.get_atoms()))
 
     selected_ids: Set[Tuple] = {res.get_full_id() for res in substrate_res_list}
     backbone_contact_ids: Set[Tuple] = set()
 
     # standard radius: any atom within r_as (with backbone filter when exclude_backbone==True)
-    for atom in substrate_atoms:
+    for atom in substrate_atoms if r_as != 0.0 else ():
         for neigh in ns.search(atom.get_coord(), r_as):
             if exclude_backbone and _is_amino_backbone_atom(neigh, amino_acids=amino_acids):
                 continue  # require non-backbone atom for amino-acid residues
@@ -774,9 +778,10 @@ def select_residues(complex_struct,
             )
 
     # hetero-hetero radius: both sides non-C/H (and non-backbone filter for amino acids when exclude_backbone==True)
+    het_cutoff = 0.001 if r_het == 0.0 else r_het
     for atom in substrate_het:
-        for neigh in ns.search(atom.get_coord(), r_het):
-            if neigh.element in ("C", "H"):
+        for neigh in ns.search(atom.get_coord(), het_cutoff):
+            if _normalized_element(neigh) in ("C", "H"):
                 continue
             if exclude_backbone and _is_amino_backbone_atom(neigh, amino_acids=amino_acids):
                 continue
@@ -808,60 +813,34 @@ def _atom_boundary_label(atom: PDB.Atom.Atom) -> str:
     return f"{_residue_label(atom.get_parent())}:{atom.get_name()}"
 
 
-def _find_uncapped_boundary_cuts(
-    structure,
-    selected_ids: Set[Tuple],
-    skip_map: Dict[Tuple, Set[str]],
-) -> List[Tuple[str, str, float]]:
-    """Find inferred covalent bonds crossing the output boundary at no link-H position.
-
-    Cuts at the link-H positions of ``_compute_linkH_defs`` are not reported, with or
-    without --add-linkh. Returns (kept atom, removed atom, distance) tuples.
-    """
-
-    atoms = list(structure.get_atoms())
+def _boundary_bonds(atoms, selected_ids: Set[Tuple], skip_map: Dict[Tuple, Set[str]]):
+    """Yield inferred covalent bonds between a kept and a removed atom."""
     kept = {
-        id(atom): (
-            atom.get_parent().get_full_id() in selected_ids
-            and atom.get_name()
-            not in skip_map.get(atom.get_parent().get_full_id(), set())
-        )
-        for atom in atoms
+        id(atom) for atom in atoms
+        if atom.get_parent().get_full_id() in selected_ids
+        and atom.get_name() not in skip_map.get(atom.get_parent().get_full_id(), set())
     }
-    if not any(kept.values()) or all(kept.values()):
-        return []
+    if not kept or len(kept) == len(atoms):
+        return
 
-    cap_cuts = {target for target, _ in _compute_linkH_defs(structure, selected_ids, skip_map)}
     search = NeighborSearch(atoms)
-    cuts: Dict[Tuple[str, str], Tuple[str, str, float]] = {}
     for atom in atoms:
-        if not kept[id(atom)]:
+        if id(atom) not in kept:
             continue
-        elem_a = _normalized_element(atom)
-        if elem_a not in _COVALENT_NONMETALS:
+        element = _normalized_element(atom)
+        radius = _COVALENT_RADII_ANG.get(element)
+        if radius is None or element not in _COVALENT_NONMETALS:
             continue
-        residue = atom.get_parent()
         for other in search.search(atom.get_coord(), _MAX_BOUNDARY_BOND_DISTANCE):
-            if other is atom or kept[id(other)]:
+            if id(other) in kept:
                 continue
-            elem_b = _normalized_element(other)
-            if elem_b not in _COVALENT_NONMETALS:
-                continue
-            radius_a = _COVALENT_RADII_ANG.get(elem_a)
-            radius_b = _COVALENT_RADII_ANG.get(elem_b)
-            if radius_a is None or radius_b is None:
+            other_element = _normalized_element(other)
+            other_radius = _COVALENT_RADII_ANG.get(other_element)
+            if other_radius is None or other_element not in _COVALENT_NONMETALS:
                 continue
             distance = float(np.linalg.norm(atom.get_coord() - other.get_coord()))
-            if distance > _BOUNDARY_BOND_SCALE * (radius_a + radius_b):
-                continue
-            if other.get_parent() is residue and (
-                _residue_key_from_res(residue),
-                f"{atom.get_name()}-{other.get_name()}",
-            ) in cap_cuts:
-                continue
-            labels = (_atom_boundary_label(atom), _atom_boundary_label(other))
-            cuts.setdefault(labels, (labels[0], labels[1], distance))
-    return [cuts[key] for key in sorted(cuts)]
+            if distance <= _BOUNDARY_BOND_SCALE * (radius + other_radius):
+                yield atom, other, distance
 
 
 def _warn_uncapped_boundary_cuts(cuts: Sequence[Tuple[str, str, float]]) -> None:
@@ -920,6 +899,22 @@ def _report_truncated_centers(structure, center_ids: Set[Tuple],
 
 
 
+def _report_emptied_forced(structure, forced_ids: Set[Tuple], center_ids: Set[Tuple],
+                           skip_map: Dict[Tuple, Set[str]]) -> None:
+    """Name forced residues that lost every atom during truncation."""
+    emptied = []
+    for fid in _sorted_fids_by_file_order(structure, forced_ids - center_ids):
+        residue = structure[fid[1]][fid[2]].child_dict[fid[3]]
+        if {atom.get_name() for atom in residue} <= skip_map.get(fid, set()):
+            emptied.append(_residue_label(residue))
+    if emptied:
+        _echo_warning(
+            "[extract] --selected-resn residue(s) %s keep no atoms after main-chain truncation; "
+            "add a peptide-bonded neighbor to --selected-resn to keep the main chain.",
+            ", ".join(emptied),
+        )
+
+
 def augment_disulfides(structure, selected_ids: Set[Tuple],
                        cutoff: float = DISULFIDE_CUTOFF):
     """
@@ -960,7 +955,7 @@ def augment_proline_prev_neighbor(structure, selected_ids: Set[Tuple], *, amino_
         fid = pending.pop()
         model_id, chain_id, res_id = fid[1], fid[2], fid[3]
         res: PDB.Residue.Residue = structure[model_id][chain_id].child_dict[res_id]
-        if standard_resname(res) not in {"PRO", "HYP"}:
+        if standard_resname(res) not in PROLINE_RESNAMES:
             continue
         chain = structure[model_id][chain_id]
         residues: List[PDB.Residue.Residue] = list(chain.get_residues())
@@ -1032,7 +1027,7 @@ def _proline_terminal_ncaps(structure, selected_ids: Set[Tuple], *, amino_acids:
     """Selected PRO/HYP at a true N-terminus; they always keep the ring N and its H."""
     pro_ids = {
         fid for fid in selected_ids
-        if standard_resname(structure[fid[1]][fid[2]].child_dict[fid[3]]) in {"PRO", "HYP"}
+        if standard_resname(structure[fid[1]][fid[2]].child_dict[fid[3]]) in PROLINE_RESNAMES
     }
     return _center_terminal_caps(structure, pro_ids, amino_acids=amino_acids)[0]
 
@@ -1184,15 +1179,16 @@ def mark_atoms_to_skip(structure, selected_ids: Set[Tuple], center_ids: Set[Tupl
             c_res = chain_obj.child_dict[c_id[3]]
 
             # N-terminal cap deletion (only for amino acids; skip if PRO/HYP or explicitly kept)
-            if (standard_resname(n_res) in amino_acids) and (standard_resname(n_res) not in {"PRO", "HYP"}) and (n_id not in keep_ncap_ids):
+            if (standard_resname(n_res) in amino_acids) and (standard_resname(n_res) not in PROLINE_RESNAMES) and (n_id not in keep_ncap_ids):
                 add(n_id, {"N", "H", "H1", "H2", "H3", "HN"})
-            # C-terminal cap deletion (only for amino acids; skip if explicitly kept)
-            if (standard_resname(c_res) in amino_acids) and (c_id not in keep_ccap_ids):
+            # The carbonyl is part of the ACE cap itself.
+            if (standard_resname(c_res) in amino_acids and standard_resname(c_res) != "ACE"
+                    and c_id not in keep_ccap_ids):
                 add(c_id, {"C", "O", "OXT"})
 
             # Isolated stretch – remove CA/HA* (only for amino acids; except PRO/HYP
             # and residues that keep a terminal group on CA)
-            if single and (standard_resname(n_res) in amino_acids) and (standard_resname(n_res) not in {"PRO", "HYP"}) \
+            if single and (standard_resname(n_res) in amino_acids) and (standard_resname(n_res) not in PROLINE_RESNAMES) \
                     and (n_id not in keep_ncap_ids) and (n_id not in keep_ccap_ids):
                 add(n_id, {"CA", "HA", "HA2", "HA3"})
 
@@ -1206,9 +1202,9 @@ def mark_atoms_to_skip(structure, selected_ids: Set[Tuple], center_ids: Set[Tupl
             res = structure[fid[1]][fid[2]].child_dict[fid[3]]
             if standard_resname(res) in WATER_RES:
                 continue
-            if standard_resname(res) in amino_acids:
-                if standard_resname(res) in {"PRO", "HYP"}:
-                    to_remove = BACKBONE_ALL - {"N", "CA", "HA", "H", "H1", "H2", "H3"}
+            if standard_resname(res) in amino_acids and standard_resname(res) != "ACE":
+                if standard_resname(res) in PROLINE_RESNAMES:
+                    to_remove = BACKBONE_ALL - PROLINE_RING_MAIN_CHAIN
                 else:
                     to_remove = BACKBONE_ALL
                 skip.setdefault(fid, set()).update(to_remove)
@@ -1216,7 +1212,7 @@ def mark_atoms_to_skip(structure, selected_ids: Set[Tuple], center_ids: Set[Tupl
         # Preserve peptide carbonyl on the N-side neighbor of PRO/HYP
         for fid in _sorted_fids_by_file_order(structure, selected_ids):
             res = structure[fid[1]][fid[2]].child_dict[fid[3]]
-            if standard_resname(res) not in {"PRO", "HYP"}:
+            if standard_resname(res) not in PROLINE_RESNAMES:
                 continue
             chain = structure[fid[1]][fid[2]]
             residues: List[PDB.Residue.Residue] = list(chain.get_residues())
@@ -1244,7 +1240,7 @@ def mark_atoms_to_skip(structure, selected_ids: Set[Tuple], center_ids: Set[Tupl
     # Always keep CA on the N-side neighbor of PRO/HYP (independent of --exclude-backbone)
     for fid in _sorted_fids_by_file_order(structure, selected_ids):
         res = structure[fid[1]][fid[2]].child_dict[fid[3]]
-        if standard_resname(res) not in {"PRO", "HYP"}:
+        if standard_resname(res) not in PROLINE_RESNAMES:
             continue
         chain = structure[fid[1]][fid[2]]
         residues: List[PDB.Residue.Residue] = list(chain.get_residues())
@@ -1311,56 +1307,9 @@ def _atom_removed_by_truncation(res: PDB.Residue.Residue, name: str, skip_set: S
 def compute_linkH_atoms(structure,
                         selected_ids: Set[Tuple],
                         skip_map: Dict[Tuple, Set[str]]) -> List[Tuple[float, float, float]]:
-    """
-    Identify severed bonds created by truncation and compute link‑H coordinates.
-
-    Rules
-    -----
-    * Normal residues: place H along **CB→CA**, **CA→N**, **CA→C** if partner was removed.
-    * PRO/HYP: place H along **CA→C** only.
-    * Parent atom **must be Carbon**; H is placed along (parent → removed_partner) at **1.09 Å**.
-
-    Returns
-    -------
-    list of (x, y, z) coordinates for link‑H atoms
-    """
-    link_coords: List[Tuple[float, float, float]] = []
-
-    for fid in _sorted_fids_by_file_order(structure, selected_ids):
-        model_id, chain_id, res_id = fid[1], fid[2], fid[3]
-        res: PDB.Residue.Residue = structure[model_id][chain_id].child_dict[res_id]
-        if standard_resname(res) in WATER_RES:
-            continue
-        skip_set = skip_map.get(fid, set())
-        resname = standard_resname(res)
-
-        def _add_if_cut(parent_name: str, partner_name: str):
-            if not _atom_present_in_output(res, parent_name, skip_set):
-                return
-            if not _atom_removed_by_truncation(res, partner_name, skip_set):
-                return
-            parent = res[parent_name]
-            partner = res[partner_name]
-            parent_elem = (parent.element or parent.get_name()[0]).upper()
-            if parent_elem != "C":
-                return
-            v = np.array(partner.get_coord(), dtype=float) - np.array(parent.get_coord(), dtype=float)
-            norm = np.linalg.norm(v)
-            if not np.isfinite(norm) or norm < 1e-6:
-                return
-            v /= norm
-            dist = 1.09  # C–H
-            h = np.array(parent.get_coord(), dtype=float) + v * dist
-            link_coords.append((float(h[0]), float(h[1]), float(h[2])))
-
-        if resname in {"PRO", "HYP"}:
-            _add_if_cut("CA", "C")
-        else:
-            _add_if_cut("CB", "CA")
-            _add_if_cut("CA", "N")
-            _add_if_cut("CA", "C")
-
-    return link_coords
+    """Place cap H atoms 1.09 Å along the cut bonds of kept carbons."""
+    coords, _ = _cap_boundaries([structure], [selected_ids], [skip_map])
+    return coords[0]
 
 
 def _max_serial_from_pdb_text(pdb_text: str) -> int:
@@ -1502,7 +1451,7 @@ def _parse_ligand_charge_option(ligand_charge: float | str | Dict[str, float] | 
 def _has_n_terminal_hydrogens(resname: str, atom_names: Set[str]) -> bool:
     """NH3+ has H1-H3; the PRO/HYP ring NH2+ has two of them (Amber: H2, H3)."""
     count = len({"H1", "H2", "H3"} & atom_names)
-    return count >= 2 if resname in {"PRO", "HYP"} else count == 3
+    return count >= 2 if resname in PROLINE_RESNAMES else count == 3
 
 
 def compute_charge_summary(structure,
@@ -1851,53 +1800,74 @@ def _strip_trailing_END(text: str) -> str:
     return out
 
 
-def _compute_linkH_defs(structure,
-                        selected_ids: Set[Tuple],
-                        skip_map: Dict[Tuple, Set[str]]) -> List[Tuple[Tuple[ResidueKey, str], Tuple[float, float, float]]]:
-    """
-    Deterministic list of link‑H definitions and coordinates.
-
-    Returns
-    -------
-    list of ((ResidueKey, cut_type), (x, y, z)), where cut_type ∈ {"CB-CA","CA-N","CA-C"}.
-    Ordering is by residue file order, then by cut_type in the sequence above.
-    """
-    out: List[Tuple[Tuple[ResidueKey, str], Tuple[float, float, float]]] = []
+def _standard_carbon_cuts(structure, selected_ids: Set[Tuple], skip_map: Dict[Tuple, Set[str]]):
+    """Yield the existing named carbon cuts in their original order."""
     for fid in _sorted_fids_by_file_order(structure, selected_ids):
-        res: PDB.Residue.Residue = structure[fid[1]][fid[2]].child_dict[fid[3]]
+        res = structure[fid[1]][fid[2]].child_dict[fid[3]]
         if standard_resname(res) in WATER_RES:
             continue
-        skip_set = skip_map.get(fid, set())
-        key = _residue_key_from_res(res)
-
-        def _maybe(parent_name: str, partner_name: str, cut_type: str):
-            if not _atom_present_in_output(res, parent_name, skip_set):
-                return
-            if not _atom_removed_by_truncation(res, partner_name, skip_set):
-                return
-            parent = res[parent_name]
-            partner = res[partner_name]
-            parent_elem = (parent.element or parent.get_name()[0]).upper()
-            if parent_elem != "C":
-                return
-            v = np.array(partner.get_coord(), dtype=float) - np.array(parent.get_coord(), dtype=float)
-            norm = np.linalg.norm(v)
-            if not np.isfinite(norm) or norm < 1e-6:
-                return
-            v /= norm
-            dist = 1.09
-            h = np.array(parent.get_coord(), dtype=float) + v * dist
-            out.append(((key, cut_type), (float(h[0]), float(h[1]), float(h[2]))))
-
-        if standard_resname(res) in {"PRO", "HYP"}:
-            _maybe("CA", "C", "CA-C")
-        else:
-            _maybe("CB", "CA", "CB-CA")
-            _maybe("CA", "N",  "CA-N")
-            _maybe("CA", "C",  "CA-C")
+        skipped = skip_map.get(fid, set())
+        pairs = (("CA", "C"),) if standard_resname(res) in PROLINE_RESNAMES else (
+            ("CB", "CA"), ("CA", "N"), ("CA", "C"),
+        )
+        for parent, partner in pairs:
+            if (
+                _atom_present_in_output(res, parent, skipped)
+                and _atom_removed_by_truncation(res, partner, skipped)
+                and (res[parent].element or parent[0]).upper() == "C"
+            ):
+                yield res[parent], res[partner]
 
 
-    return out
+def _cap_boundaries(structures, selections, skip_maps):
+    """Return the cap coordinates for each model and the cuts without a cap position."""
+    atoms_per_model = [list(st.get_atoms()) for st in structures]
+    standard_targets = []
+    carbon_targets = set()
+    boundary_cuts = {}
+    for st, atoms, selected, skipped in zip(structures, atoms_per_model, selections, skip_maps):
+        # The multi-input path has already verified that atom order matches across models.
+        indices = {id(atom): i for i, atom in enumerate(atoms)}
+        standard_targets.append([
+            (indices[id(parent)], indices[id(partner)])
+            for parent, partner in _standard_carbon_cuts(st, selected, skipped)
+        ])
+        for parent, partner, distance in _boundary_bonds(atoms, selected, skipped):
+            target = (indices[id(parent)], indices[id(partner)])
+            labels = (_atom_boundary_label(parent), _atom_boundary_label(partner))
+            boundary_cuts.setdefault(target, (*labels, distance))
+            if _normalized_element(parent) == "C" and _normalized_element(partner) != "H":
+                carbon_targets.add(target)
+
+    if any(targets != standard_targets[0] for targets in standard_targets[1:]):
+        raise RuntimeError(
+            "[multi] link-H targets/order differ between models. "
+            "Ensure inputs and options produce identical truncation across models."
+        )
+
+    # Use the same additional cut bonds in each model even if a distance crosses
+    # the bond-detection cutoff in one of them.
+    targets = standard_targets[0] + sorted(carbon_targets - set(standard_targets[0]))
+    coordinates = [[] for _ in structures]
+    for i, j in targets:
+        cap_positions = []
+        for atoms in atoms_per_model:
+            origin = np.asarray(atoms[i].get_coord(), dtype=float)
+            direction = np.asarray(atoms[j].get_coord(), dtype=float) - origin
+            distance = np.linalg.norm(direction)
+            if not np.isfinite(distance) or distance < 1e-6:
+                break
+            cap = origin + direction / distance * 1.09
+            cap_positions.append((float(cap[0]), float(cap[1]), float(cap[2])))
+        if len(cap_positions) == len(structures):
+            for model_coords, cap in zip(coordinates, cap_positions):
+                model_coords.append(cap)
+            boundary_cuts.pop((i, j), None)
+
+    cuts = {}
+    for kept, removed, distance in boundary_cuts.values():
+        cuts.setdefault((kept, removed), (kept, removed, distance))
+    return coordinates, [cuts[key] for key in sorted(cuts)]
 
 
 def extract_multi(args: argparse.Namespace, api=False, *, amino_acids: Mapping[str, int] = AMINO_ACIDS) -> Dict[str, Any]:
@@ -1942,21 +1912,14 @@ def extract_multi(args: argparse.Namespace, api=False, *, amino_acids: Mapping[s
                  len(union_sel_keys), len(union_bb_contact_keys))
 
     # 1a) Force-include residues via --selected-resn (OR across structures)
+    forced_union: Set[ResidueKey] = set()
     if getattr(args, "selected_resn", ""):
-        forced_union: Set[ResidueKey] = set()
         for st in structs:
             forced_res = resolve_substrate_residues(st, args.selected_resn)
             forced_union |= {_residue_key_from_res(r) for r in forced_res}
         if forced_union:
             _echo_info("[extract:multi] Force-include (--selected-resn): +%d residues.", len(forced_union))
             union_sel_keys |= forced_union
-
-    dis_keys_union: Set[ResidueKey] = set()
-    for st in structs:
-        dis_keys_union |= _disulfide_partner_keys(st, union_sel_keys, DISULFIDE_CUTOFF)
-    if dis_keys_union:
-        _echo_info("[extract:multi] Disulfide partner addition (union): +%d residues.", len(dis_keys_union))
-    union_sel_keys |= dis_keys_union
 
     keep_ncap_union: Set[ResidueKey] = set()
     keep_ccap_union: Set[ResidueKey] = set()
@@ -1994,6 +1957,15 @@ def extract_multi(args: argparse.Namespace, api=False, *, amino_acids: Mapping[s
         _echo_info("[extract:multi] PRO/HYP N-side neighbor addition (union): +%d residues.",
                      len(pro_prev_add_union))
     union_sel_keys |= pro_prev_add_union
+
+    # Include partners of cysteines added by the backbone and proline rules.
+    dis_keys_union: Set[ResidueKey] = set()
+    for st in structs:
+        dis_keys_union |= _disulfide_partner_keys(st, union_sel_keys, DISULFIDE_CUTOFF)
+    if dis_keys_union:
+        _echo_info("[extract:multi] Disulfide partner addition (union): +%d residues.", len(dis_keys_union))
+    union_sel_keys |= dis_keys_union
+
     for st in structs:
         keep_ncap_union |= _fids_to_keys(
             st, _proline_terminal_ncaps(st, _keys_to_fids(st, union_sel_keys), amino_acids=amino_acids)
@@ -2034,29 +2006,16 @@ def extract_multi(args: argparse.Namespace, api=False, *, amino_acids: Mapping[s
 
     _report_truncated_centers(structs[0], substrate_idsets_per_struct[0], skip_maps_per_struct[0], amino_acids=amino_acids)
 
-    boundary_cuts: Dict[Tuple[str, str], Tuple[str, str, float]] = {}
-    for st, sel_fids, skip_map in zip(
-        structs, selected_ids_per_struct, skip_maps_per_struct
-    ):
-        for cut in _find_uncapped_boundary_cuts(st, sel_fids, skip_map):
-            boundary_cuts.setdefault((cut[0], cut[1]), cut)
-    uncapped_cuts = [boundary_cuts[key] for key in sorted(boundary_cuts)]
+    _report_emptied_forced(
+        structs[0], _keys_to_fids(structs[0], forced_union),
+        substrate_idsets_per_struct[0], skip_maps_per_struct[0],
+    )
+    link_coords_per_struct, uncapped_cuts = _cap_boundaries(
+        structs, selected_ids_per_struct, skip_maps_per_struct,
+    )
     _warn_uncapped_boundary_cuts(uncapped_cuts)
-
-    # ==== Compute link‑H definitions for each model and ensure identical targets/order ====
-    linkdefs_per_struct: List[List[Tuple[Tuple[ResidueKey, str], Tuple[float, float, float]]]] = []
-    for st, sel_fids, skip_map in zip(structs, selected_ids_per_struct, skip_maps_per_struct):
-        linkdefs = _compute_linkH_defs(st, sel_fids, skip_map)
-        linkdefs_per_struct.append(linkdefs)
-    ref_targets = [ld[0] for ld in linkdefs_per_struct[0]]
-    for i in range(1, len(linkdefs_per_struct)):
-        targets_i = [ld[0] for ld in linkdefs_per_struct[i]]
-        if targets_i != ref_targets:
-            raise RuntimeError(
-                f"[multi] link-H targets/order differ between model #1 and model #{i+1}. "
-                f"Ensure inputs and options produce identical truncation across models."
-            )
-    _echo_info("[extract:multi] link-H targets common across models: %d.", len(ref_targets))
+    n_caps = len(link_coords_per_struct[0])
+    _echo_info("[extract:multi] link-H targets common across models: %d.", n_caps)
 
     # ==== Write outputs ====
     per_file_outputs = (len(args.output_pdb) == len(paths))
@@ -2087,7 +2046,7 @@ def extract_multi(args: argparse.Namespace, api=False, *, amino_acids: Mapping[s
         model_counts.append({"raw_atoms": raw_atoms, "kept_atoms": kept_atoms})
 
         # Append TER + link‑H block (honor --add-linkh)
-        link_coords = [coord for (_, coord) in linkdefs_per_struct[m-1]]
+        link_coords = link_coords_per_struct[m - 1]
         if args.add_linkh and link_coords:
             if not main_text.endswith("\n"):
                 main_text += "\n"
@@ -2166,7 +2125,7 @@ def extract_multi(args: argparse.Namespace, api=False, *, amino_acids: Mapping[s
 
     log_charge_summary("[extract:multi]", charge_summary)
 
-    n_linkh = len(ref_targets) if args.add_linkh and ref_targets else 0
+    n_linkh = n_caps if args.add_linkh else 0
 
     if api:
         return {
@@ -2249,11 +2208,6 @@ def extract(args: argparse.Namespace, api=False) -> Dict[str, Any]:
                     )
         _echo_info("[extract] Modified residues added to amino acid list: %s", _mod_res)
 
-    if args.radius == 0.0:
-        args.radius = 0.001
-    if args.radius_het2het == 0.0:
-        args.radius_het2het = 0.001
-
     # Log extract options
     _echo_info("[extract] Options: radius=%.2f, radius_het2het=%.2f, "
                "include_h2o=%s, exclude_backbone=%s, add_linkh=%s, "
@@ -2293,18 +2247,14 @@ def extract(args: argparse.Namespace, api=False) -> Dict[str, Any]:
         )
 
         # Force-include residues via --selected-resn
+        forced_ids = set()
         if getattr(args, "selected_resn", ""):
             forced_res = resolve_substrate_residues(complex_struct, args.selected_resn)
-            add_n = 0
-            for r in forced_res:
-                fid = r.get_full_id()
-                if fid not in selected_ids:
-                    selected_ids.add(fid)
-                    add_n += 1
+            forced_ids = {r.get_full_id() for r in forced_res}
+            add_n = len(forced_ids - selected_ids)
+            selected_ids |= forced_ids
             if add_n:
                 _echo_info("[extract] Force-include (--selected-resn): +%d residues.", add_n)
-
-        augment_disulfides(complex_struct, selected_ids)
 
         # Terminal groups of centers, then backbone-contact context (if enabled)
         keep_ncap_ids, keep_ccap_ids = _center_terminal_caps(complex_struct, substrate_ids, amino_acids=amino_acids)
@@ -2322,6 +2272,7 @@ def extract(args: argparse.Namespace, api=False) -> Dict[str, Any]:
         # Ensure PRO's N-side neighbor is included (TER-aware)
         augment_proline_prev_neighbor(complex_struct, selected_ids, amino_acids=amino_acids)
         keep_ncap_ids |= _proline_terminal_ncaps(complex_struct, selected_ids, amino_acids=amino_acids)
+        augment_disulfides(complex_struct, selected_ids)
 
         # Atom counts
         raw = sum(len(complex_struct[f[1]][f[2]].child_dict[f[3]]) for f in selected_ids)
@@ -2336,7 +2287,8 @@ def extract(args: argparse.Namespace, api=False) -> Dict[str, Any]:
         )
 
         _report_truncated_centers(complex_struct, substrate_ids, skip_map, amino_acids=amino_acids)
-        uncapped_cuts = _find_uncapped_boundary_cuts(complex_struct, selected_ids, skip_map)
+        _report_emptied_forced(complex_struct, forced_ids, substrate_ids, skip_map)
+        cap_coords, uncapped_cuts = _cap_boundaries([complex_struct], [selected_ids], [skip_map])
         _warn_uncapped_boundary_cuts(uncapped_cuts)
 
         kept_atoms = sum(
@@ -2388,7 +2340,7 @@ def extract(args: argparse.Namespace, api=False) -> Dict[str, Any]:
         link_coords: List[Tuple[float, float, float]] = []
 
         if args.add_linkh:
-            link_coords = compute_linkH_atoms(complex_struct, selected_ids, skip_map)
+            link_coords = cap_coords[0]
             _echo_info("[extract] Link-H to add: %d", len(link_coords))
 
             lines = [ln for ln in main_pdb_text.splitlines() if ln.strip() != "END"]
@@ -2471,14 +2423,14 @@ def extract_api(complex_pdb: List[str],
         Output path(s): one path for multi‑MODEL PDB, or N paths for per‑file outputs.
         If None, defaults to ['pocket.pdb'].
     radius : float
-        Atom–atom cutoff (Å) for inclusion around center atoms.
+        Atom–atom cutoff (Å) for inclusion around center atoms. Zero disables this search.
     radius_het2het : float
-        Independent hetero‑hetero cutoff (Å) for non‑C/H pairs.
+        Independent hetero‑hetero cutoff (Å), excluding C, H, and D.
     include_h2o : bool
         Include waters in the selection.
     exclude_backbone : bool
-        Remove main-chain atoms from amino acids; only the main chain between
-        peptide-bonded extraction centers is kept.
+        Remove main-chain atoms from amino acids. Retain proline rings, ACE caps, and the main chain
+        between peptide-bonded extraction centers.
     add_linkh : bool
         Add link‑H atoms for cut bonds (carbon‑only) and append as HL/LKH HETATM records.
     selected_resn : str

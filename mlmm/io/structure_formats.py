@@ -1290,8 +1290,14 @@ def register_output_template_and_write_cif(
 
     pdb_path = Path(pdb_path)
     out_cif = pdb_path.with_suffix(".cif")
-    if template is None:
+    if template is None or not template.records:
         unregister_coordinate_template(pdb_path)
+        if pdb_path == out_cif and pdb_path.is_file():
+            with pdb_path.open(encoding="utf-8", errors="replace") as handle:
+                has_atoms = any(line.startswith(("ATOM", "HETATM")) for line in handle)
+            if not has_atoms:
+                pdb_path.write_text("data_mlmm\n#\n", encoding="utf-8")
+                return None
         out_cif.unlink(missing_ok=True)
         return None
     try:
