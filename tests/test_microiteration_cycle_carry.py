@@ -1505,7 +1505,7 @@ def test_microiteration_rows_mark_only_the_criteria_the_preset_checks(
     ids=["endpoint", "ts-baker", "ts-plateau"],
 )
 @pytest.mark.parametrize("recheck_passes", [True, False])
-def test_micro_relaxes_to_forces_then_rechecks_full_final_relaxation(
+def test_micro_relaxes_with_all_criteria_then_rechecks_final_relaxation(
     tmp_path, monkeypatch, driver, plateau_candidate, recheck_passes,
 ):
     import torch
@@ -1593,13 +1593,13 @@ def test_micro_relaxes_to_forces_then_rechecks_full_final_relaxation(
         )
 
     assert len(rechecked) == 1
-    assert rechecked[0][3] == pytest.approx(2.03)
+    assert rechecked[0][3] == pytest.approx(2.04)
     assert result["converged"] is (recheck_passes and not plateau_candidate)
     assert result["is_stalled"] is (recheck_passes and plateau_candidate)
     assert result["cycles"] == (1 if recheck_passes else 2)
-    expected = [(True, 2), (False, 3)]
+    expected = [(False, 3), (False, 3)]
     if not recheck_passes:
-        expected += [(True, 2), (True, 2)]
+        expected += [(False, 3), (False, 3)]
     assert attempts == expected
     assert result["micro_cycles"] == sum(count for _, count in expected)
     assert [leaf.cycles for leaf in result["outcome"].micro_attempts] == [

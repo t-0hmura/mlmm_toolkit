@@ -424,7 +424,7 @@ microiter:
 - Available in `opt --opt-mode hess` and every Hessian TS mode (`hess`, `rsirfo`, `rsprfo`, `trim`)
 - Uses L-BFGS to minimize MM-region forces while ML atoms are frozen
 - `micro_thresh` accepts the same presets as `opt.thresh` (gau_loose, gau, gau_tight, etc.); when `null` or omitted, defaults to the same threshold as the macro step
-- Each MM relaxation stops once the max and RMS force criteria of `micro_thresh` are met. When a macro step meets its convergence criteria, the MM region is relaxed with every criterion of `micro_thresh` and the macro criteria are checked again
+- Each MM relaxation stops once every criterion of `micro_thresh` is met. When a macro step meets its convergence criteria, the MM region is relaxed once more and the macro criteria are checked again
 
 ---
 

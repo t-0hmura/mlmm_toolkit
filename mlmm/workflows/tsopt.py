@@ -2940,7 +2940,7 @@ def _run_microiter_tsopt(
 
     Convergence semantics (CHEMISTRY-RULE:3 macro/micro alternation):
       - Macro: full ONIOM gradient and the configured macro convergence tests.
-      - Micro: maximum and RMS MM force thresholds from ``micro_thresh``.
+      - Micro: every convergence criterion of ``micro_thresh``.
       - Terminal candidate: relax MM with the full criteria, then recheck
         the macro candidate at the relaxed geometry.
 
@@ -3024,7 +3024,7 @@ def _run_microiter_tsopt(
     micro_attempts: List[OptimizerOutcome] = []
     micro_cycles_total = 0
 
-    def _relax_micro(*, full_criteria: bool = False) -> Tuple[OptimizerOutcome, int, Optional[str]]:
+    def _relax_micro() -> Tuple[OptimizerOutcome, int, Optional[str]]:
         """Run MM-only L-BFGS, copy the coordinates back, and record the attempt."""
 
         nonlocal micro_cycles_total
@@ -3047,7 +3047,7 @@ def _run_microiter_tsopt(
         micro_lbfgs_args["thresh"] = micro_thresh
         micro_lbfgs_args["out_dir"] = str(out_dir_path)
         micro_lbfgs_args["dump"] = False
-        micro_lbfgs_args.update(micro_convergence_kwargs(full_criteria=full_criteria))
+        micro_lbfgs_args.update(micro_convergence_kwargs())
 
         _micro_opt = LBFGS(micro_geom, **micro_lbfgs_args)
         with contextlib.redirect_stdout(io.StringIO()):
@@ -3066,8 +3066,6 @@ def _run_microiter_tsopt(
             _clear_cuda_cache()
         micro_attempts.append(outcome)
         micro_cycles_total += _micro_steps
-        if outcome.converged is True and not full_criteria:
-            emit("[microiter] MM forces met their criteria.", detail=True)
         return outcome, _micro_steps, detail
 
     try:
@@ -3078,7 +3076,7 @@ def _run_microiter_tsopt(
         latest_micro_stalled = False
         latest_micro_stop_reason = ""
 
-        # Relax MM to the force thresholds before resolving Hessian identity or
+        # Relax MM with every criterion before resolving Hessian identity or
         # constructing the persistent macro optimizer.  Otherwise its first
         # RFO/TRIM step would use curvature from pre-relaxation coordinates.
         if partition.has_micro_active:
@@ -3270,7 +3268,7 @@ def _run_microiter_tsopt(
                 and macro_optimizer.energy_plateau_candidate(conv_info) is not None
             )
             if terminal_candidate and partition.has_micro_active and not macro_optimizer.stop_requested:
-                final_micro, final_micro_steps, micro_stop_detail = _relax_micro(full_criteria=True)
+                final_micro, final_micro_steps, micro_stop_detail = _relax_micro()
                 latest_micro_stalled = final_micro.stalled
                 latest_micro_stop_reason = final_micro.stop_reason or ""
                 if final_micro.converged is not True:

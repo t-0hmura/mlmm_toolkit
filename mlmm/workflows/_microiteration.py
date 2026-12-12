@@ -287,18 +287,15 @@ def micro_relaxation_uses_cuda(mm_calc: Any) -> bool:
     return getattr(backend, "device", None) != "cpu"
 
 
-def micro_convergence_kwargs(*, full_criteria: bool) -> Dict[str, bool | float]:
-    """Set the MM stopping tests for an intermediate or final relaxation."""
-    kwargs: Dict[str, bool | float] = {
+def micro_convergence_kwargs() -> Dict[str, bool | float]:
+    """Set the MM stopping tests: every relaxation uses all criteria of ``micro_thresh``."""
+    return {
         "energy_plateau": False,
-        "baker_energy_convergence": full_criteria,
-        "force_only": not full_criteria,
+        "baker_energy_convergence": True,
+        "force_only": False,
         "max_force_only": False,
         "rms_force_only": False,
     }
-    if not full_criteria:
-        kwargs["overachieve_factor"] = 0.0
-    return kwargs
 
 
 # ---------------------------------------------------------------------------
