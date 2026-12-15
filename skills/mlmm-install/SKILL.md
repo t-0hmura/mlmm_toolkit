@@ -27,7 +27,7 @@ and the checks in [Verify the install](#verify-the-install) pass.
    `cuda129` when it is below 13.0. Do not add a pip `torch` to this env.
    Details are in [CUDA and PyTorch](backends.md#cuda-and-pytorch).
 4. Install mlmm-toolkit and headless Chrome for Plotly image export (PNG, JPEG, SVG, PDF).
-5. Accept the UMA license on Hugging Face and log in ([UMA](backends.md#uma)).
+5. Accept the UMA license on Hugging Face and log in, or set `MLMM_MODEL_DIR` to a shared directory that holds the weights ([UMA](backends.md#uma)).
 6. Add other backends only when needed, after checking the model
    domain and a pilot on the target system. ORB and MACE need their own envs
    ([ORB](backends.md#orb-separate-environment),
@@ -218,7 +218,7 @@ backend's section in [backends.md](backends.md); a CUDA error points to
 | `import torch` fails with `libcudart.so.<N> not found` (N is 13 for `cuda130`, 12 for `cuda129`) | Incomplete or mixed wheel install, or a library-path collision; not by itself evidence against the driver | [CUDA and PyTorch](backends.md#cuda-and-pytorch) |
 | `e3nn` version conflict on `pip install` | UMA and MACE in the same env | Separate env for MACE ([MACE](backends.md#mace-separate-environment)) |
 | `gpu4pyscf` import fails on aarch64 | `gpu4pyscf-cuda13x` is x86_64 only | Build GPU4PySCF from source or run with `--dft-engine cpu` ([DFT](backends.md#dft-pyscf-gpu4pyscf)) |
-| `huggingface_hub.errors.GatedRepoError` on UMA load | License not accepted or not logged in | Accept the license on `facebook/UMA`, run `hf auth login`, confirm with `hf auth whoami` ([UMA](backends.md#uma)) |
+| `huggingface_hub.errors.GatedRepoError` on UMA load | License not accepted or not logged in | Accept the license on `facebook/UMA`, run `hf auth login`, confirm with `hf auth whoami`; or set `MLMM_MODEL_DIR` to a directory that holds the weights ([UMA](backends.md#uma)) |
 | `OSError: libcusolver.so.<N> not found` (N is 12 for `cuda130`, 11 for `cuda129`) | torch's bundled CUDA libraries missing or shadowed by `LD_LIBRARY_PATH` | [CUDA and PyTorch](backends.md#cuda-and-pytorch) |
 | `RuntimeError: CUDA out of memory` during `freq` | Active Hessian exceeds GPU memory | Reduce the active region, keep `return_partial_hessian: true`, and compare `Analytical` with `FiniteDifference` on a pilot ([freq](../mlmm-cli/freq.md)) |
 | `tleap: command not found` | AmberTools missing or not sourced | [ambertools.md](ambertools.md) |

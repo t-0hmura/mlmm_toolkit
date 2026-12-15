@@ -34,7 +34,7 @@ hf auth login
 hf auth login --token '<YOUR_ACCESS_TOKEN>' --add-to-git-credential
 ```
 
-You only need to do this once per machine.
+You only need to do this once per machine. If your site keeps the UMA weights in a shared directory, set `MLMM_MODEL_DIR` to it instead; no login is then needed ({ref}`Weights in a shared directory <backends-shared-model-dir>`).
 
 Check the installation with `mlmm --version`, which prints the installed version.
 
@@ -125,7 +125,7 @@ If you prefer to build the environment piece by piece:
     hf auth login
     ```
 
-    For license requirements and non-interactive login, see the Required section above.
+    For license requirements and non-interactive login, see the Required section above. With the UMA weights in a shared directory, set `MLMM_MODEL_DIR` instead of logging in ({ref}`Weights in a shared directory <backends-shared-model-dir>`).
 
     Refer to the upstream projects for additional details:
 

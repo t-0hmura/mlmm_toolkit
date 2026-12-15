@@ -29,7 +29,7 @@ mlmm opt -i complex.pdb --parm7 real.parm7 --model-pdb ml_region.pdb -q 0 -b aim
 
 | backend | install | model identifier | `--precision` |
 |---------|---------|------------------|------------------|
-| `uma` | `pip install mlmm-toolkit` (`fairchem-core` is a core dependency) + [Hugging Face login](installation.md) | `uma-s-1p2p1` (default) / `uma-s-1p2p1-ft-d4rev` / `uma-s-1p2` / `uma-m-1p1` | `tf32` / `fp32` / `fp64` |
+| `uma` | `pip install mlmm-toolkit` (`fairchem-core` is a core dependency) + [Hugging Face login](installation.md) or {ref}`shared weights <backends-shared-model-dir>` | `uma-s-1p2p1` (default) / `uma-s-1p2p1-ft-d4rev` / `uma-s-1p2` / `uma-m-1p1` | `tf32` / `fp32` / `fp64` |
 | `orb` | separate Python 3.12 env: `pip uninstall fairchem-core && pip install orb-models` (UMA stays in the main env) | `orbmol-v2` (default) / `orb_v3_conservative_omol` (conservative models only, which take the forces from the energy gradient) | `tf32` / `fp32` / `fp64` |
 | `mace` | dedicated env: `pip uninstall fairchem-core && pip install mace-torch` (UMA does not run in this env) | `MACE-OMOL-0` (default) / `MACE-POLAR-1-S` / `-M` / `-L` | `fp32` / `fp64` |
 | `aimnet2` | `pip install "mlmm-toolkit[aimnet]"` | `aimnet2` (default) / `aimnet2-2025` / `aimnet2-nse` / `aimnet2-pd` | `fp32` only |
@@ -63,6 +63,57 @@ The run prints the backend and model it loads, for example
 `[backend] Preparing MLIP model (UMA / UMA-S-1.2.1 (OMol))...`, and the
 [JSON output](json-output.md#common-envelope) records them as `mlip_backend`,
 `mlip_model`, and `mlip_precision`.
+
+(backends-shared-model-dir)=
+### Weights in a shared directory (`MLMM_MODEL_DIR`)
+
+Each backend downloads its weights to the user's cache on first use, and UMA
+needs a Hugging Face login for that. When the weights are already in a shared
+directory, set `MLMM_MODEL_DIR` to it; every user then loads them from there,
+with no download and no login:
+
+```bash
+export MLMM_MODEL_DIR=/shared/mlip-weights
+```
+
+For a model of backend `uma`, `orb`, `mace` or `aimnet2`, mlmm looks for
+`$MLMM_MODEL_DIR/<backend>/<file>` and then `$MLMM_MODEL_DIR/<file>`, where
+`<file>` is the name the backend downloads (the end of its download URL).
+`MLMM_MODEL_DIR` may list several directories separated by `:`; the first one
+that has the file is used. A model whose file is in none of them is downloaded
+as before, and a listed directory that does not exist is reported and skipped.
+For example:
+
+```text
+/shared/mlip-weights/
+├── uma/uma-s-1p2p1.pt
+├── uma/references/iso_atom_elem_refs.yaml
+├── uma/references/form_elem_refs.yaml
+├── orb/orbmol-v2-teqabfhg-20260523.ckpt
+├── mace/MACE-omol-0-extra-large-1024.model
+└── aimnet2/aimnet2_wb97m_d3_0.pt
+```
+
+| backend | file names | where to download them |
+|---------|------------|------------------------|
+| `uma` | as in `checkpoints/` (`uma-s-1p2p1.pt`, `uma-m-1p1.pt`, …) | <https://huggingface.co/facebook/UMA> (license acceptance and login) |
+| `orb` | the end of the `weights_path` URL of the orb-models loader (`orbmol-v2-teqabfhg-20260523.ckpt`, `orb-v3-conservative-omol-20250820.ckpt`) | `https://orbitalmaterials-public-models.s3.us-west-1.amazonaws.com/forcefields/<file>` |
+| `mace` | `MACE-omol-0-extra-large-1024.model`, `MACE-POLAR-1-S.model` / `-M` / `-L`, `MACE-OFF23_small.model` / `_medium` / `_large` | <https://github.com/ACEsuit/mace-foundations/releases> (MACE-OFF23: <https://github.com/ACEsuit/mace-off>) |
+| `aimnet2` | `aimnet2_wb97m_d3_0.pt` (`aimnet2`), `aimnet2_2025_b973c_d3_0.pt` (`aimnet2-2025`), `aimnet2nse_wb97m_0.pt` (`aimnet2-nse`), `aimnet2-pd_0.pt` (`aimnet2-pd`) | `https://storage.googleapis.com/aimnetcentral/aimnet2v2/` |
+
+For UMA, also put `references/iso_atom_elem_refs.yaml` and
+`references/form_elem_refs.yaml` from the same Hugging Face repository in a
+`references/` directory next to the checkpoint. Without them the run prints a
+warning and continues; only a single-atom ML region needs these reference
+energies.
+
+When the weights come from the directory, the run prints
+`[backend] Using local weights: <path>` after the `Preparing MLIP model` line.
+When `MLMM_MODEL_DIR` is set but does not hold the file, it prints
+`[backend] <file> is not in MLMM_MODEL_DIR; the backend loads its own download.`
+The model name in the output and in the JSON output does not change. The
+weights keep the license they are distributed under; share them only as that
+license allows.
 
 ### Precision
 

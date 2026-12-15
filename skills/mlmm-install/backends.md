@@ -35,6 +35,22 @@ hf auth whoami
 The token is cached in `~/.cache/huggingface/`; later runs and batch jobs pick
 it up. Model variants are selected by name, not by separate repos.
 
+When the site keeps the weights in a shared directory, skip the login and point
+`MLMM_MODEL_DIR` at it (several directories may be joined with `:`):
+
+```bash
+export MLMM_MODEL_DIR=/shared/mlip-weights   # uses <dir>/uma/<file>, else <dir>/<file>
+```
+
+`<file>` is the name in `checkpoints/` of `facebook/UMA` (`uma-s-1p2p1.pt`);
+put the repository's `references/iso_atom_elem_refs.yaml` and
+`references/form_elem_refs.yaml` in `references/` next to it, or the run warns
+that a single-atom ML region has no reference energies. The run prints
+`[backend] Using local weights: <path>`; a model whose file is absent is
+downloaded as before, after `[backend] <file> is not in MLMM_MODEL_DIR`. ORB, MACE and AIMNet2 read the same variable, from
+`orb/`, `mace/` and `aimnet2/` with the file names they download
+(`docs/backends.md`, "Weights in a shared directory").
+
 `-b uma` is the default. Pick another variant with `--backend-model` or
 `calc.uma_model` in YAML:
 
@@ -54,7 +70,8 @@ Pitfalls:
 
 - `GatedRepoError` or `401 Client Error: Unauthorized`: the token is missing
   or lacks access to `facebook/UMA`. Accept the license and re-run
-  `hf auth login`.
+  `hf auth login`, or set `MLMM_MODEL_DIR` to a directory that holds the
+  weights.
 - `e3nn` install conflict: `fairchem-core` clashes with `mace-torch`; put MACE
   in its own env ([MACE](#mace-separate-environment)).
 - `--uma-workers` above 1 needs Ray (`pip install "fairchem-core[ray]"`) and finite-difference
