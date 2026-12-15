@@ -22,7 +22,7 @@ mlmm opt -i complex.pdb --parm7 real.parm7 --model-pdb ml_region.pdb -q 0 -b aim
 
 | バックエンド | インストール | モデル名 | `--precision` |
 |---------|---------|------------------|------------------|
-| `uma` | `pip install mlmm-toolkit`（`fairchem-core` は本体の依存）＋ [Hugging Face へのログイン](installation.md) | `uma-s-1p2p1`（デフォルト）/ `uma-s-1p2p1-ft-d4rev` / `uma-s-1p2` / `uma-m-1p1` | `tf32` / `fp32` / `fp64` |
+| `uma` | `pip install mlmm-toolkit`（`fairchem-core` は本体の依存）＋ [Hugging Face へのログイン](installation.md) または {ref}`共有ディレクトリの重み <ja-backends-shared-model-dir>` | `uma-s-1p2p1`（デフォルト）/ `uma-s-1p2p1-ft-d4rev` / `uma-s-1p2` / `uma-m-1p1` | `tf32` / `fp32` / `fp64` |
 | `orb` | 別の Python 3.12 の環境で `pip uninstall fairchem-core && pip install orb-models`（UMA は元の環境で使います） | `orbmol-v2`（デフォルト）/ `orb_v3_conservative_omol`（エネルギーの勾配から力を求める conservative モデルのみ） | `tf32` / `fp32` / `fp64` |
 | `mace` | 専用の環境で `pip uninstall fairchem-core && pip install mace-torch`（この環境では UMA は動きません） | `MACE-OMOL-0`（デフォルト）/ `MACE-POLAR-1-S` / `-M` / `-L` | `fp32` / `fp64` |
 | `aimnet2` | `pip install "mlmm-toolkit[aimnet]"` | `aimnet2`（デフォルト）/ `aimnet2-2025` / `aimnet2-nse` / `aimnet2-pd` | `fp32` のみ |
@@ -37,6 +37,38 @@ mlmm opt -i complex.pdb --parm7 real.parm7 --model-pdb ml_region.pdb -q 0 -b aim
 - AIMNet2：`aimnet2`（デフォルト、wB97M-D3）、`aimnet2-2025`（改良した B97-3c）、`aimnet2-pd`（CPCM（THF）の溶媒をモデルに含む B97-3c。Pd を扱えます）は閉殻だけです。`aimnet2-nse`（wB97M-D3）は開殻の系を扱えるので、多重度を `-m` で指定してください。
 
 実行時には、読み込むバックエンドとモデルが `[backend] Preparing MLIP model (UMA / UMA-S-1.2.1 (OMol))...` のように表示され、[JSON の出力](json-output.md#共通エンベロープ)の `mlip_backend`・`mlip_model`・`mlip_precision` に記録されます。
+
+(ja-backends-shared-model-dir)=
+### 共有ディレクトリの重み（`MLMM_MODEL_DIR`）
+
+各バックエンドは、初回の使用時に重みをユーザーのキャッシュにダウンロードします。UMA ではそのために Hugging Face へのログインが要ります。重みがすでに共有ディレクトリにあるときは、`MLMM_MODEL_DIR` にそのディレクトリを設定してください。各ユーザーはダウンロードもログインもせずに、そこから重みを読み込めます:
+
+```bash
+export MLMM_MODEL_DIR=/shared/mlip-weights
+```
+
+バックエンド `uma`・`orb`・`mace`・`aimnet2` のモデルについて、mlmm は `$MLMM_MODEL_DIR/<backend>/<file>` を探し、なければ `$MLMM_MODEL_DIR/<file>` を探します。`<file>` はバックエンドがダウンロードするファイルの名前（ダウンロードの URL の末尾）です。`MLMM_MODEL_DIR` には `:` で区切って複数のディレクトリを書け、ファイルが最初に見つかったものを使います。どこにもファイルがないモデルは従来どおりダウンロードし、存在しないディレクトリは警告を出して飛ばします。たとえば次のように置きます:
+
+```text
+/shared/mlip-weights/
+├── uma/uma-s-1p2p1.pt
+├── uma/references/iso_atom_elem_refs.yaml
+├── uma/references/form_elem_refs.yaml
+├── orb/orbmol-v2-teqabfhg-20260523.ckpt
+├── mace/MACE-omol-0-extra-large-1024.model
+└── aimnet2/aimnet2_wb97m_d3_0.pt
+```
+
+| バックエンド | ファイル名 | ダウンロード元 |
+|---------|------------|------------------------|
+| `uma` | `checkpoints/` にある名前のまま（`uma-s-1p2p1.pt`、`uma-m-1p1.pt` など） | <https://huggingface.co/facebook/UMA>（ライセンスへの同意とログインが要ります） |
+| `orb` | orb-models の読み込み関数の `weights_path` の URL の末尾（`orbmol-v2-teqabfhg-20260523.ckpt`、`orb-v3-conservative-omol-20250820.ckpt`） | `https://orbitalmaterials-public-models.s3.us-west-1.amazonaws.com/forcefields/<file>` |
+| `mace` | `MACE-omol-0-extra-large-1024.model`、`MACE-POLAR-1-S.model`・`-M`・`-L`、`MACE-OFF23_small.model`・`_medium`・`_large` | <https://github.com/ACEsuit/mace-foundations/releases>（MACE-OFF23 は <https://github.com/ACEsuit/mace-off>） |
+| `aimnet2` | `aimnet2_wb97m_d3_0.pt`（`aimnet2`）、`aimnet2_2025_b973c_d3_0.pt`（`aimnet2-2025`）、`aimnet2nse_wb97m_0.pt`（`aimnet2-nse`）、`aimnet2-pd_0.pt`（`aimnet2-pd`） | `https://storage.googleapis.com/aimnetcentral/aimnet2v2/` |
+
+UMA では、同じ Hugging Face のリポジトリの `references/iso_atom_elem_refs.yaml` と `references/form_elem_refs.yaml` も、checkpoint と同じ場所の `references/` に置いてください。ないときは警告を出して計算を続けます。この参照エネルギーが要るのは、ML 領域が 1 原子のときだけです。
+
+重みをディレクトリから読み込むと、`Preparing MLIP model` の行のあとに `[backend] Using local weights: <path>` と表示されます。`MLMM_MODEL_DIR` を設定していてもディレクトリにファイルがなければ、`[backend] <file> is not in MLMM_MODEL_DIR; the backend loads its own download.` と表示されます。出力と JSON の出力に記録されるモデル名は変わりません。重みには配布元のライセンスがそのまま適用されるので、共有はそのライセンスが認める範囲にとどめてください。
 
 (ja-precision)=
 ### 精度（precision）
