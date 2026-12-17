@@ -11,7 +11,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/).
 ### Fixed
 
 - Previously, the intermediate MM relaxations of microiteration in `opt` and `tsopt` stopped once the MM forces met their criteria. TS optimizations could then stop early on an energy plateau or accept a structure without the reaction mode as the TS. Every MM relaxation now uses all criteria of `microiter.micro_thresh`, as in 0.7.0.
-- Previously, the `extract` warning for a HIS, HID or HIE with both HD1 and HE2 suggested HIP or `-q`, a correction that is not needed when the ligand charge already accounts for the proton transfer to the His. The warning now says that the residue was counted as 0 by its name and that HIP counts +1.
+- Previously, the `extract` warning for a HIS, HID or HIE with both HD1 and HE2 suggested HIP or `-q`, although counting it as 0 gives the correct total when the His took a proton from the ligand and the ligand charge is the one before the transfer. The warning now says that the residue was counted as 0 by its name and that HIP counts +1.
 
 ## [0.9.2] — 2026-12-12
 
