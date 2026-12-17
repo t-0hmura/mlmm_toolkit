@@ -6,6 +6,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/).
 
 ## [Unreleased]
 
+## [0.9.3] — 2026-12-18
+
 ### Fixed
 
 - Previously, the intermediate MM relaxations of microiteration in `opt` and `tsopt` stopped once the MM forces met their criteria. TS optimizations could then stop early on an energy plateau or accept a structure without the reaction mode as the TS. Every MM relaxation now uses all criteria of `microiter.micro_thresh`, as in 0.7.0.
