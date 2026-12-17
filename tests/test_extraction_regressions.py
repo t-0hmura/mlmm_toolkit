@@ -65,11 +65,12 @@ def test_extract_warns_for_histidine_counted_as_neutral_by_name(
     assert result["charge_summary"]["total_charge"] == expected
     warning = capsys.readouterr().err
     if both and expected == 0:
-        assert f"A:1 {residue} has H on both ring nitrogens" in warning
-        assert "counted as 0 from its name" in warning
-        assert "HIP" in warning and "-q" in warning
+        assert (
+            f"[extract] A:1 {residue} has HD1 and HE2; counted 0 by its name (HIP counts +1)."
+            in warning
+        )
     else:
-        assert "both ring nitrogens" not in warning
+        assert "has HD1 and HE2" not in warning
 
 
 @pytest.mark.parametrize(("input_kind", "input_count", "merged"), [

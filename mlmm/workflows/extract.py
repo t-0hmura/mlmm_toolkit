@@ -1583,8 +1583,7 @@ def compute_charge_summary(structure,
             q = float(amino_acids[rn])
             if rn in {"HIS", "HID", "HIE"} and q == 0 and {"HD1", "HE2"} <= {a.get_name() for a in res}:
                 _echo_warning(
-                    "%s has H on both ring nitrogens; charge counted as 0 from its name "
-                    "(use HIP or -q for a cationic His).",
+                    "[extract] %s has HD1 and HE2; counted 0 by its name (HIP counts +1).",
                     _fmt_res_id(res),
                 )
             if rn == "NTER" and fid not in keep_ncap_ids:

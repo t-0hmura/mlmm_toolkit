@@ -9,6 +9,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/).
 ### Fixed
 
 - Previously, each MM relaxation of microiteration (`opt` and `tsopt`) stopped as soon as the MM forces met the max and RMS criteria, before the MM atoms had settled. TS optimizations then often stopped on an energy plateau with an extra small imaginary mode of the MM atoms, and some accepted a structure without the reaction mode. Every MM relaxation now uses all criteria of `microiter.micro_thresh`, so TS optimizations take more MM steps.
+- Previously, the warning for a HIS, HID or HIE with HD1 and HE2 asked for HIP or `-q`, although 0 is correct when the His has taken a proton from the ligand. It now only says that the residue was counted as 0 by its name and that HIP counts +1.
 
 ## [0.9.2] — 2026-12-12
 
