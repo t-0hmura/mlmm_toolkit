@@ -41,7 +41,7 @@ mlmm opt -i complex.pdb --parm7 real.parm7 --model-pdb ml_region.pdb -q 0 -b aim
 (ja-precision)=
 ### 精度（precision）
 
-`--precision tf32|fp32|fp64` は MLIP の推論の浮動小数点精度を決めます。`fp32` はどのバックエンドでも IEEE の単精度、`fp64` は倍精度です。`tf32` はテンソルを float32 のまま持ち、NVIDIA の GPU（Ampere 以降）で行列積だけを TF32 で計算します。速くなる代わりに精度が下がります。`all` では、TS 最適化・IRC・端点の最適化・freq の精度を `--precision-post` で決め、指定しなければ `--precision` に従います。`--precision` を指定しないときは、バックエンドごとのデフォルト値を使います。
+`--precision tf32|fp32|fp64` は MLIP の推論の浮動小数点精度を決めます。`fp32` はどのバックエンドでも IEEE の単精度、`fp64` は倍精度です。`tf32` はテンソルを float32 のまま持ち、NVIDIA の GPU（Ampere 以降。UMA は[使用上の注意点](#使用上の注意点)）で行列積だけを TF32 で計算します。速くなる代わりに精度が下がります。`all` では、TS 最適化・IRC・端点の最適化・freq の精度を `--precision-post` で決め、指定しなければ `--precision` に従います。`--precision` を指定しないときは、バックエンドごとのデフォルト値を使います。
 
 | バックエンド | `--precision` なし | `--precision fp64` | `--precision tf32` |
 |---------|------|------|------|
@@ -189,7 +189,7 @@ ML/MM の段では、選んだ ML バックエンドと Hessian の途中の配�
 ## 使用上の注意点
 
 - `--precision tf32` と、ORB・MACE の `--precision fp32` はスクリーニング専用です。結果を使う前に n_imag を確かめてください。
-- UMA の `--precision tf32` は、インストールした fairchem-core に UMA Nitro があれば（`uma-s-1p2p1` 系の checkpoint、ワーカー 1 つ）それで計算します。ほかの checkpoint は TF32 の速い経路で計算します。GPU での tf32 の計算では、FAIR-Chem が毎回 `Running in a reduced-precision mode` と出力します。
+- UMA でワーカーが 1 つのとき、`--precision tf32` は FAIR-Chem の UMA Nitro で計算します。fairchem-core 2.27 の Nitro が動くのは `uma-s-1p2p1` を A100・H100・H200・GB200・GB300 の GPU で使うときだけで、それ以外はエラーで止まります。GPU での tf32 の計算では、FAIR-Chem が毎回 `Running in a reduced-precision mode` と出力します。
 - AIMNet2 は `--precision fp64` にも `--deterministic` にも対応せず、どちらもエラーで止まります。AIMNet2 はモデルへの入力を float32 にし、力を PyTorch の決定論的モードの外にある独自の CUDA のコードで計算します。繰り返しの計算を一致させたいときは、UMA、ORB、MACE のいずれかで `--deterministic` を付け、同じ環境で 2 回実行して比べてください。
 - `--deterministic` は PyTorch の決定論的アルゴリズム（`torch.use_deterministic_algorithms`）を有効にし、GPU で決定論的に動く版の無い PyTorch の演算 1 つを置き換えます。
 - `--deterministic` はプロセス全体に効きます。`all` に付ければ `all` が実行する MLIP の段すべてに効くので、段ごとに付ける必要はありません。
