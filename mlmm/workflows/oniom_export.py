@@ -494,7 +494,7 @@ def _validate_input_atom_order(parm, input_path: Path, input_elements: List[str]
     from mlmm.backends.mlmm_calc import validate_parmed_atom_order
 
     _validate_element_order(parm, input_elements)
-    validate_parmed_atom_order(pmd.load_file(str(input_path)), parm)
+    validate_parmed_atom_order(pmd.load_file(str(input_path)), parm, input_pdb=input_path)
 
 
 def _get_total_charge(parm) -> int:

@@ -1628,6 +1628,42 @@ def test_parm_topology_order_validator_rejects_count_and_element_mismatch() -> N
     validate_parmed_atom_order(structure(6, 0), structure(6, 1))
 
 
+def test_atom_order_validator_accepts_leap_names_without_an_element_column(
+    tmp_path: Path,
+) -> None:
+    pmd = pytest.importorskip("parmed")
+    from mlmm.backends.mlmm_calc import validate_parmed_atom_order
+
+    records = [
+        ("Cl- ", "Cl-", "CL"),
+        ("Na+ ", "Na+", "NA"),
+        (" CL1", "LIG", "CL"),
+        (" BR1", "LIG", "BR"),
+        (" SE ", "MSE", "SE"),
+    ]
+
+    def write(name: str, elements) -> Path:
+        path = tmp_path / name
+        path.write_text(
+            "".join(
+                f"ATOM  {i:5d} {atom} {res:>3s}  {i:4d}    {3.0 * i:8.3f}{0.0:8.3f}{0.0:8.3f}"
+                f"{1.0:6.2f}{0.0:6.2f}          {element:>2s}\n"
+                for i, ((atom, res, _), element) in enumerate(zip(records, elements), start=1)
+            )
+            + "END\n",
+            encoding="utf-8",
+        )
+        return path
+
+    topology = pmd.load_file(str(write("topology.pdb", [r[2] for r in records])))
+    leap = write("leap.pdb", [""] * len(records))
+    validate_parmed_atom_order(pmd.load_file(str(leap)), topology, input_pdb=leap)
+    # An element that the file states is not replaced by the atom name.
+    stated = write("stated.pdb", ["CL", "NA", "C", "BR", "SE"])
+    with pytest.raises(ValueError, match="atom 3 .*input has C, topology has Cl"):
+        validate_parmed_atom_order(pmd.load_file(str(stated)), topology, input_pdb=stated)
+
+
 def test_dft_workspace_validates_topology_before_coordinate_assignment(
     tmp_path: Path,
     monkeypatch,

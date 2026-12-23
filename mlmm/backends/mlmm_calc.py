@@ -106,7 +106,7 @@ from mlmm.backends.model_dir import (  # noqa: E402
     use_local_weights,
     weights_file_from_url,
 )
-from mlmm.io.pdb_indexing import resolve_mlmm_atoms
+from mlmm.io.pdb_indexing import parse_pdb_ordinal_atoms, resolve_mlmm_atoms
 
 # Optional OpenMM import
 try:
@@ -2585,6 +2585,7 @@ def validate_parmed_atom_order(
     *,
     input_label: str = "input structure",
     topology_label: str = "parm7 topology",
+    input_pdb=None,
 ) -> None:
     """Validate count and available atom identity before positional assignment."""
 
@@ -2600,11 +2601,21 @@ def validate_parmed_atom_order(
             f"{input_label!r} has {n_input} atoms, {topology_label!r} expects "
             f"{n_top} atoms. Provide a full-system structure consistent with the parm7."
         )
+    pdb_atoms = None
     for index, (input_atom, top_atom) in enumerate(
         zip(input_structure.atoms, real_topology.atoms)
     ):
         input_z = int(getattr(input_atom, "atomic_number", 0) or 0)
         top_z = int(getattr(top_atom, "atomic_number", 0) or 0)
+        if input_pdb is not None and input_z > 0 and top_z > 0 and input_z != top_z:
+            # Without an element column ParmEd reads "Cl-" and " CL1" as C, "Na+"
+            # as N and " SE " as S; the package reader names them correctly.
+            from ase.data import atomic_numbers
+
+            if pdb_atoms is None:
+                pdb_atoms = parse_pdb_ordinal_atoms(input_pdb)
+            if len(pdb_atoms) == n_input:
+                input_z = atomic_numbers.get(pdb_atoms[index].elem, input_z)
         # Unknown PDB elements cannot prove identity; known unequal elements do
         # prove that positional coordinate assignment would be unsafe.
         if input_z > 0 and top_z > 0 and input_z != top_z:
@@ -2813,6 +2824,7 @@ class MLMMCore:
             real_top,
             input_label=f"input_pdb={input_pdb}",
             topology_label=f"real_parm7={real_parm7}",
+            input_pdb=self.input_pdb,
         )
         coordinate_atoms: Optional[Atoms] = None
         if (
