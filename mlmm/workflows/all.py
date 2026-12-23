@@ -6095,6 +6095,7 @@ def cli(
                     top,
                     input_label=str(prepared.display_path),
                     topology_label=str(parm7_override),
+                    input_pdb=structure_path,
                 )
         elif _missing_ambertools_commands(_ambertools_command_paths()):
             raise click.ClickException(
