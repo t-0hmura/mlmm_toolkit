@@ -448,6 +448,9 @@ class SegmentReport:
     # and cannot make the path aggregate a scientific success.
     converged: Optional[bool] = None
     peak_image: Any = field(default=None, repr=False, compare=False)
+    # Last image of the segment. Stitching keeps one copy of a shared frame
+    # under the tag of either neighbour, so the diagram finds it by identity.
+    end_image: Any = field(default=None, repr=False, compare=False)
 
 
 def _segment_hei_index(images, energies, report):
@@ -1058,6 +1061,7 @@ def _stitch_paths(
                         kind="bridge",
                         converged=getattr(br, "is_converged", None),
                         peak_image=br.images[int(br.hei_idx)],
+                        end_image=br.images[-1],
                     )
                     insert_pos: Optional[int] = None
                     try:
@@ -1121,6 +1125,12 @@ def _build_mep_diagram_data(
         if sidx <= 0:
             continue
         seg_to_frames.setdefault(int(sidx), []).append(ii)
+    frame_of_image = {id(im): ii for ii, im in enumerate(combined_all.images)}
+
+    def _end_frame(s: SegmentReport, idxs: List[int]) -> int:
+        if s.end_image is None:
+            return idxs[-1]
+        return frame_of_image.get(id(s.end_image), idxs[-1])
 
     # Build TS groups (each bond-change segment starts a group)
     ts_groups: List[Dict[str, Any]] = []
@@ -1138,7 +1148,7 @@ def _build_mep_diagram_data(
                 [combined_all.energies[j] for j in idxs], s,
             )]
             ts_e = float(combined_all.energies[imax])
-            first_im_e = float(combined_all.energies[idxs[-1]])
+            first_im_e = float(combined_all.energies[_end_frame(s, idxs)])
             current = {
                 "ts_label": f"TS{s.seg_index}",
                 "ts_energy": ts_e,
@@ -1151,28 +1161,16 @@ def _build_mep_diagram_data(
         else:
             # Kink/bridge: fold into current group as "extra" and update tail energy
             if current is not None:
-                current["tail_im_energy"] = float(combined_all.energies[idxs[-1]])
+                current["tail_im_energy"] = float(combined_all.energies[_end_frame(s, idxs)])
                 current["has_extra"] = True
             else:
                 # pre-TS region without bond change → ignore
                 pass
 
-    # Clip endpoints to first/last bond-change segment edges
+    # R and P are the first and last frames of the whole path, so the
+    # intervals before the first and after the last bond change are included.
     start_idx_for_diag = 0
     end_idx_for_diag = len(combined_all.energies) - 1
-    bc_segments_in_order: List[SegmentReport] = [
-        s for s in combined_all.segments
-        if (s.kind == "seg" and s.summary and s.summary.strip() != "(no covalent changes detected)")
-    ]
-    if bc_segments_in_order:
-        first_bc = bc_segments_in_order[0]
-        last_bc = bc_segments_in_order[-1]
-        idxs_first_bc = seg_to_frames.get(int(first_bc.seg_index), [])
-        idxs_last_bc = seg_to_frames.get(int(last_bc.seg_index), [])
-        if idxs_first_bc:
-            start_idx_for_diag = int(idxs_first_bc[0])
-        if idxs_last_bc:
-            end_idx_for_diag = int(idxs_last_bc[-1])
 
     # Compose compressed labels/energies & human-readable chain
     labels: List[str] = ["R"]
@@ -1523,6 +1521,7 @@ def _build_multistep_path(
             kind="seg",
             converged=getattr(gsm, "is_converged", None),
             peak_image=gsm.images[int(gsm.hei_idx)],
+            end_image=gsm.images[-1],
         )
         return CombinedPath(
             images=gsm.images, energies=gsm.energies, segments=[report],
@@ -1676,6 +1675,7 @@ def _build_multistep_path(
         kind=step_kind,
         converged=getattr(ref1, "is_converged", None),
         peak_image=step_imgs[int(ref1.hei_idx)],
+        end_image=step_imgs[-1],
     )
 
     parts: List[Tuple[List[Any], List[float]]] = []
