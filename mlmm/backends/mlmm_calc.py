@@ -16,6 +16,7 @@ import atexit
 import hashlib
 import importlib
 import importlib.util
+import inspect
 import logging
 import os
 from pathlib import Path
@@ -99,6 +100,12 @@ from hessian_ff.frozen_split import FrozenSplit
 from hessian_ff.frozen_split import _debug_enabled as _frozen_split_debug_enabled
 
 from mlmm.core.defaults import DEFAULT_ORB_MODEL, DEFAULT_UMA_MODEL  # noqa: E402
+from mlmm.backends.model_dir import (  # noqa: E402
+    AIMNET2_WEIGHT_FILES,
+    MACE_WEIGHT_FILES,
+    use_local_weights,
+    weights_file_from_url,
+)
 from mlmm.io.pdb_indexing import resolve_mlmm_atoms
 
 # Optional OpenMM import
@@ -124,6 +131,7 @@ pretrained_mlip = None
 AtomicData = None
 data_list_collater = None
 ParallelMLIPPredictUnit = None  # workers > 1
+load_predict_unit = None  # checkpoints found in MLMM_MODEL_DIR
 # Every UMA route passes explicit InferenceSettings built from fields
 # (_uma_inference_settings) instead of a preset name: fairchem-core 2.24 turned
 # its named default into a TF32 mode, so relying on it changed the numerics of
@@ -137,7 +145,7 @@ HAS_AIMNET2: Optional[bool] = None
 def _load_fairchem() -> bool:
     """Import fairchem for the UMA backend; return False when it is not installed."""
     global HAS_FAIRCHEM, pretrained_mlip, AtomicData, data_list_collater
-    global ParallelMLIPPredictUnit, _UMAInferenceSettings
+    global ParallelMLIPPredictUnit, _UMAInferenceSettings, load_predict_unit
     if HAS_FAIRCHEM is not None:
         return HAS_FAIRCHEM
     try:
@@ -158,6 +166,11 @@ def _load_fairchem() -> bool:
         _UMAInferenceSettings = _settings
     except Exception:
         pass
+    try:
+        from fairchem.core.units.mlip_unit import load_predict_unit as _load_predict_unit
+        load_predict_unit = _load_predict_unit
+    except ImportError:
+        pass  # Needed only for MLMM_MODEL_DIR; _uma_serial_predictor reports it.
     HAS_FAIRCHEM = True
     return True
 
@@ -211,12 +224,136 @@ def _uma_inference_settings(
     return _UMAInferenceSettings(**kwargs)
 
 
+def _uma_registry_entry(model: str) -> Any:
+    """FAIR-Chem's registry entry for a UMA model name, or None."""
+    registry = getattr(getattr(pretrained_mlip, "_MODEL_CKPTS", None), "checkpoints", {})
+    return registry.get(model) if hasattr(registry, "get") else None
+
+
+_UMA_REFERENCE_TYPES = ("atom_refs", "form_elem_refs")
+
+
+@dataclass(frozen=True)
+class _LocalUMACheckpoint:
+    """A UMA checkpoint found in MLMM_MODEL_DIR and its reference energies.
+
+    Each reference is the whole YAML file, as FAIR-Chem's
+    ``get_reference_energies`` returns it, or None when the model ships none
+    or the file is not beside the checkpoint.
+    """
+
+    path: str
+    atom_refs: Optional[Dict[str, Any]] = None
+    form_elem_refs: Optional[Dict[str, Any]] = None
+
+
+def _load_local_reference(path: Path, reference_type: str) -> Dict[str, Any]:
+    import yaml
+
+    try:
+        with path.open(encoding="utf-8") as handle:
+            data = yaml.safe_load(handle)
+    except (OSError, yaml.YAMLError) as exc:
+        raise ValueError(
+            f"Cannot read the UMA reference energies {path}: {exc}. "
+            "Replace the file with the one from the Hugging Face repository, or remove it."
+        ) from exc
+    if not isinstance(data, dict) or (reference_type == "form_elem_refs" and "refs" not in data):
+        raise ValueError(
+            f"{path} is not a FAIR-Chem {reference_type} file. Replace it with the "
+            "one from the Hugging Face repository, or remove it."
+        )
+    return data
+
+
+def _local_uma_checkpoint(model: str) -> Optional[_LocalUMACheckpoint]:
+    """The checkpoint of ``model`` in MLMM_MODEL_DIR, or None.
+
+    The file name is the one FAIR-Chem downloads. Reference energies are read
+    from where the Hugging Face repository keeps them beside ``checkpoints/``
+    (``references/`` next to the checkpoint); a missing file is reported and
+    left out, which matters only for a single-atom ML region.
+    """
+    entry = _uma_registry_entry(model)
+    checkpoint = use_local_weights("uma", getattr(entry, "filename", None))
+    if checkpoint is None:
+        return None
+    references: Dict[str, Optional[Dict[str, Any]]] = {}
+    missing = []
+    for reference_type in _UMA_REFERENCE_TYPES:
+        spec = getattr(entry, reference_type, None)
+        references[reference_type] = None
+        if not spec:
+            continue
+        path = checkpoint.parent / (spec.get("subfolder") or "") / spec["filename"]
+        if path.is_file():
+            references[reference_type] = _load_local_reference(path, reference_type)
+        else:
+            missing.append(str(path))
+    if missing:
+        warnings.warn(
+            f"UMA model {model!r} is loaded from {checkpoint} without its reference "
+            f"energies ({', '.join(missing)} not found); only a single-atom ML "
+            "region needs them.",
+            UserWarning,
+            stacklevel=2,
+        )
+    return _LocalUMACheckpoint(str(checkpoint), **references)
+
+
+def _uma_serial_predictor(model: str, *, device: str, settings: Any) -> Any:
+    """The in-process UMA predictor (workers=1), from MLMM_MODEL_DIR when the
+    checkpoint is there and from FAIR-Chem's download otherwise."""
+    local = _local_uma_checkpoint(model)
+    if local is None:
+        return pretrained_mlip.get_predict_unit(
+            model, device=device, inference_settings=settings
+        )
+    if load_predict_unit is None:
+        raise ImportError(
+            "The installed fairchem-core has no fairchem.core.units.mlip_unit."
+            "load_predict_unit, which loading UMA weights from MLMM_MODEL_DIR needs. "
+            "Reinstall fairchem-core, or unset MLMM_MODEL_DIR to use the download."
+        )
+    # FAIR-Chem's get_predict_unit passes the "refs" entry of form_elem_refs.
+    form_elem_refs = local.form_elem_refs
+    return load_predict_unit(
+        local.path,
+        inference_settings=settings,
+        device=device,
+        atom_refs=local.atom_refs,
+        form_elem_refs=None if form_elem_refs is None else form_elem_refs["refs"],
+    )
+
+
+def _uma_parallel_predictor(
+    model: str, *, device: str, settings: Any, workers: int, workers_per_node: int
+) -> Any:
+    """The Ray-backed UMA predictor (workers > 1), from MLMM_MODEL_DIR when the
+    checkpoint is there and from FAIR-Chem's download otherwise."""
+    local = _local_uma_checkpoint(model)
+    if local is None:
+        path = pretrained_mlip.pretrained_checkpoint_path_from_name(model)
+        atom_refs = _uma_reference_energies(model, "atom_refs")
+        form_elem_refs = _uma_reference_energies(model, "form_elem_refs")
+    else:
+        path, atom_refs, form_elem_refs = local.path, local.atom_refs, local.form_elem_refs
+    return ParallelMLIPPredictUnit(
+        inference_model_path=str(path),
+        device=device,
+        inference_settings=settings,
+        atom_refs=atom_refs,
+        form_elem_refs=form_elem_refs,
+        num_workers=workers,
+        num_workers_per_node=workers_per_node,
+    )
+
+
 def _uma_reference_energies(model: str, reference_type: str):
     """Reference energies for the parallel predictor, or None when the
     checkpoint ships none (e.g. uma-s-1p2p1-ft-d4rev), as FAIR-Chem's own
     loader does."""
-    registry = getattr(getattr(pretrained_mlip, "_MODEL_CKPTS", None), "checkpoints", {})
-    entry = registry.get(model) if hasattr(registry, "get") else None
+    entry = _uma_registry_entry(model)
     if entry is not None and getattr(entry, reference_type, None) is None:
         return None
     return pretrained_mlip.get_reference_energies(model, reference_type=reference_type)
@@ -681,8 +818,9 @@ class _UMABackend(_MLBackend):
         if not _load_fairchem():
             raise ImportError(
                 "fairchem-core is required for the UMA backend. "
-                "Install with `pip install fairchem-core` "
-                "and ensure Hugging Face authentication is configured."
+                "Install with `pip install fairchem-core`, and either configure "
+                "Hugging Face authentication or set MLMM_MODEL_DIR to a directory "
+                "that holds the UMA weights."
             )
         self._device = ml_device
         device_str = "cuda" if ml_device.type == "cuda" else "cpu"
@@ -721,17 +859,12 @@ class _UMABackend(_MLBackend):
                     "--uma-workers 2 or more needs fairchem's parallel predictor and Ray; "
                     'install them with `pip install "fairchem-core[ray]"`.'
                 )
-            ckpt_path = pretrained_mlip.pretrained_checkpoint_path_from_name(uma_model)
-            atom_refs = _uma_reference_energies(uma_model, "atom_refs")
-            form_elem_refs = _uma_reference_energies(uma_model, "form_elem_refs")
-            self.predictor = ParallelMLIPPredictUnit(
-                inference_model_path=str(ckpt_path),
+            self.predictor = _uma_parallel_predictor(
+                uma_model,
                 device=device_str,
-                inference_settings=uma_settings,
-                atom_refs=atom_refs,
-                form_elem_refs=form_elem_refs,
-                num_workers=self.workers,
-                num_workers_per_node=self.workers_per_node,
+                settings=uma_settings,
+                workers=self.workers,
+                workers_per_node=self.workers_per_node,
             )
         else:
             # Serial in-process predictor used when workers=1.
@@ -741,10 +874,8 @@ class _UMABackend(_MLBackend):
                 else nullcontext()
             )
             with device_context:
-                self.predictor = pretrained_mlip.get_predict_unit(
-                    uma_model,
-                    device=device_str,
-                    inference_settings=uma_settings,
+                self.predictor = _uma_serial_predictor(
+                    uma_model, device=device_str, settings=uma_settings
                 )
         _verify_uma_precision(self.predictor, self.precision)
 
@@ -1027,6 +1158,19 @@ def _resolve_orb_loader(pretrained: Any, orb_model: str) -> Callable[..., Any]:
     raise ValueError(f"Unknown ORB model '{orb_model}'.")
 
 
+def _orb_local_weights(loader: Callable[..., Any]) -> Dict[str, str]:
+    """``{"weights_path": <file>}`` when MLMM_MODEL_DIR holds the file that
+    ``loader`` downloads (the end of its default ``weights_path`` URL), else ``{}``."""
+    try:
+        parameter = inspect.signature(loader).parameters.get("weights_path")
+    except (TypeError, ValueError):
+        return {}
+    if parameter is None:
+        return {}
+    local = use_local_weights("orb", weights_file_from_url(parameter.default))
+    return {} if local is None else {"weights_path": str(local)}
+
+
 class _OrbBackend(_ASEMLBackend):
     """ORB (Orbital Materials) ML backend.
 
@@ -1075,8 +1219,12 @@ class _OrbBackend(_ASEMLBackend):
                 "ignore", message=r"Consider passing 'precision=float32-high'", category=UserWarning
             )
             # An explicit bool: None would let orb-models decide, and it compiles.
-            loaded = _resolve_orb_loader(pretrained, orb_model)(
-                device=device_str, precision=precision, compile=bool(compile_model)
+            loader = _resolve_orb_loader(pretrained, orb_model)
+            loaded = loader(
+                device=device_str,
+                precision=precision,
+                compile=bool(compile_model),
+                **_orb_local_weights(loader),
             )
         if precision == "float32-highest":
             # A compiled model hints at TF32; IEEE FP32 leaves TF32 off on purpose.
@@ -1249,6 +1397,21 @@ class _OrbBackend(_ASEMLBackend):
         return hessian.detach().reshape(n_atoms, 3, n_atoms, 3).to(dtype)
 
 
+def _mace_model_argument(factory: str, alias: Optional[str]) -> Optional[str]:
+    """The MLMM_MODEL_DIR file of a MACE foundation model, else ``alias``.
+
+    ``factory`` is the mace-torch function that loads ``alias``; each accepts
+    a path to an existing model file in place of the name. ``mace_omol`` loads
+    ``extra_large`` when no name is given.
+    """
+    if alias is None and factory == "mace_omol":
+        filename = MACE_WEIGHT_FILES[(factory, "extra_large")]
+    else:
+        filename = MACE_WEIGHT_FILES.get((factory, alias)) if alias else None
+    local = use_local_weights("mace", filename)
+    return alias if local is None else str(local)
+
+
 class _MACEBackend(_ASEMLBackend):
     """MACE ML backend."""
 
@@ -1300,7 +1463,7 @@ class _MACEBackend(_ASEMLBackend):
                 ) from exc
             try:
                 self._ase_calc = mace_polar(
-                    model=polar_aliases[model_lower],
+                    model=_mace_model_argument("mace_polar", polar_aliases[model_lower]),
                     device=device_str,
                     default_dtype=mace_dtype,
                 )
@@ -1313,7 +1476,7 @@ class _MACEBackend(_ASEMLBackend):
                 ) from exc
         elif model_lower in off23_aliases:
             self._ase_calc = mace_off(
-                model=off23_aliases[model_lower],
+                model=_mace_model_argument("mace_off", off23_aliases[model_lower]),
                 device=device_str,
                 default_dtype=mace_dtype,
             )
@@ -1325,7 +1488,9 @@ class _MACEBackend(_ASEMLBackend):
         elif model_lower.startswith("off:") or model_lower.startswith("mace-off"):
             model_name = mace_model.split(":", 1)[-1] if ":" in mace_model else mace_model
             self._ase_calc = mace_off(
-                model=model_name, device=device_str, default_dtype=mace_dtype
+                model=_mace_model_argument("mace_off", model_name),
+                device=device_str,
+                default_dtype=mace_dtype,
             )
         elif model_lower.startswith("anicc") or model_lower.startswith("mace-anicc"):
             if mace_dtype == "float64":
@@ -1347,16 +1512,22 @@ class _MACEBackend(_ASEMLBackend):
             ):
                 alias = "extra_large"
             self._ase_calc = mace_omol(
-                model=alias, device=device_str, default_dtype=mace_dtype
+                model=_mace_model_argument("mace_omol", alias),
+                device=device_str,
+                default_dtype=mace_dtype,
             )
         elif model_lower in ("omol", "mace-omol", "omol-extra_large", "mace-omol-0"):
             self._ase_calc = mace_omol(
-                model="extra_large", device=device_str, default_dtype=mace_dtype
+                model=_mace_model_argument("mace_omol", "extra_large"),
+                device=device_str,
+                default_dtype=mace_dtype,
             )
         else:
             # Treat as a local model file or direct mace_off model
             self._ase_calc = mace_off(
-                model=mace_model, device=device_str, default_dtype=mace_dtype
+                model=_mace_model_argument("mace_off", mace_model),
+                device=device_str,
+                default_dtype=mace_dtype,
             )
 
         from mlmm.io.summary import register_mace_model_type
@@ -1462,8 +1633,12 @@ class _AIMNet2Backend(_ASEMLBackend):
         from aimnet.calculators import AIMNet2ASE, AIMNet2Calculator
 
         device_str = str(ml_device)
+        # An absolute path skips AIMNet2's model registry and download.
+        local = use_local_weights(
+            "aimnet2", AIMNET2_WEIGHT_FILES.get(str(aimnet2_model).strip().lower())
+        )
         self._aimnet_base_calc = AIMNet2Calculator(
-            model=aimnet2_model,
+            model=aimnet2_model if local is None else str(local),
             device=device_str,
         )
         self._ase_calc = AIMNet2ASE(

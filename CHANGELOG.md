@@ -6,6 +6,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/).
 
 ## [Unreleased]
 
+### Added
+
+- The MLIP weights can now be read from shared directories named by the environment variable `MLMM_MODEL_DIR` (several joined with `:`). For UMA, ORB, MACE and AIMNet2, a model whose downloaded file is in `<dir>/<backend>/` or `<dir>/` is loaded from there, with no download and, for UMA, no Hugging Face login; other models are downloaded as before. The run prints `[backend] Using local weights: <path>`, and the model name in the output does not change.
+
 ## [0.9.3] — 2026-12-18
 
 ### Fixed
