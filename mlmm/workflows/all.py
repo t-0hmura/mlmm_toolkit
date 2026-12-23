@@ -5625,13 +5625,17 @@ def cli(
     quadmac_enabled = False
     if do_tsopt:
         _microiter_cfg = dict(MICROITER_KW)
-        apply_yaml_overrides(merged_yaml_cfg, [(_microiter_cfg, (("microiter",),))])
+        _stage_geom_cfg = dict(GEOM_KW_DEFAULT)
+        apply_yaml_overrides(
+            merged_yaml_cfg, [(_microiter_cfg, (("microiter",),)), (_stage_geom_cfg, (("geom",),))]
+        )
         quadmac_enabled = validate_quadmac(
             _microiter_cfg["quadmac"] if quadmac is None else quadmac,
             microiter=True,
             hessian_optimizer=post_optimizer_mode == "hess",
             optimizer_message="QuadMac requires --opt-mode-post hess.",
             calc_cfg=_resolved_calc_values,
+            coord_type=_injected_coord or _stage_geom_cfg["coord_type"],
         )
 
     def _summary_config(

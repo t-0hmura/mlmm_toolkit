@@ -3097,6 +3097,10 @@ def _run_microiter_tsopt(
         macro_trj_path = out_dir_path / "optimization_trj.xyz"
         total_macro_steps = 0
         run_macro = True
+        # A --read-hess Hessian belongs to the input geometry, before the MM relaxation.
+        seed_coords = (
+            geometry.cart_coords.copy() if quadmac and initial_hessian is not None else None
+        )
         latest_micro_stalled = False
         latest_micro_stop_reason = ""
 
@@ -3265,6 +3269,7 @@ def _run_microiter_tsopt(
                 np.flatnonzero(
                     np.isin(macro_free_atoms, partition.macro_active_atoms).repeat(3)
                 ),
+                seed_coords=seed_coords if _cache_used else None,
             )
             rsirfo_args.update(hessian_init="calc", hessian_xtb=False)
         macro_optimizer = optimizer_class(geometry, **rsirfo_args)

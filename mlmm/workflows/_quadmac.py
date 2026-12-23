@@ -71,11 +71,12 @@ def shifted_inverse(hessian, modes, eigvals, shift):
         shift *= 4.0
 
 
-def quadmac_optimizer_class(base, macro_positions):
+def quadmac_optimizer_class(base, macro_positions, seed_coords=None):
     """Extend RS-P-RFO (TS) or RFOptimizer (minimum) with the coupled macro step.
 
     ``macro_positions`` are the ML and link-parent DOFs within the ordered
-    active (ML + link parent + movable MM) DOFs.
+    active (ML + link parent + movable MM) DOFs. ``seed_coords`` are the
+    coordinates of the first Hessian when the MM atoms have moved since then.
     """
     ml = np.asarray(macro_positions, dtype=int)
     saddle = issubclass(base, TSHessianOptimizer)
@@ -90,6 +91,7 @@ def quadmac_optimizer_class(base, macro_positions):
             self._mode_eigvals = None
             self._preconditioner = None
             self._mm_gradients = []
+            self._seed_coords = seed_coords
             self.quadmac_stats = {"cycles": 0, "iterations": 0, "products": 0,
                                   "preconditioners": 0, "full": 0}
 
@@ -101,20 +103,28 @@ def quadmac_optimizer_class(base, macro_positions):
 
         def _coupled_hessian(self, high):
             """MM Hessian at the current geometry plus the high-level block."""
-            H = self.geometry.calculator.get_mm_oniom_hessian(self.geometry.cart_coords)
+            H = self.geometry.calculator.get_mm_oniom_hessian(self.geometry.cart_coords).to(high)
             index = torch.as_tensor(ml, device=H.device)
-            H[index[:, None], index] += high.to(H.device, H.dtype)
+            H[index[:, None], index] += high
             # Travels with the matrix, so a rejected trial restores both.
             H.quadmac_high = high
             return H
 
         def _split_high(self, hessian):
-            """Separate a fresh total Hessian into high level and MM."""
-            mm = self.geometry.calculator.get_mm_oniom_hessian(self.geometry.cart_coords)
+            """Separate a fresh total Hessian into high level and MM, on its device."""
+            coords, self._seed_coords = self._seed_coords, None
+            seeded = coords is not None
+            mm = self.geometry.calculator.get_mm_oniom_hessian(
+                coords if seeded else self.geometry.cart_coords
+            )
+            if torch.is_tensor(hessian):
+                mm = mm.to(hessian.device)
             index = torch.as_tensor(ml, device=mm.device)
-            high = torch.as_tensor(hessian).to(mm.device, mm.dtype)[index[:, None], index]
+            high = torch.as_tensor(hessian).to(mm)[index[:, None], index]
             high = high - mm[index[:, None], index]
             high = 0.5 * (high + high.T)
+            if seeded:
+                return self._coupled_hessian(high)
             mm[index[:, None], index] += high
             mm.quadmac_high = high
             return mm
@@ -175,9 +185,14 @@ def quadmac_optimizer_class(base, macro_positions):
                 # A fresh Hessian (start, recalculation or exact check).
                 self.H = self._split_high(self.H)
                 return self._full_system(gradient_full)
-            if self._rigid_projected_hessian(self.H) is not self.H:
+            if (
+                # The subspace can miss a mode that hardly couples to the gradient,
+                # so the check that ends a run sees every mode.
+                self._rechecking_relaxed_geometry
                 # Fewer than three frozen atoms leave rigid motions free; only
                 # the full diagonalization removes them.
+                or self._rigid_projected_hessian(self.H) is not self.H
+            ):
                 return self._full_system(gradient_full)
             self.cur_H = None
             system = self._reduced_system(self.active_from_full(

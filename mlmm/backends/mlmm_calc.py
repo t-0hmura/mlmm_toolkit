@@ -4923,14 +4923,18 @@ class mlmm(PySiCalc):
             real = core.calc_real_low.system
             if frozen:
                 real, _ = split_active_system(real, frozen)
+            pairs = [  # a frozen ML atom has no row in the active Hessian
+                (3 * core.full_to_hess_active[i] + k, 3 * j + k)
+                for j, i in enumerate(core.selection_indices)
+                if i in core.full_to_hess_active
+                for k in range(3)
+            ]
+            rows, model_rows = torch.as_tensor(pairs, device=device).T
             self._mm_oniom_systems = (
                 active, real.to(device=device), core.calc_model_low.system.to(device=device),
-                torch.as_tensor(
-                    [3 * core.full_to_hess_active[i] + k for i in core.selection_indices for k in range(3)],
-                    device=device,
-                ),
+                rows, model_rows,
             )
-        _, real, model, rows = self._mm_oniom_systems
+        _, real, model, rows, model_rows = self._mm_oniom_systems
         xyz = torch.as_tensor(
             np.asarray(coords, dtype=float).reshape(-1, 3) * BOHR2ANG, device=device,
         )
@@ -4939,7 +4943,7 @@ class mlmm(PySiCalc):
         model_hessian, _ = build_analytical_hessian(
             model, xyz[selection].to(model.charge.dtype), range(len(core.selection_indices)),
         )
-        hessian[rows[:, None], rows] -= model_hessian
+        hessian[rows[:, None], rows] -= model_hessian[model_rows[:, None], model_rows]
         return hessian.mul_(KCALMOL2EV * self._hess_scale).to(torch.float64)
 
     def save_scf_checkpoint(self, path=None, atoms=None):

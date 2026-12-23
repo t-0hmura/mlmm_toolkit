@@ -108,6 +108,42 @@ def test_quadmac_removes_free_rigid_motions(tmp_path):
     assert eigvals.shape[0] == geometry.coords.size - 6
 
 
+def test_quadmac_final_check_sees_a_mode_that_the_subspace_misses(tmp_path):
+    # An environment mode that turns negative without coupling to the gradient.
+    geometry, ml, high, mm = _model_surface()
+    optimizer = _quadmac_optimizer(geometry, ml, tmp_path)
+    optimizer._hessian_system(-np.asarray(geometry.cart_forces))
+    gradient = np.zeros(geometry.coords.size)
+    gradient[ml[0]] = 1e-4
+    full = optimizer.quadmac_stats["full"]
+    optimizer._hessian_system(gradient)
+    assert optimizer.quadmac_stats["full"] == full
+    optimizer._rechecking_relaxed_geometry = True
+    _, H, eigvals, _ = optimizer._hessian_system(gradient)
+    assert optimizer.quadmac_stats["full"] == full + 1
+    assert eigvals.shape[0] == H.shape[0]
+
+
+def test_quadmac_splits_a_seed_at_the_geometry_it_was_computed_at(tmp_path):
+    # MM curvature that changes with the MM positions, as after the MM relaxation.
+    geometry, ml, high, mm = _model_surface()
+    surface = geometry.calculator
+    surface.get_mm_oniom_hessian = lambda coords: torch.from_numpy(mm * (1.0 + float(coords[-1])))
+    seed = geometry.cart_coords.copy()
+    seed[-1] += 0.5
+    total = torch.from_numpy(mm * (1.0 + float(seed[-1])))
+    total[np.ix_(ml, ml)] += torch.from_numpy(high)
+    optimizer = quadmac_optimizer_class(tsopt.TSOPT_CLASS_MAP["rsprfo"], ml, seed_coords=seed)(
+        geometry, hessian_init="calc", trust_radius=0.1, verify_saddle=False,
+        out_dir=str(tmp_path), dump=False,
+    )
+    split = optimizer._split_high(total)
+    np.testing.assert_allclose(split.quadmac_high, high, atol=1e-12)
+    here = surface.get_mm_oniom_hessian(geometry.cart_coords)
+    here[np.ix_(ml, ml)] += torch.from_numpy(high)
+    np.testing.assert_allclose(split, here, atol=1e-12)
+
+
 def test_quadmac_minimization_leaves_no_negative_mode_of_the_environment(tmp_path):
     # The environment starts next to a saddle: the forces already meet the
     # force criterion, so a relaxation without curvature would stop here.
@@ -219,8 +255,8 @@ def test_quadmac_trust_norm_allows_the_same_rms_in_both_regions(tmp_path):
     assert optimizer._trust_step_norm(step) == pytest.approx(norm)
 
 
-@pytest.fixture
-def oniom_calculator(monkeypatch, tmp_path):
+@pytest.fixture(params=[False, True], ids=["free_ml", "frozen_ml_atom"])
+def oniom_calculator(request, monkeypatch, tmp_path):
     """A real ML/MM calculator on the smoke topology with a harmonic ML backend."""
     class Harmonic(mlmm_calc._MLBackend):
         supports_analytical_hessian = False
@@ -240,6 +276,8 @@ def oniom_calculator(monkeypatch, tmp_path):
     model = tmp_path / "model.pdb"
     model.write_text("\n".join(l for l in atoms if float(l[60:66]) < 1) + "\nEND\n")
     frozen = [i for i, line in enumerate(atoms) if float(line[60:66]) > 15]
+    if request.param:
+        frozen = sorted([*frozen, next(i for i, line in enumerate(atoms) if float(line[60:66]) < 1)])
     calculator = mlmm_calc.mlmm(
         input_pdb=str(smoke / "p_complex_layered.pdb"), real_parm7=str(smoke / "p_complex.parm7"),
         model_pdb=str(model), use_bfactor_layers=True, model_charge=-1, model_mult=1,
@@ -256,7 +294,8 @@ def test_mm_oniom_hessian_is_the_derivative_of_the_mm_oniom_gradient(oniom_calcu
     np.testing.assert_allclose(hessian, hessian.T, atol=1e-10)
     active = calculator.core.hess_active_atoms
     dofs = np.array([3 * atom + axis for atom in active for axis in range(3)])
-    model = {3 * calculator.core.full_to_hess_active[i] for i in calculator.core.selection_indices}
+    rows = calculator.core.full_to_hess_active
+    model = {3 * rows[i] for i in calculator.core.selection_indices if i in rows}
     for column in sorted({min(model), max(model) + 1, 0, dofs.size // 2, dofs.size - 1}):
         plus, minus = coords.copy(), coords.copy()
         plus[dofs[column]] += 1e-3
@@ -384,6 +423,7 @@ def _all_args(tmp_path, *extra):
         (["--quadmac"], "--quadmac requires --tsopt"),
         (["--quadmac", "--tsopt", "--opt-mode-post", "grad"], "QuadMac requires --opt-mode-post hess"),
         (["--quadmac", "--tsopt", "--embedcharge"], "embedding disables microiteration"),
+        (["--quadmac", "--tsopt", "--coord-type", "dlc"], "QuadMac requires Cartesian coordinates"),
     ],
 )
 def test_quadmac_all_rejects_incompatible_options_before_the_path_search(tmp_path, args, message):
