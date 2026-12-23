@@ -1,4 +1,4 @@
-"""MM convergence uses both configured force thresholds on intermediate steps."""
+"""Every MM micro relaxation uses all configured convergence criteria."""
 
 import numpy as np
 import pytest
@@ -19,15 +19,15 @@ from pysisyphus.optimizers.LBFGS import LBFGS
         ([5.0e-4, 4.0e-4, 0.0], 1.0e-3, True),
     ],
 )
-def test_intermediate_micro_checks_both_configured_forces(tmp_path, forces, threshold, expected):
+def test_micro_checks_both_configured_forces(tmp_path, forces, threshold, expected):
     geom = Geometry(["H"], np.zeros(3), coord_type="cart")
     opt = LBFGS(
         geom, thresh="baker", rms_force=threshold, out_dir=tmp_path,
-        **micro_convergence_kwargs(full_criteria=False),
+        **micro_convergence_kwargs(),
     )
     opt.forces = [np.array(forces)]
-    opt.energies = [0.0, 1.0e-5]
-    step = np.full(3, 1.0e-2)
+    opt.energies = [0.0, 1.0e-7]
+    step = np.full(3, 1.0e-4)
 
     converged, _ = opt.check_convergence(step)
 
@@ -43,11 +43,11 @@ def test_intermediate_micro_checks_both_configured_forces(tmp_path, forces, thre
         (1.0e-4, 1.0e-7, True),
     ],
 )
-def test_final_micro_checks_step_and_baker_energy(tmp_path, step, energy_change, expected):
+def test_micro_checks_step_and_baker_energy(tmp_path, step, energy_change, expected):
     geom = Geometry(["H"], np.zeros(3), coord_type="cart")
     opt = LBFGS(
         geom, thresh="baker", out_dir=tmp_path,
-        **micro_convergence_kwargs(full_criteria=True),
+        **micro_convergence_kwargs(),
     )
     opt.forces = [np.zeros(3)]
     opt.energies = [0.0, energy_change]

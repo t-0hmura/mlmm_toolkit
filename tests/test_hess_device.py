@@ -171,8 +171,9 @@ def quadratic_workflow(tmp_path, monkeypatch):
      [("hessian", 1), ("forces", 2), ("hessian", 1), ("energy", 1)]),
     ("dimer", (), ("auto",),
      [("hessian", 1), ("forces", 6), ("hessian", 1), ("forces", 6), ("hessian", 1), ("energy", 1)]),
+    # Re-recorded when every MM relaxation began to use all criteria of micro_thresh.
     ("rsprfo", ("--microiter", "--stop-plateau-window", "1"), ("cpu", "auto"),
-     [("forces", 3), ("hessian", 1), ("forces", 5), ("hessian", 1), ("energy", 1)]),
+     [("forces", 5), ("hessian", 1), ("forces", 4), ("hessian", 1), ("energy", 1)]),
 ], ids=["rfo-flatten", "rfo-macro", "lbfgs-flatten", "rsprfo", "rsirfo", "trim", "dimer", "ts-macro-plateau"])
 def test_hess_device_cpu_matches_auto_on_real_optimizers(
     quadratic_workflow, mode, extra, legacy_devices, evaluation_order,

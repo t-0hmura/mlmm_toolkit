@@ -758,7 +758,7 @@ def _run_microiter_opt(
     """Run macro/micro alternating optimization (Gaussian 16-style microiteration).
 
     Macro step: 1 RFO step moving ML atoms + link-atom MM parents (full ONIOM force).
-    Micro step: L-BFGS relaxes the remaining MM atoms to the two MM force thresholds.
+    Micro step: L-BFGS relaxes the remaining MM atoms to every criterion of ``micro_thresh``.
     Before accepting macro convergence, apply the full MM criteria and recheck.
     Link-atom MM parents are included in the macro step to maintain consistency
     of the link atom position across macro/micro boundaries.
@@ -818,7 +818,7 @@ def _run_microiter_opt(
     micro_attempts: List[OptimizerOutcome] = []
     micro_cycles_total = 0
 
-    def _relax_micro(*, full_criteria: bool = False) -> Tuple[OptimizerOutcome, int, Optional[str]]:
+    def _relax_micro() -> Tuple[OptimizerOutcome, int, Optional[str]]:
         """Run MM-only L-BFGS, copy the coordinates back, and record the attempt."""
 
         nonlocal micro_cycles_total
@@ -841,7 +841,7 @@ def _run_microiter_opt(
         micro_lbfgs_args["thresh"] = micro_thresh
         micro_lbfgs_args["out_dir"] = str(out_dir_path)
         micro_lbfgs_args["dump"] = False
-        micro_lbfgs_args.update(micro_convergence_kwargs(full_criteria=full_criteria))
+        micro_lbfgs_args.update(micro_convergence_kwargs())
 
         _micro_opt = LBFGS(micro_geom, **micro_lbfgs_args)
         with contextlib.redirect_stdout(io.StringIO()):
@@ -865,8 +865,6 @@ def _run_microiter_opt(
             torch.cuda.empty_cache()
         micro_attempts.append(outcome)
         micro_cycles_total += _micro_steps
-        if outcome.converged is True and not full_criteria:
-            emit("[microiter] MM forces met their criteria.", detail=True)
         return outcome, _micro_steps, detail
 
     try:
@@ -877,7 +875,7 @@ def _run_microiter_opt(
         latest_micro_stalled = False
         latest_micro_stop_reason = ""
 
-        # Relax MM to the force thresholds before the first macro gradient or
+        # Relax MM with every criterion before the first macro gradient or
         # fresh Hessian. The IRC seed is matched on the macro coordinates,
         # which MM-only relaxation freezes.
         if partition.has_micro_active:
@@ -1071,7 +1069,7 @@ def _run_microiter_opt(
             total_macro_steps += 1
             final_micro_steps = 0
             if macro_converged and partition.has_micro_active and not macro_optimizer.stop_requested:
-                final_micro, final_micro_steps, micro_stop_detail = _relax_micro(full_criteria=True)
+                final_micro, final_micro_steps, micro_stop_detail = _relax_micro()
                 latest_micro_stalled = final_micro.stalled
                 latest_micro_stop_reason = final_micro.stop_reason or ""
                 if final_micro.converged is not True:

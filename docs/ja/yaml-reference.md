@@ -387,7 +387,7 @@ microiter:
 - `opt --opt-mode hess` と、すべての Hessian TS mode（`hess`, `rsirfo`, `rsprfo`, `trim`）で使用可能
 - ML 原子を固定したまま、L-BFGS で MM 領域の力を最小化します
 - `micro_thresh` には `opt.thresh` と同じプリセットを書けます。`null` か省略のときは、マクロステップと同じ閾値を使います。
-- 各回の MM 緩和は、`micro_thresh` の力の最大値と RMS の条件を満たした時点で止めます。マクロステップが収束条件を満たすと、`micro_thresh` のすべての条件で MM 領域を緩和し、マクロステップの条件を確かめ直します。
+- 各回の MM 緩和は、`micro_thresh` のすべての条件を満たした時点で止めます。マクロステップが収束条件を満たすと、MM 領域をもう一度緩和し、マクロステップの条件を確かめ直します。
 
 ---
 
