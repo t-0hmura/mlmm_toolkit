@@ -95,8 +95,9 @@ def _symbol_from_aligned_atom_name(atom_name: str) -> Optional[str]:
         return None
     raw = atom_name[:4]
     if raw[0].isspace():
-        # LEaP writes GAFF chlorine and bromine from column 14 (" CL1", " BR1").
-        if raw[1:3].upper() in {"CL", "BR"}:
+        # LEaP writes GAFF chlorine and bromine (" CL1", " BR1") and heme iron (" FE ")
+        # from column 14.
+        if raw[1:3].upper() in {"CL", "BR"} or raw.strip().upper() == "FE":
             return raw[1:3].capitalize()
         return _normalize_symbol(raw.lstrip()[:1])
     if raw[0].isdigit():
