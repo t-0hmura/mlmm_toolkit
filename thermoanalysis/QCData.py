@@ -5,6 +5,28 @@ from collections.abc import Mapping
 import numpy as np
 
 
+# Coordinates are known to PDB rounding (0.001 A). Atoms this close to one line
+# form a linear molecule for the rigid modes, the rotor and the symmetry number.
+LINEAR_TOLERANCE_ANG = 1.0e-3
+
+
+def _line_fit(coords3d):
+    """Return centred coordinates and the axis of their least-squares line."""
+    centered = coords3d - coords3d.mean(axis=0)
+    axis = np.linalg.svd(centered, full_matrices=False)[2][0]
+    return centered, axis
+
+
+def is_linear_geometry(coords3d):
+    """Whether every atom lies within LINEAR_TOLERANCE_ANG of one line (Angstrom)."""
+    coords3d = np.asarray(coords3d, dtype=float).reshape(-1, 3)
+    if len(coords3d) < 3:
+        return True
+    centered, axis = _line_fit(coords3d)
+    offsets = centered - np.outer(centered @ axis, axis)
+    return bool(np.linalg.norm(offsets, axis=1).max() <= LINEAR_TOLERANCE_ANG)
+
+
 def symmetry_number_from_point_group(point_group):
     """Return the external rotational symmetry number for a point group."""
     fixed = {
@@ -62,6 +84,20 @@ def detect_point_group_and_symmetry_number(atomic_numbers, coords3d):
         from ase.data import chemical_symbols
     except ImportError:
         return "C1", 1, "auto-fallback"
+
+    if len(atomic_numbers) > 2 and is_linear_geometry(coords3d):
+        # pymsym misses the inversion centre once coordinates are rounded.
+        centered, axis = _line_fit(coords3d)
+        axial = centered @ axis
+        order = np.argsort(axial)
+        mirror = order[::-1]
+        centrosymmetric = np.array_equal(
+            atomic_numbers[order], atomic_numbers[mirror]
+        ) and bool(
+            np.all(np.abs(axial[order] + axial[mirror]) <= 2 * LINEAR_TOLERANCE_ANG)
+        )
+        point_group = "Dinfh" if centrosymmetric else "Cinfv"
+        return point_group, symmetry_number_from_point_group(point_group), "auto"
 
     try:
         elements = [
@@ -147,9 +183,7 @@ class QCData:
         self.set_data(data)
 
         self.standard_orientation()
-        I = self.inertia_tensor()
-        w, v = np.linalg.eigh(I)
-        self._linear = (abs(w[0]) < 1e-8) and (abs(w[1] - w[2]) < 1e-8)
+        self._linear = is_linear_geometry(self.coords3d)
 
     def set_data(self, data):
         expect = set("coords3d wavenumbers scf_energy masses mult".split())

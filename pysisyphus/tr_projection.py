@@ -8,6 +8,9 @@ from typing import Sequence
 import numpy as np
 import torch
 
+from pysisyphus.constants import BOHR2ANG
+from thermoanalysis.QCData import is_linear_geometry
+
 
 TR_PROJECTION_MODES = ("constrained",)
 
@@ -144,6 +147,14 @@ def active_tr_basis(
     n_active = len(active_tuple)
 
     full_q, full_rank = _orthonormal_columns(_rigid_basis(coords, masses), rtol=rtol)
+    if (
+        full_rank == 6
+        and n_active == n_atoms
+        and is_linear_geometry(coords.detach().cpu().numpy() * BOHR2ANG)
+    ):
+        # A rounded linear molecule keeps a tiny moment about its axis; that
+        # last singular vector is a bend, not a rigid rotation.
+        full_q, full_rank = full_q[:, :5], 5
     if n_active == 0:
         info = TRProjectionInfo(
             mode, 0, full_rank, full_rank, float(rtol), active_tuple, frozen_tuple
