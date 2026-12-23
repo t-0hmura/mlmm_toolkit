@@ -59,7 +59,7 @@ from mlmm.workflows.path_opt import (
     _select_hei_index,
     _release_dmf_interpolation_cache,
     _torch_dmf_runtime_kwargs,
-    _shared_frozen_reference,
+    _frozen_references,
     resolve_dmf_solve_tol,
 )
 from mlmm.workflows.opt import (
@@ -610,7 +610,6 @@ def _run_dmf_between(
     from mlmm.core.utils import is_verbose
 
     ref_images = [_geom_to_ase(g) for g in geoms_for_dmf]
-    fix_ref_positions = _shared_frozen_reference(ref_images, fix_atoms)
     charge = int(calc_cfg.get("model_charge", 0))
     spin = int(calc_cfg.get("model_mult", 1))
     for img in ref_images:
@@ -677,7 +676,8 @@ def _run_dmf_between(
         **torch_dmf_kwargs,
     )
 
-    for image in mxflx.images:
+    anchors = _frozen_references(ref_images, fix_atoms, len(mxflx.images))
+    for image, anchor in zip(mxflx.images, anchors):
         if "charge" not in image.info:
             image.info["charge"] = charge
         if "spin" not in image.info:
@@ -685,7 +685,7 @@ def _run_dmf_between(
         if fix_atoms:
             harmonic_calc = HarmonicFixAtoms(
                 indices=fix_atoms,
-                ref_positions=fix_ref_positions,
+                ref_positions=anchor,
                 k_fix=k_fix,
             )
             image.calc = SumCalculator([ase_calc, harmonic_calc])

@@ -215,7 +215,7 @@ def test_shared_frozen_reference_is_copied_from_first_image_and_read_only() -> N
         path_opt._shared_frozen_reference([first, second], [2])
 
 
-def test_recursive_dmf_reuses_first_image_anchor_for_every_restraint(
+def test_recursive_dmf_restrains_frozen_atoms_between_the_endpoint_positions(
     tmp_path, monkeypatch
 ) -> None:
     _install_fake_dmf(monkeypatch, status=0, reason=b"Solve succeeded")
@@ -247,6 +247,16 @@ def test_recursive_dmf_reuses_first_image_anchor_for_every_restraint(
     )
 
     assert len(result.images) == len(captured) == 3
-    for reference in captured:
-        np.testing.assert_allclose(reference, [[0.0, 0.0, 0.0]])
-    assert not np.allclose(captured[-1], [[3.0, 0.0, 0.0]])
+    np.testing.assert_allclose([r[0, 0] for r in captured], [0.0, 1.5, 3.0])
+
+
+def test_frozen_references_follow_endpoints_that_were_not_aligned() -> None:
+    from ase import Atoms
+
+    first = Atoms("H2", positions=[[0.0, 0.0, 0.0], [0.0, 0.0, 1.0]])
+    last = Atoms("H2", positions=[[0.2, 0.0, 0.0], [0.0, 0.0, 3.0]])
+    anchors = path_opt._frozen_references([first, last], [0], 3)
+    np.testing.assert_allclose([a[0, 0] for a in anchors], [0.0, 0.1, 0.2])
+    same = path_opt._frozen_references([first, first.copy()], [0, 1], 3)
+    assert all(np.array_equal(a, first.positions) for a in same)
+    assert path_opt._frozen_references([first, last], [], 2) == [None, None]
