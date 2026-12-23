@@ -1110,6 +1110,118 @@ def _echo_mep_diagram_inputs(
     click.echo(f"[diagram] build_energy_diagram.energies_kcal = {energies_repr}")
 
 
+def _build_mep_diagram_data(
+    combined_all: CombinedPath,
+) -> Tuple[Dict[str, Any], List[str]]:
+    """Reduce the complete path to public diagram labels and energies."""
+    # Map each segment index → list of frame indices
+    frame_seg_indices: List[int] = [int(getattr(im, "mep_seg_index", 0) or 0) for im in combined_all.images]
+    seg_to_frames: Dict[int, List[int]] = {}
+    for ii, sidx in enumerate(frame_seg_indices):
+        if sidx <= 0:
+            continue
+        seg_to_frames.setdefault(int(sidx), []).append(ii)
+
+    # Build TS groups (each bond-change segment starts a group)
+    ts_groups: List[Dict[str, Any]] = []
+    current: Optional[Dict[str, Any]] = None
+
+    for s in combined_all.segments:
+        idxs = seg_to_frames.get(int(s.seg_index), [])
+        if not idxs:
+            continue
+
+        if s.kind == "seg" and s.summary and s.summary.strip() != "(no covalent changes detected)":
+            # New TS group
+            imax = idxs[_segment_hei_index(
+                [combined_all.images[j] for j in idxs],
+                [combined_all.energies[j] for j in idxs], s,
+            )]
+            ts_e = float(combined_all.energies[imax])
+            first_im_e = float(combined_all.energies[idxs[-1]])
+            current = {
+                "ts_label": f"TS{s.seg_index}",
+                "ts_energy": ts_e,
+                "first_im_energy": first_im_e,
+                "tail_im_energy": first_im_e,
+                "has_extra": False,
+                "index": int(s.seg_index),
+            }
+            ts_groups.append(current)
+        else:
+            # Kink/bridge: fold into current group as "extra" and update tail energy
+            if current is not None:
+                current["tail_im_energy"] = float(combined_all.energies[idxs[-1]])
+                current["has_extra"] = True
+            else:
+                # pre-TS region without bond change → ignore
+                pass
+
+    # Clip endpoints to first/last bond-change segment edges
+    start_idx_for_diag = 0
+    end_idx_for_diag = len(combined_all.energies) - 1
+    bc_segments_in_order: List[SegmentReport] = [
+        s for s in combined_all.segments
+        if (s.kind == "seg" and s.summary and s.summary.strip() != "(no covalent changes detected)")
+    ]
+    if bc_segments_in_order:
+        first_bc = bc_segments_in_order[0]
+        last_bc = bc_segments_in_order[-1]
+        idxs_first_bc = seg_to_frames.get(int(first_bc.seg_index), [])
+        idxs_last_bc = seg_to_frames.get(int(last_bc.seg_index), [])
+        if idxs_first_bc:
+            start_idx_for_diag = int(idxs_first_bc[0])
+        if idxs_last_bc:
+            end_idx_for_diag = int(idxs_last_bc[-1])
+
+    # Compose compressed labels/energies & human-readable chain
+    labels: List[str] = ["R"]
+    energies_eh: List[float] = [float(combined_all.energies[start_idx_for_diag])]
+    chain_tokens: List[str] = ["R"]
+
+    for i, g in enumerate(ts_groups, start=1):
+        last_group = (i == len(ts_groups))
+
+        # TS
+        labels.append(g["ts_label"])
+        energies_eh.append(g["ts_energy"])
+        chain_tokens.extend(["-->", g["ts_label"]])
+
+        # For the last TS group: compress directly to P (no IMs)
+        if last_group:
+            continue
+
+        # IM1 (always keep)
+        labels.append(f"IM{g['index']}_1")
+        energies_eh.append(g["first_im_energy"])
+        chain_tokens.extend(["-->", f"IM{g['index']}_1"])
+
+        # IM2 (represent all extra kink/bridge before next TS)
+        if g["has_extra"]:
+            labels.append(f"IM{g['index']}_2")
+            energies_eh.append(g["tail_im_energy"])
+            chain_tokens.extend(["-|-->", f"IM{g['index']}_2"])
+
+    # Product
+    labels.append("P")
+    energies_eh.append(float(combined_all.energies[end_idx_for_diag]))
+    chain_tokens.extend(["-->", "P"])
+
+    # Convert to kcal/mol relative to R
+    e0 = energies_eh[0]
+    energies_kcal = [(e - e0) * AU2KCALPERMOL for e in energies_eh]
+    energies_au = list(energies_eh)
+    diagram_payload = {
+        "name": "energy_diagram_MEP",
+        "labels": list(labels),
+        "energies_kcal": energies_kcal,
+        "ylabel": "ΔE (kcal/mol)",
+        "energies_au": energies_au,
+        "image": None,
+    }
+    return diagram_payload, chain_tokens
+
+
 def _raw_path_outcome(
     item_id: str,
     *,
@@ -2884,111 +2996,9 @@ def cli(
 
         diagram_payload: Optional[Dict[str, Any]] = None
         try:
-            # Map each segment index → list of frame indices
-            frame_seg_indices: List[int] = [int(getattr(im, "mep_seg_index", 0) or 0) for im in combined_all.images]
-            seg_to_frames: Dict[int, List[int]] = {}
-            for ii, sidx in enumerate(frame_seg_indices):
-                if sidx <= 0:
-                    continue
-                seg_to_frames.setdefault(int(sidx), []).append(ii)
-
-            # Build TS groups (each bond-change segment starts a group)
-            ts_groups: List[Dict[str, Any]] = []
-            current: Optional[Dict[str, Any]] = None
-
-            for s in combined_all.segments:
-                idxs = seg_to_frames.get(int(s.seg_index), [])
-                if not idxs:
-                    continue
-
-                if s.kind == "seg" and s.summary and s.summary.strip() != "(no covalent changes detected)":
-                    # New TS group
-                    imax = idxs[_segment_hei_index(
-                        [combined_all.images[j] for j in idxs],
-                        [combined_all.energies[j] for j in idxs], s,
-                    )]
-                    ts_e = float(combined_all.energies[imax])
-                    first_im_e = float(combined_all.energies[idxs[-1]])
-                    current = {
-                        "ts_label": f"TS{s.seg_index}",
-                        "ts_energy": ts_e,
-                        "first_im_energy": first_im_e,
-                        "tail_im_energy": first_im_e,
-                        "has_extra": False,
-                        "index": int(s.seg_index),
-                    }
-                    ts_groups.append(current)
-                else:
-                    # Kink/bridge: fold into current group as "extra" and update tail energy
-                    if current is not None:
-                        current["tail_im_energy"] = float(combined_all.energies[idxs[-1]])
-                        current["has_extra"] = True
-                    else:
-                        # pre-TS region without bond change → ignore
-                        pass
-
-            # Clip endpoints to first/last bond-change segment edges
-            start_idx_for_diag = 0
-            end_idx_for_diag = len(combined_all.energies) - 1
-            bc_segments_in_order: List[SegmentReport] = [
-                s for s in combined_all.segments
-                if (s.kind == "seg" and s.summary and s.summary.strip() != "(no covalent changes detected)")
-            ]
-            if bc_segments_in_order:
-                first_bc = bc_segments_in_order[0]
-                last_bc = bc_segments_in_order[-1]
-                idxs_first_bc = seg_to_frames.get(int(first_bc.seg_index), [])
-                idxs_last_bc = seg_to_frames.get(int(last_bc.seg_index), [])
-                if idxs_first_bc:
-                    start_idx_for_diag = int(idxs_first_bc[0])
-                if idxs_last_bc:
-                    end_idx_for_diag = int(idxs_last_bc[-1])
-
-            # Compose compressed labels/energies & human-readable chain
-            labels: List[str] = ["R"]
-            energies_eh: List[float] = [float(combined_all.energies[start_idx_for_diag])]
-            chain_tokens: List[str] = ["R"]
-
-            for i, g in enumerate(ts_groups, start=1):
-                last_group = (i == len(ts_groups))
-
-                # TS
-                labels.append(g["ts_label"])
-                energies_eh.append(g["ts_energy"])
-                chain_tokens.extend(["-->", g["ts_label"]])
-
-                # For the last TS group: compress directly to P (no IMs)
-                if last_group:
-                    continue
-
-                # IM1 (always keep)
-                labels.append(f"IM{g['index']}_1")
-                energies_eh.append(g["first_im_energy"])
-                chain_tokens.extend(["-->", f"IM{g['index']}_1"])
-
-                # IM2 (represent all extra kink/bridge before next TS)
-                if g["has_extra"]:
-                    labels.append(f"IM{g['index']}_2")
-                    energies_eh.append(g["tail_im_energy"])
-                    chain_tokens.extend(["-|-->", f"IM{g['index']}_2"])
-
-            # Product
-            labels.append("P")
-            energies_eh.append(float(combined_all.energies[end_idx_for_diag]))
-            chain_tokens.extend(["-->", "P"])
-
-            # Convert to kcal/mol relative to R
-            e0 = energies_eh[0]
-            energies_kcal = [(e - e0) * AU2KCALPERMOL for e in energies_eh]
-            energies_au = list(energies_eh)
-            diagram_payload = {
-                "name": "energy_diagram_MEP",
-                "labels": list(labels),
-                "energies_kcal": energies_kcal,
-                "ylabel": "ΔE (kcal/mol)",
-                "energies_au": energies_au,
-                "image": None,
-            }
+            diagram_payload, chain_tokens = _build_mep_diagram_data(combined_all)
+            labels = diagram_payload["labels"]
+            energies_kcal = diagram_payload["energies_kcal"]
 
             # Log exact inputs to build_energy_diagram, and the human-readable chain
             _echo_mep_diagram_inputs(labels, energies_kcal)
