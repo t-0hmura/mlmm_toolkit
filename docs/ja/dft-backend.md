@@ -65,7 +65,7 @@ mlmm all -i result_all/segments/seg_01/ts.pdb \
 | ファイル | 内容 |
 |---|---|
 | `segments/seg_NN/dft/{R,TS,P}/` | 各状態の DFT 一点計算の結果 |
-| `segments/seg_NN/energy_diagram_DFT.png` | MLIP/MM の構造での DFT のエネルギー図 |
+| `segments/seg_NN/energy_diagram_DFT.png` | MLIP/MM の構造での、ML 領域の DFT エネルギーの図 |
 | `segments/seg_NN/energy_diagram_G_DFT_plus_MLIP.png` | DFT のエネルギーに MLIP/MM の熱補正を足した図（`--thermo` のとき） |
 | `energy_diagram_DFT_all.png`、`energy_diagram_G_DFT_plus_MLIP_all.png` | 全セグメントをまとめた同じ図（出力ディレクトリの直下） |
 

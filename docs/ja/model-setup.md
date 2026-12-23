@@ -80,7 +80,7 @@ ML 領域の外の原子は、2 つの MM の層に分かれます。各原子�
 
 ### Hessian の範囲を絞る
 
-`--hessian-cutoff` を付けると、ML 領域からその距離以内の可動 MM 原子だけを Hessian に入れます。`freq` の振動解析と、`tsopt` の最後の振動解析では、解析する原子（`--active-dof-mode`。デフォルトの `partial` は ML 領域と可動 MM の全部）を Hessian が覆っている必要があります。Hessian のほうが狭いと計算の前にエラーで止まるので、解析する原子も一緒に絞ってください。ML だけの Hessian にするときは `--hessian-cutoff 0.0 --active-dof-mode ml-only` を渡します。`all` には `--hessian-cutoff` がありません。Hessian の MM の部分の計算方法は [MM Hessian](mlmm-calc.md#mm-hessian) にあります。
+`--hessian-cutoff` を付けると、ML 領域からその距離以内の可動 MM 原子だけを Hessian に入れます。`freq` の振動解析と、`tsopt` の最後の振動解析では、解析する原子（`--active-dof-mode`。デフォルトの `partial` は ML 領域と可動 MM の全部）を Hessian が覆っている必要があります。Hessian のほうが狭いと計算の前にエラーで止まるので、解析する原子も一緒に絞ってください。ML だけの Hessian にするときは `--hessian-cutoff 0.0 --active-dof-mode ml-only` を渡します。`irc` は可動原子がすべて Hessian に入っている必要があり、YAML の `calc.hess_cutoff` や `calc.hess_mm_atoms` で外れる原子があると、同じようにエラーで止まります。`all` には `--hessian-cutoff` がありません。Hessian の MM の部分の計算方法は [MM Hessian](mlmm-calc.md#mm-hessian) にあります。
 
 可動 MM 原子が多い系では、{ref}`マイクロイテレーション <ja-microiteration>`（`tsopt` と `opt --opt-mode hess` でデフォルトで有効）が ML のステップの合間に MM 原子を力場だけで緩和するので、MLIP を呼ぶ回数が減ります。
 

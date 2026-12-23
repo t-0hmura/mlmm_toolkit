@@ -65,7 +65,7 @@ With `-b dft`, the output has the same layout as an MLIP/MM run in the same mode
 | File | Content |
 |---|---|
 | `segments/seg_NN/dft/{R,TS,P}/` | DFT single-point result for each state |
-| `segments/seg_NN/energy_diagram_DFT.png` | DFT energy diagram on the MLIP/MM geometries |
+| `segments/seg_NN/energy_diagram_DFT.png` | Diagram of the DFT energy of the ML region on the MLIP/MM geometries |
 | `segments/seg_NN/energy_diagram_G_DFT_plus_MLIP.png` | DFT energy plus the MLIP/MM thermal correction (with `--thermo`) |
 | `energy_diagram_DFT_all.png`, `energy_diagram_G_DFT_plus_MLIP_all.png` | The same diagrams over all segments, at the top of the output directory |
 

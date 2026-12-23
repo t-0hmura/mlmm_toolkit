@@ -411,12 +411,12 @@ IRC は `execution_status` と `scientific_status` を出し、方向ごとの�
 | `config` | object | 実効設定。`mep_mode` は GSM/DMF（MEP を探さない TS-only モードでは `---`）、`ts_opt_mode` / `endpoint_opt_mode` は設定した後処理のプリセットを示します。一般の `opt_mode*` は実際に使った CLI の値を記録します。`path_opt_mode` は端点の事前最適化に使う単一構造オプティマイザであり（`preopt` を参照）、MEP の経路アルゴリズムではありません。 |
 | `mlip_precision_post` | string \| null | TS 最適化・IRC・端点の最適化・freq の実効の `tf32` / `fp32` / `fp64`（`--precision-post`）。指定しなければ `mlip_precision` と同じ |
 | `n_segments_reactive` | int | kink・bridge 以外の反応セグメント数 |
-| `rate_limiting_step` | object | 反応セグメントのうち局所障壁が最大のもの。`{segment, barrier_kcal, method}` と、`mep_barrier_kcal`（MEP 上の障壁。TS-only モードでは無し）を持ちます。障壁は、すべてのセグメントで得られる最も高い水準の手法（`DFT//MLIP/MM_Gibbs` > `DFT` > `MLIP_Gibbs` > `MLIP` > `MEP`。`--backend dft` では `MLIP_Gibbs` と `MLIP` の代わりに `DFT/MM_Gibbs` と `DFT/MM`）で取ります。microkinetics に基づく律速段階の判定ではありません。 |
-| `overall_reaction_energy_kcal` | float | 全体反応エネルギー。すべての反応セグメントを含む最も高い水準の手法のエネルギー図で、最初の状態を基準にした最後の状態のエネルギーです。MEP のエネルギー図は、セグメントを作らなかった区間も含みます |
+| `rate_limiting_step` | object | 反応セグメントのうち局所障壁が最大のもの。`{segment, barrier_kcal, method}` と、`mep_barrier_kcal`（MEP 上の障壁。TS-only モードでは無し）を持ちます。障壁は、すべてのセグメントで得られる最も高い水準の手法（`DFT//MLIP/MM_Gibbs` > `DFT` > `MLIP_Gibbs` > `MLIP` > `MEP`。`--backend dft` では `MLIP_Gibbs` と `MLIP` の代わりに `DFT/MM_Gibbs` と `DFT/MM`）で取ります。`DFT` は ML(DFT)/MM のエネルギー（`post_segments[].dft_mlmm`）です。microkinetics に基づく律速段階の判定ではありません。 |
+| `overall_reaction_energy_kcal` | float | 全体反応エネルギー。すべての反応セグメントを含む最も高い水準の手法のエネルギー図で、最初の状態を基準にした最後の状態のエネルギーです。`DFT` のときは、DFT の図にある ML 領域のエネルギーではなく、ML(DFT)/MM のエネルギーで計算します。MEP のエネルギー図は、セグメントを作らなかった区間も含みます |
 | `overall_reaction_energy_method` | string | 全体の反応エネルギーの手法。`rate_limiting_step.method` と同じ一覧から、それ以下の水準を使います |
 | `post_segments` | list | セグメントごとの TS/IRC/freq/DFT 結果 |
 | `post_segments[].tsopt.n_imaginary_modes` / `.imaginary_frequencies_cm` | int / float[] | 最適化した TS の n_imag と虚振動数 (cm⁻¹, 負の値) |
-| `post_segments[].mlip` / `.gibbs_mlip` / `.dft` / `.gibbs_dft_mlip` | object | 1 つのレベルでの R・TS・P のエネルギーと、`barrier_kcal`・`delta_kcal`・`energies_kcal`。順に ML/MM の電子エネルギー（`--tsopt`）、ML/MM の Gibbs エネルギー（`--thermo`）、DFT のエネルギー（`--dft`）、DFT//ML/MM の Gibbs エネルギー（`--thermo` と `--dft`）です |
+| `post_segments[].mlip` / `.gibbs_mlip` / `.dft` / `.dft_mlmm` / `.gibbs_dft_mlip` | object | 1 つのレベルでの R・TS・P のエネルギーと、`barrier_kcal`・`delta_kcal`・`energies_kcal`。順に ML/MM の電子エネルギー（`--tsopt`）、ML/MM の Gibbs エネルギー（`--thermo`）、ML 領域の DFT エネルギー（`.dft`）と ML(DFT)/MM のエネルギー（`.dft_mlmm`）（`--dft`）、DFT//ML/MM の Gibbs エネルギー（`--thermo` と `--dft`）です |
 | `post_segments[].tsopt.energy_valid` / `.structure_valid` | bool | `energy_valid`: 最終 TS のエネルギーが有限の数。`structure_valid`: 最終 TS の構造ファイルがあり、座標が有限。これらの確認のために追加の Hessian や最適化は実行しません |
 | `post_segments[].tsopt.n_opt_cycles` / `.max_cycles` | int / int\|null | TS 最適化で実行したサイクル数と設定上限。通常の非収束時にも記録します。 |
 | `post_segments[].tsopt.stopped_on_energy_plateau` | bool \| absent | TS 最適化がエネルギープラトーで止まったときに `true`（`tsopt` の `result.json` と同じ）。そのセグメントが IRC へ進むのは n_imag = 1 のときだけ |
