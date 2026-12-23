@@ -745,4 +745,22 @@ if abs(d_e) < 1.0e-6 or np.max(np.abs(f_ee - f_me)) < 1.0e-6:
 print(f"[smoke] PASS test80: embedding shifts the energy by {d_e:.6f} Eh")
 PY
 
+# test81: --quadmac moves the ML and movable MM atoms together in each macro step of
+# opt and tsopt, with the Hessian on the GPU and on the CPU.
+python run_limited.py mlmm opt -i r_complex_layered.pdb --parm7 p_complex.parm7 -q -1 -m 1 --opt-mode hess --quadmac --max-cycles 5 --thresh gau_loose --out-dir test81_opt_quadmac > test81_opt_quadmac.out 2>&1
+python run_limited.py mlmm tsopt -i p_complex_layered.pdb --parm7 p_complex.parm7 -q -1 -m 1 --opt-mode hess --quadmac --hess-device cpu --max-cycles 5 --thresh gau_loose --out-dir test81_tsopt_quadmac > test81_tsopt_quadmac.out 2>&1
+python - <<'PY'
+import json
+import math
+from pathlib import Path
+
+for name in ("test81_opt_quadmac", "test81_tsopt_quadmac"):
+    result = json.loads(Path(name, "result.json").read_text(encoding="utf-8"))
+    if (result.get("microiteration") or {}).get("quadmac") is not True:
+        raise SystemExit(f"[smoke] FAIL {name}: the run did not use QuadMac")
+    if not math.isfinite(float(result["energy_hartree"])):
+        raise SystemExit(f"[smoke] FAIL {name}: non-finite energy")
+print("[smoke] PASS test81: QuadMac macro steps in opt and tsopt")
+PY
+
 echo "[smoke] PASS: required GPU, ML/MM, Hessian-handoff, and structure-I/O lane completed with zero skips."
