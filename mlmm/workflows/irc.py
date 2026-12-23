@@ -977,8 +977,8 @@ def cli(
                 "IRC needs every movable atom in the Hessian, but the configured "
                 "Hessian target leaves movable atoms out before evaluation; missing "
                 f"1-based atom indices: {preview}{suffix}. Remove hess_cutoff / "
-                "hess_mm_atoms (the default covers all movable atoms) or freeze "
-                "these atoms."
+                "hess_mm_atoms (the default covers all movable atoms), list these "
+                "atoms in hess_mm_atoms, or freeze them."
             )
 
         def _current_hessian_active_dofs() -> np.ndarray:

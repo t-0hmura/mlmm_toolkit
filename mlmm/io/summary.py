@@ -1456,6 +1456,9 @@ def write_summary_log(dest: Path, payload: Dict[str, Any]) -> None:
                     root_out_path,
                 )
                 _emit_energy_block(
+                    lines, "ML(DFT)/MM energies", seg.get("dft_mlmm"), root_out_path
+                )
+                _emit_energy_block(
                     lines, "DFT//MLIP/MM Gibbs", seg.get("gibbs_dft_mlip"), root_out_path
                 )
 
@@ -1486,6 +1489,12 @@ def write_summary_log(dest: Path, payload: Dict[str, Any]) -> None:
                     entry["dft_barrier"] = dft_payload.get("barrier_kcal")
                 if dft_payload.get("delta_kcal") is not None:
                     entry["dft_delta"] = dft_payload.get("delta_kcal")
+            if not primary_is_dft and seg.get("dft_mlmm"):
+                total_payload = seg.get("dft_mlmm") or {}
+                if total_payload.get("barrier_kcal") is not None:
+                    entry["dft_mlmm_barrier"] = total_payload.get("barrier_kcal")
+                if total_payload.get("delta_kcal") is not None:
+                    entry["dft_mlmm_delta"] = total_payload.get("delta_kcal")
             if not primary_is_dft and seg.get("gibbs_dft_mlip"):
                 gd_payload = seg.get("gibbs_dft_mlip") or {}
                 if gd_payload.get("barrier_kcal") is not None:
@@ -1509,6 +1518,8 @@ def write_summary_log(dest: Path, payload: Dict[str, Any]) -> None:
             table_rows.extend([
                 (f"model-region DFT {delta}E{dagger} [kcal/mol]", "dft_barrier"),
                 (f"model-region DFT {delta}E  [kcal/mol]", "dft_delta"),
+                (f"ML(DFT)/MM {delta}E{dagger} [kcal/mol]", "dft_mlmm_barrier"),
+                (f"ML(DFT)/MM {delta}E  [kcal/mol]", "dft_mlmm_delta"),
                 (f"DFT//MLIP/MM {delta}G{dagger} [kcal/mol]", "gibbs_dft_mlip_barrier"),
                 (f"DFT//MLIP/MM {delta}G  [kcal/mol]", "gibbs_dft_mlip_delta"),
             ])

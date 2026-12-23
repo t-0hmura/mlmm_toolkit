@@ -2225,6 +2225,9 @@ def _enrich_summary(
             except (TypeError, ValueError):
                 return False
 
+        same_dft, same_thermo = _segments_share_settings(
+            [post_by_idx.get(seg.get("index")) for seg in reactive]
+        )
         for candidate_method, candidate_key in (
             ("DFT//MLIP/MM_Gibbs", "gibbs_dft_mlip"),
             # ``dft`` is the ML-region DFT energy alone; rank the subtractive
@@ -2233,6 +2236,10 @@ def _enrich_summary(
             (primary_gibbs_method, "gibbs_mlip"),
             (primary_method, "mlip"),
         ):
+            if ("dft" in candidate_key and not same_dft) or (
+                "gibbs" in candidate_key and not same_thermo
+            ):
+                continue
             if all(
                 _has_finite_barrier(
                     (post_by_idx.get(seg.get("index")) or {}).get(candidate_key)
@@ -3399,20 +3406,21 @@ def _run_tsopt_on_hei(hei_pdb: Path,
                       mm_backend: Optional[str] = None,
                       use_cmap: Optional[bool] = None,
                       ref_pdb: Optional[Path] = None,
+                      start_xyz: Optional[Path] = None,
                       precision: Optional[str] = None) -> Tuple[Path, Optional[Path], Any]:
     """
     Run tsopt CLI on a HEI structure; return
     ``(final_ts_pdb_path, final_ts_xyz_path, ts_geom)``.
 
-    When *ref_pdb* (layered PDB with B-factor layer info) is given, the HEI XYZ
-    is used as input and *ref_pdb* is passed via ``--ref-pdb`` so that the
-    calculator correctly detects ML/MM layers from B-factors.
+    When *ref_pdb* (layered PDB with B-factor layer info) and *start_xyz* (the
+    full-precision copy of *hei_pdb*) are given, the XYZ is used as input and
+    *ref_pdb* is passed via ``--ref-pdb`` so that the calculator correctly
+    detects ML/MM layers from B-factors.
     """
     overrides = overrides or {}
     # Prefer HEI XYZ (full precision) + layered ref-pdb (B-factor layer info)
-    hei_xyz = hei_pdb.with_suffix(".xyz")
-    if ref_pdb is not None and hei_xyz.exists():
-        input_file = hei_xyz
+    if ref_pdb is not None and start_xyz is not None:
+        input_file = start_xyz
         topology_pdb = ref_pdb
     else:
         input_file = hei_pdb
@@ -4236,6 +4244,55 @@ def _common_dft_settings(settings: Sequence[Any]) -> Optional[Dict[str, Any]]:
     ignored = {"max_cycle", "lowmem", "scf_stepwise_grid", "engine"}
     comparable = [{k: v for k, v in value.items() if k not in ignored} for value in settings]
     return settings[0] if all(value == comparable[0] for value in comparable[1:]) else None
+
+
+def _scan_terminal_seeds_usable(result: dict, paths: Sequence[Path]) -> bool:
+    """Validate terminal scan seeds despite earlier constrained-step failures."""
+    stages = result.get("stages")
+    if not isinstance(stages, list) or len(stages) != len(paths) or not paths:
+        return False
+    leaves = {item.get("item_id"): item for item in (result.get("stage_outcomes") or [])
+              if isinstance(item, dict)}
+    for index, (stage, path) in enumerate(zip(stages, paths), start=1):
+        if not isinstance(stage, dict) or stage.get("index") != index:
+            return False
+        leaf = leaves.get(f"stage_{index}", {})
+        no_optimization = (
+            stage.get("n_steps") == 0 and stage.get("converged") is None
+            and leaf.get("usable") is True
+            and leaf.get("reason") == "no_optimization_requested"
+        )
+        if stage.get("converged") is not True and not no_optimization:
+            return False
+        energy = stage.get("final_energy_hartree")
+        if (isinstance(energy, bool) or not isinstance(energy, (int, float))
+                or not np.isfinite(energy)):
+            return False
+        try:
+            with prepare_input_structure(path) as prepared:
+                geometry = geom_loader(prepared.geom_path, coord_type="cart")
+                coordinates = np.asarray(geometry.cart_coords)
+                if not coordinates.size or not np.isfinite(coordinates).all():
+                    return False
+        except Exception:
+            return False
+    return True
+
+
+def _segments_share_settings(post_segments: Sequence[Any]) -> Tuple[bool, bool]:
+    """Whether the segments share (DFT settings, temperature and pressure).
+
+    ``--resume-segment`` keeps the earlier segments, so a later one can differ.
+    """
+    def same(values: List[Any]) -> bool:
+        known = [value for value in values if value]
+        return all(value == known[0] for value in known)
+
+    dft = [((segment or {}).get("dft") or {}).get("settings") for segment in post_segments]
+    return (
+        not all(dft) or _common_dft_settings(dft) is not None,
+        same([(segment or {}).get("thermo_conditions") for segment in post_segments]),
+    )
 
 
 def _dft_energy_ha(result: Dict[str, Any]) -> Optional[float]:
@@ -6554,6 +6611,9 @@ def cli(
             )  # reusable deliverable (--model-pdb input for follow-up runs)
             _echo_detail(f"[all] ML region definition → {_shown_path(ml_region_pdb)}{_ml_region_summary_suffix(ml_region_pdb)}")
 
+    # An explicit ML region also defines the one of the scan and the path stages.
+    model_pdb_args = [] if model_pdb_override is None else ["--model-pdb", str(ml_region_pdb)]
+
     _resolve_all_ml_region(first_full_input, ml_region_pdb, work_dir)
 
     # mm_parm: use --parm if provided, otherwise run tleap
@@ -6995,6 +7055,7 @@ def cli(
         seg_dir: Path,
         seg_tag: Optional[str],
         ts_start: Path,
+        ts_start_xyz: Optional[Path],
         ref_pdb: Optional[Path],
         irc_model_pdb: Path,
         struct_template: Path,
@@ -7045,6 +7106,7 @@ def cli(
             mm_backend=mm_backend,
             use_cmap=use_cmap,
             ref_pdb=ref_pdb,
+            start_xyz=ts_start_xyz,
         )
 
         tsopt_payload = dict(getattr(g_ts, "_tsopt_result", {}) or {})
@@ -7745,6 +7807,11 @@ def cli(
             _thermo_symmetry = build_thermo_symmetry_provenance(thermo_payloads)
             if _thermo_symmetry:
                 record["thermo_symmetry"] = _thermo_symmetry
+            if do_thermo:
+                record["thermo_conditions"] = {
+                    key: (thermo_payloads.get("TS") or {}).get(key)
+                    for key in ("temperature_K", "pressure_atm")
+                }
             _structs_seg = {"R": p_react, "TS": pT, "P": p_prod}
             record["mlip"] = build_energy_level_dict(
                 labels=["R", "TS", "P"],
@@ -7834,15 +7901,14 @@ def cli(
         layered_pdb = layered_inputs[0]
         # When --ref-pdb is given and input is XYZ, copy the XYZ next to the layered PDB
         # so that _run_tsopt_on_hei can use XYZ (full precision) + layered PDB (topology)
+        xyz_companion: Optional[Path] = None
         if (
             ref_pdb_for_topology is not None
             and _original_input_paths[0].suffix.lower() == ".xyz"
         ):
             xyz_companion = layered_pdb.with_suffix(".xyz")
-            if not xyz_companion.exists():
-                shutil.copy2(_prepared_all_inputs[0].geom_path, xyz_companion)
-                _echo(f"[all] Copied XYZ input → {xyz_companion} (full precision for tsopt)")
-        pocket_ref = ref_pdb_for_topology if ref_pdb_for_topology is not None else layered_pdb
+            shutil.copy2(_prepared_all_inputs[0].geom_path, xyz_companion)
+            _echo(f"[all] Copied XYZ input → {xyz_companion} (full precision for tsopt)")
         freq_root = _resolve_override_dir(tsroot / "freq", freq_out_dir)
         dft_root = _resolve_override_dir(tsroot / "dft", dft_out_dir)
         # The TS-only route is the segment post-processing for one segment
@@ -7853,9 +7919,10 @@ def cli(
             seg_dir=tsroot,
             seg_tag=None,
             ts_start=layered_pdb,
+            ts_start_xyz=xyz_companion,
             ref_pdb=layered_pdb,
-            irc_model_pdb=pocket_ref,
-            struct_template=pocket_ref,
+            irc_model_pdb=layered_pdb,
+            struct_template=layered_pdb,
             segment_tsopt_overrides=tsopt_overrides,
             freq_root=freq_root,
             dft_root=dft_root,
@@ -7873,7 +7940,7 @@ def cli(
             ensure_dir(struct_dir)
             try:
                 _ts_xyz, _ts_vis = _save_single_geom_for_tools(
-                    g_ts, pocket_ref, struct_dir, "ts"
+                    g_ts, layered_pdb, struct_dir, "ts"
                 )
                 _tsopt_record["published_structure_xyz"] = str(_ts_xyz)
                 _tsopt_record["published_structure_pdb"] = str(_ts_vis)
@@ -8409,6 +8476,7 @@ def cli(
 
     # Stage 1d: Optional scan (single-structure only) to build ordered pocket inputs
     pockets_for_path: List[Path]
+    scan_diagnostics: Optional[dict] = None
     if is_single and has_scan and not resuming:
         _echo_section("====== [all] Stage 1d — Staged scan on layered full-system PDB (single-structure mode) ======")
         ensure_dir(scan_dir)
@@ -8440,6 +8508,7 @@ def cli(
             "--out-json",
         ]
         scan_args.append("--detect-layer" if detect_layer else "--no-detect-layer")
+        scan_args.extend(model_pdb_args)
 
         if dump_override_requested:
             scan_args.append("--dump" if dump else "--no-dump")
@@ -8491,8 +8560,9 @@ def cli(
             if not isinstance(scan_result, dict):
                 raise ValueError("scan result is not an object")
         except (OSError, ValueError) as exc:
-            logger.warning("Could not read scan citation provenance: %s", exc)
-            scan_result = {}
+            raise click.ClickException(
+                f"[all] Could not read the scan outcome from {scan_dir / 'result.json'}: {exc}"
+            ) from exc
         if scan_preopt_use or any(stage.get("optimizer_status") for stage in scan_result.get("stages", [])):
             path_optimizers.add("lbfgs" if scan_opt_mode_use == "grad" else "rfo")
 
@@ -8515,6 +8585,18 @@ def cli(
                 stage_refs.append(pdb.resolve())
         if not stage_results:
             raise click.ClickException("[all] No stage result files found under scan/.")
+        if scan_result.get("scientific_status") != "success":
+            if not _scan_terminal_seeds_usable(scan_result, stage_results):
+                reasons = scan_result.get("scientific_status_reasons") or []
+                detail = "; ".join(str(reason) for reason in reasons) or "unknown reason"
+                raise click.ClickException(
+                    f"[all] Staged scan did not produce usable terminal seeds: {detail}"
+                )
+            _echo("[all] WARNING: Scan has incomplete intermediate steps; continuing from valid terminal seeds.", err=True)
+        scan_diagnostics = {key: scan_result[key] for key in (
+            "scientific_status", "scientific_status_reasons", "stages",
+            "preopt_converged", "stage_outcomes",
+        ) if key in scan_result}
         _echo_detail("[all] Collected scan stage files:")
         for p in stage_results:
             _echo_detail(f"  - {p}")
@@ -8543,7 +8625,8 @@ def cli(
         pockets_for_path = list(layered_inputs)
 
     # --- Global pre-alignment for coordinate continuity across segments ---
-    if not resuming and not refine_path and len(pockets_for_path) >= 2:
+    # Scan stages keep the frame and the frozen atoms of their input.
+    if not resuming and not refine_path and not has_scan and len(pockets_for_path) >= 2:
         try:
             _echo("[all] Pre-aligning all input structures to first frame...")
             _align_dir = path_dir / "pre_align"
@@ -8633,6 +8716,7 @@ def cli(
         ps_args.extend(["--parm", str(real_parm7_path)])
         # Layered PDBs use automatic B-factor detection by default.
         ps_args.append("--detect-layer" if detect_layer else "--no-detect-layer")
+        ps_args.extend(model_pdb_args)
 
         # User-tunable parent defaults stay absent so child YAML remains the
         # effective middle layer. Pipeline-owned output paths are always set.
@@ -8746,6 +8830,7 @@ def cli(
                 mep_ref_pdb = ref_pdb_for_seg
             # Forward explicit automatic layer detection.
             po_args.append("--detect-layer" if detect_layer else "--no-detect-layer")
+            po_args.extend(model_pdb_args)
             po_args.extend(
                 _build_path_child_argv(
                     explicit_params,
@@ -9115,6 +9200,8 @@ def cli(
         except Exception:
             summary_loaded = {}
     summary: Dict[str, Any] = summary_loaded if isinstance(summary_loaded, dict) else {}
+    if scan_diagnostics is not None:
+        summary["scan"] = scan_diagnostics
     summary["resume_identity"] = resume_identity
     if resuming:
         summary["energy_diagrams"] = retained_energy_diagrams(
@@ -9437,12 +9524,14 @@ def cli(
             "post_dir": str(seg_dir),
             "reference_mode": _reference_mode_status,
         }
+        hei_xyz = hei_pocket_pdb.with_suffix(".xyz")
         post = _post_process_segment(
             segment_log,
             seg_idx=seg_idx,
             seg_dir=seg_dir,
             seg_tag=str(seg_tag),
             ts_start=hei_pocket_pdb,
+            ts_start_xyz=hei_xyz if hei_xyz.exists() else None,
             ref_pdb=layered_inputs[0] if layered_inputs else None,
             irc_model_pdb=hei_pocket_pdb,
             struct_template=hei_pocket_pdb,
@@ -9537,14 +9626,15 @@ def cli(
         (segment.get("dft") or {}).get("settings") for segment in post_segment_logs
     ]) is not None
 
+    _, same_thermo = _segments_share_settings(post_segment_logs)
     _all_diagram_specs = [
         (True, tsopt_seg_energies, "energy_diagram_MLIP_all",
          f"({_primary_diagram_label}, TSOPT + IRC; all segments)", None),
-        (do_thermo, g_mlip_seg_energies, "energy_diagram_G_MLIP_all",
+        (do_thermo and same_thermo, g_mlip_seg_energies, "energy_diagram_G_MLIP_all",
          f"({_primary_diagram_label} + Thermal Correction; all segments)", "ΔG (kcal/mol)"),
         (comparable_dft, dft_seg_energies, "energy_diagram_DFT_all",
          f"({dft_method_fallback}; all segments)", None),
-        (comparable_dft and do_thermo, g_dft_mlip_seg_energies, "energy_diagram_G_DFT_plus_MLIP_all",
+        (comparable_dft and do_thermo and same_thermo, g_dft_mlip_seg_energies, "energy_diagram_G_DFT_plus_MLIP_all",
          f"({dft_method_fallback} // ML/MM + Thermal Correction; all segments)", "ΔG (kcal/mol)"),
     ]
     from mlmm.workflows._all_helpers import has_complete_segment_energy_series
