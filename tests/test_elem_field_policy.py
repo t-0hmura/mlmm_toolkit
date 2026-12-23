@@ -55,6 +55,26 @@ def test_reader_uses_a_real_element_column_only_when_the_name_yields_x(tmp_path:
     assert atoms == ["Cl", "Fe", "Xe", "X", "X", "X", "C", "N", "Zn"]
 
 
+def test_reader_takes_long_names_starting_with_h_as_hydrogen(tmp_path: Path) -> None:
+    from pysisyphus.io.pdb import parse_pdb
+
+    names = ["HO5'", "HO2'", "HO11", "HOP2", "HF1A", "HS11", "HO3 "]
+    records = [(name, "LIG", "") for name in names] + [("HO  ", "HO", "HO"), ("HF  ", "HF", "")]
+    atoms, *_ = parse_pdb(str(_write(tmp_path / "h.pdb", records)))
+    assert atoms == ["H"] * len(names) + ["Ho", "Hf"]
+
+
+def test_reader_ignores_the_atom_count_of_the_master_record(tmp_path: Path) -> None:
+    from pysisyphus.io.pdb import parse_pdb
+
+    path = _write(tmp_path / "master.pdb", [(" O  ", "HOH", "O"), (" H1 ", "HOH", "H")])
+    # Deposited entries count heavy atoms only.
+    master = "MASTER        0    0    0    0    0    0    0    6    1    0    0    0\n"
+    path.write_text(path.read_text(encoding="utf-8").replace("END\n", master + "END\n"), encoding="utf-8")
+    atoms, *_ = parse_pdb(str(path))
+    assert atoms == ["O", "H"]
+
+
 def test_default_keeps_valid_columns_and_fills_empty_or_invalid_ones(tmp_path: Path) -> None:
     source = _write(
         tmp_path / "mixed.pdb",

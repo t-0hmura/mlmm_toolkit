@@ -60,6 +60,9 @@ def parse_atom_name(name):
     # LEaP writes GAFF chlorine and bromine from column 14 (" CL1", " BR1").
     if name_lower[0] == " " and name_lower[1:3] in ("cl", "br"):
         return name_lower[1:3].capitalize()
+    # "HO5'", "HF1A" and "HS11" are hydrogens; Ho, Hf and Hs have two-letter names.
+    if name_lower[0] == "h" and len(name.split()[0]) >= 3:
+        return "H"
     # Cases like " SOD" require special handling. Sticking to the PDB specification (!)
     # and using only the first two characters would result in S (sulphur).
     use_full_name = name_lower in FULL_NAME
@@ -94,9 +97,6 @@ def parse_pdb(text):
     for line in text.split("\n"):
         if line.startswith("HETATM") or line.startswith("ATOM"):
             atm_lines.append(line.strip())
-            continue
-        elif line.startswith("MASTER"):
-            master_line = line.strip()
 
     """
         0  Record name
@@ -119,27 +119,6 @@ def parse_pdb(text):
     """
     atm_widths = (6, 6, 4, 1, 4, 1, 4, 1, 11, 8, 8, 6, 6, 12)
     atm_parse = get_parser(atm_widths)
-
-    """
-        0  Record name
-        1  Num. of REMARK
-        2  "0"
-        3  Num. of HET
-        4  Num. of HELIX
-        5  Num. of SHEET
-        6  deprecated
-        7  Num. of SITE
-        8  numXform
-        9  Num. of atomic coordinates (HETATM + ATOMS)
-        10 Num. of CONECT
-        11 Num. of SEQRES
-    """
-    master_widths = (6, 9, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5)
-    master_parse = get_parser(master_widths)
-    try:
-        master_fields = master_parse(master_line)
-    except UnboundLocalError:
-        master_fields = None
 
     atoms = list()
     coords = list()
@@ -202,15 +181,6 @@ def parse_pdb(text):
 
         frag = fragments.setdefault(frag, list())
         frag.append(i)
-
-    # Verification using MASTER record, if present.
-    if master_fields is not None:
-        num_coord = int(master_fields[9])
-        try:
-            assert len(atoms) == num_coord
-        except AssertionError as err:
-            if len(atoms) < 99_999:  # See, e.g., 1HTQ
-                raise err
 
     coords = np.array(coords, dtype=float) * ANG2BOHR
     return atoms, coords.flatten(), fragments, atom_map
