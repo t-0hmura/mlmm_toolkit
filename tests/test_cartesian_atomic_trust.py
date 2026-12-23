@@ -257,6 +257,8 @@ def test_native_run_applies_distributed_steps_without_extra_hessian_calls(tmp_pa
     initial = optimizer.geometry.coords.copy()
     calculator = AnalyticSaddle(initial, tmp_path)
     optimizer.geometry.set_calculator(calculator)
+    # The toy Cartesian potential is not invariant under rigid motions.
+    optimizer._rigid_projected_hessian = lambda H: H
     optimizer.run()
     assert calculator.hessian_calls == 1
     assert len(optimizer.steps) == 3 and not optimizer.is_converged

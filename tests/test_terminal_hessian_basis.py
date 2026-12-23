@@ -66,6 +66,8 @@ def test_terminal_full_model_to_first_partial_hessian_keeps_stationary_candidate
         dump=False, out_dir=tmp_path,
     )
     assert geometry.within_partial_hessian is None
+    # The toy Cartesian potential is not invariant under rigid motions.
+    optimizer._rigid_projected_hessian = lambda H: H
     optimizer.run()
 
     assert optimizer.is_converged
@@ -202,6 +204,8 @@ def test_rsirf_saved_numpy_model_to_physical_tensor_hessian(
         previous(step)
 
     monkeypatch.setattr(optimizer, "validate_terminal_saddle_for_step", observe)
+    # The toy Cartesian potential is not invariant under rigid motions.
+    optimizer._rigid_projected_hessian = lambda H: H
     optimizer.run()
     assert optimizer.is_converged
     assert len(before_maps) == 1

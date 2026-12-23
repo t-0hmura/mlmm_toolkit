@@ -13,6 +13,8 @@ def model(values, gradient, cycles=25):
     values, gradient = np.asarray(values, dtype=np.float32), np.asarray(gradient, dtype=np.float32)
     opt = rs_optimizer(cycles)
     opt.geometry = Geometry(['H'], np.zeros(3), coord_type='cart')
+    # The toy Cartesian potential is not invariant under rigid motions.
+    opt._rigid_projected_hessian = lambda H: H
     opt.H = opt.cur_H = np.diag(values)
     opt.forces = [-gradient.copy()]
     opt.small_eigval_thresh = 1e-8

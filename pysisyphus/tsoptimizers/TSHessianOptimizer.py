@@ -10,13 +10,16 @@ from pysisyphus._array import as_numpy
 from pysisyphus.Geometry import Geometry
 from pysisyphus._array import as_numpy
 from pysisyphus.helpers_pure import log
-from pysisyphus.normal_modes import DEFAULT_FREQUENCY_ZERO_CUTOFF_CM
+from pysisyphus.normal_modes import DEFAULT_FREQUENCY_ZERO_CUTOFF_CM, _safe_masses_amu
 from pysisyphus.intcoords.augment_bonds import augment_bonds
 from pysisyphus.intcoords.PrimTypes import normalize_prim_input, normalize_prim_inputs
 from pysisyphus.optimizers import poly_fit
 from pysisyphus.optimizers.guess_hessians import ts_hessian, HessInit
 from pysisyphus.optimizers.HessianOptimizer import HessianOptimizer, HessUpdate
 from pysisyphus.optimizers.Optimizer import ConvInfo, get_data_model
+from pysisyphus.tr_projection import (
+    DEFAULT_TR_PROJECTION, full_cartesian_tr_basis, project_hessian_inplace,
+)
 
 from pysisyphus.helpers import array2string
 import torch
@@ -1673,6 +1676,48 @@ class TSHessianOptimizer(HessianOptimizer):
                     step = component * mode + orthogonal
         self.saddle_recovery_steps += 1
         return step
+
+    def _rigid_projected_hessian(self, H):
+        """Remove the rigid motions that the frozen atoms leave free.
+
+        Away from a stationary point a Cartesian rotation has curvature
+        -g.L^2x/|Lx|^2 and can become the followed root. Projected directions
+        get a zero eigenvalue, which filter_small_eigvals drops, so they are
+        neither followed nor stepped along. self.H stays unprojected for the
+        quasi-Newton update. Without free rigid motions H itself is returned.
+        """
+        geometry = self.geometry
+        if geometry.internal or geometry.coord_type not in ("cart", "cartesian"):
+            return H
+        n_atoms = len(geometry.atoms)
+        dofs = np.arange(3 * n_atoms)
+        if self.using_active_dofs:
+            dofs = np.asarray(self.active_dof_indices, dtype=int).reshape(-1)
+        if (
+            dofs.size == 0
+            or dofs.size != H.shape[0]
+            or np.unique(dofs).size != dofs.size
+            or dofs.min() < 0
+            or dofs.max() >= 3 * n_atoms
+        ):
+            return H
+        # Atoms outside the optimizer space are as fixed as frozen atoms.
+        movable = np.bincount(dofs // 3, minlength=n_atoms) == 3
+        movable[np.asarray(geometry.freeze_atoms, dtype=int)] = False
+        basis, _ = full_cartesian_tr_basis(
+            torch.as_tensor(geometry.cart_coords.reshape(-1, 3)),
+            torch.as_tensor(_safe_masses_amu(geometry.atomic_numbers)),
+            np.flatnonzero(movable),
+            mode=getattr(geometry, "tr_projection", DEFAULT_TR_PROJECTION),
+        )
+        if basis.shape[1] == 0:
+            return H
+        basis = basis[torch.as_tensor(dofs)]
+        if isinstance(H, torch.Tensor):
+            return project_hessian_inplace(H.clone(), basis)
+        projected = np.array(H, copy=True)
+        project_hessian_inplace(torch.from_numpy(projected), basis)
+        return projected
 
     def _translation_mode_mask(self, eigvecs):
         """Identify pure, feasible whole-system translations in Cartesian space."""

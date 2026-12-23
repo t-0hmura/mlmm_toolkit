@@ -462,6 +462,8 @@ def _ts_optimizer(tmp_path, x, **kwargs):
     )
     opt_kwargs.update(kwargs)
     opt = RSPRFOptimizer(geom, **opt_kwargs)
+    # The toy Cartesian potential is not invariant under rigid motions.
+    opt._rigid_projected_hessian = lambda H: H
     return geom, opt
 
 
@@ -1956,6 +1958,8 @@ def test_exact_phva_ignores_negative_translation_and_uses_vibration(tmp_path) ->
         check_eigval_structure=True,
         out_dir=tmp_path,
     )
+    # The toy Cartesian potential is not invariant under rigid motions.
+    opt._rigid_projected_hessian = lambda H: H
     opt.prepare_opt()
     opt.coords = [geom.coords.copy()]
     opt.cart_coords = [geom.cart_coords.copy()]
@@ -2004,6 +2008,8 @@ def test_recovery_tracks_physical_mode_past_more_negative_tr_artifact(
         out_dir=tmp_path,
     )
 
+    # The toy Cartesian potential is not invariant under rigid motions.
+    opt._rigid_projected_hessian = lambda H: H
     opt.run()
 
     stretch = np.array([-1.0, 0.0, 0.0, 1.0, 0.0, 0.0])

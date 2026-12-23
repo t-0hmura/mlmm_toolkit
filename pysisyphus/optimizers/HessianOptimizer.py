@@ -1565,8 +1565,10 @@ class HessianOptimizer(Optimizer):
             gradient = self.active_from_full(gradient_full)
 
         # xp.linalg.eigh handles both backends.
-        eigvals, eigvecs = get_xp(H).linalg.eigh(H)
-        _keep_update_eigensystem(self, H, eigvals, eigvecs)
+        H_eig = self._rigid_projected_hessian(H)
+        eigvals, eigvecs = get_xp(H_eig).linalg.eigh(H_eig)
+        _keep_update_eigensystem(self, H_eig, eigvals, eigvecs)
+        del H_eig
         # Neglect small eigenvalues
         eigvals, eigvecs = self.filter_small_eigvals(
             eigvals, eigvecs, own_eigvecs=True,
@@ -1574,6 +1576,10 @@ class HessianOptimizer(Optimizer):
 
         self.cur_H = H
         return gradient, H, eigvals, eigvecs
+
+    def _rigid_projected_hessian(self, H):
+        """Return the matrix to diagonalize; minimizers use H unchanged."""
+        return H
 
     def _mw_frequencies_and_modes(self):
         """Return PHVA frequencies/modes using the final ``freq`` criterion.
