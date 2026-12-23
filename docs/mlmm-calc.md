@@ -87,6 +87,8 @@ When a macro step meets its convergence criteria, the MM atoms are relaxed again
 
 Microiteration is controlled by `--microiter/--no-microiter` (default: on). It runs in `opt --opt-mode hess` and in the Hessian TS modes of `tsopt` (`hess`, `rsirfo`, `rsprfo`, `trim`); `tsopt` uses `hess` by default. The micro-step keys are listed under [`microiter`](yaml-reference.md#microiter) in the YAML Reference.
 
+`--quadmac` changes the macro step: the ML atoms and all movable MM atoms move together, and the MM part of the Hessian is computed analytically at every step (QuadMac, [Vreven et al. 2006](https://doi.org/10.1080/00268970500417846)). The MM relaxation that follows is the same. Use it when imaginary modes that involve MM atoms remain after the optimization. It is off by default and works in `opt --opt-mode hess`, in `tsopt` with `hess` or `rsprfo`, and in `all`, but not with `--embedcharge`, `--mm-backend openmm`, or DLC coordinates.
+
 ```{note}
 **Why the MM parents of link atoms move in the macro step:**
 With the scaled (g-factor) link atom, `r_L = (1−g)·r_QM + g·r_MM` ties the link-atom position to **both** the QM and the MM parent. If the MM parent moved during the micro step (under MM forces with no ML contribution), the link atom would shift between cycles and the macro-step energy would oscillate. Moving the MM parents together with the ML atoms in the macro step, and holding them fixed in the micro step, removes this mismatch.

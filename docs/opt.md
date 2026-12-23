@@ -123,6 +123,7 @@ The options shared by every ML/MM calculation command are explained once in {ref
 | `--opt-mode` | `grad` / `hess` | `grad` | Optimizer: L-BFGS / RFO (`lbfgs` and `rfo` are aliases) |
 | `--hess-device` | `auto` / `cuda` / `cpu` | `auto` | Device for storing and using the Hessian in RFO and `--flatten`. `cpu` moves the evaluated matrix to CPU |
 | `--microiter/--no-microiter` | flag | `True` | With `hess`, alternate RFO steps of the ML region with L-BFGS relaxations of the movable MM atoms |
+| `--quadmac/--no-quadmac` | flag | `False` | With `hess`, move the ML and movable MM atoms together in each macro step ({ref}`QuadMac <microiteration>`) |
 | `--mm-only/--no-mm-only` | flag | `False` | Minimize the whole system on the MM force field only (`grad` only) |
 | `--thresh` | preset | `gau` | Convergence criteria (`gau_loose`, `gau`, `gau_tight`, `gau_vtight`, `baker`, `never`; see below) |
 | `--max-cycles` | integer | `100000` | Maximum number of optimization cycles, shared with the `--flatten` rounds |

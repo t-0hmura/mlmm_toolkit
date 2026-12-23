@@ -87,6 +87,8 @@ Hessian では、2 つの親原子のブロックに自己項 `Jᵀ H_link J` �
 
 マイクロイテレーションは `--microiter/--no-microiter`（デフォルトはオン）で切り替えます。使われるのは `opt --opt-mode hess` と、`tsopt` の Hessian 型のモード（`hess`、`rsirfo`、`rsprfo`、`trim`）で、`tsopt` のデフォルトは `hess` です。マイクロステップの設定キーは、YAML 設定の一覧の [`microiter`](yaml-reference.md#microiter) にあります。
 
+`--quadmac` を付けると、マクロステップで ML 原子とすべての可動 MM 原子を一緒に動かし、Hessian の MM の部分を毎ステップ解析的に計算します（QuadMac、[Vreven ら 2006](https://doi.org/10.1080/00268970500417846)）。続く MM の緩和は同じです。最適化の後に、MM 原子が関わる虚振動が残ったときに使ってください。デフォルトはオフで、`opt --opt-mode hess`、`tsopt` の `hess` と `rsprfo`、`all` で使えます。`--embedcharge`、`--mm-backend openmm`、DLC 座標とは併用できません。
+
 ```{note}
 **リンク原子の MM 側の親原子をマクロステップで動かす理由：**
 scaled（g-factor）のリンク原子では、`r_L = (1−g)·r_QM + g·r_MM` によって、リンク原子の位置が QM 側と MM 側の**両方**の親原子に結び付いています。マイクロステップで MM 側の親原子が（ML の寄与のない MM の力だけで）動くと、サイクルの間でリンク原子の位置がずれ、マクロステップのエネルギーが振動します。MM 側の親原子をマクロステップで ML 原子と一緒に動かし、マイクロステップでは止めておくことで、このずれをなくします。

@@ -380,6 +380,7 @@ ML/MM 最適化のマイクロイテレーションの設定です。`--microite
 microiter:
  micro_thresh: null       # MM緩和の収束プリセット（L-BFGS）; null → マクロステップと同じ
  micro_max_cycles: 100000 # マイクロイテレーションサイクル上限
+ quadmac: false           # マクロステップで ML 原子と可動 MM 原子を一緒に動かす（--quadmac）
 ```
 
 **注記:**

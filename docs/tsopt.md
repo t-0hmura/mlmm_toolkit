@@ -160,6 +160,7 @@ The options shared by every ML/MM calculation command are explained once in {ref
 | `--hess-device` | `auto` / `cuda` / `cpu` | `auto` | Device for storing and using the Hessian in all TS optimizers and frequency analysis. `cpu` moves the evaluated matrix to CPU |
 | `--ref-mode` | path | `None` | Reference direction for the reaction mode (`.npz`, `.npy`, or text). `all` passes it from the MEP; you normally leave it unset. Not used by Dimer |
 | `--microiter/--no-microiter` | flag | `True` | Alternate each macro TS step with an L-BFGS relaxation of the movable MM atoms. Not used by Dimer; with `--embedcharge`, the optimization runs without microiteration |
+| `--quadmac/--no-quadmac` | flag | `False` | With RS-P-RFO, move the ML and movable MM atoms together in each macro step ({ref}`QuadMac <microiteration>`) |
 | `--hessian-calc-mode` | `FiniteDifference` / `Analytical` | `FiniteDifference` | How the ML-region Hessian is computed |
 | `--flatten/--no-flatten` | flag | `False` | Remove extra imaginary modes |
 | `--freeze-atoms` | text | `None` | Extra atoms to freeze (1-based, comma-separated, for example `'1,3,5'`) |

@@ -9,7 +9,7 @@ mlmm-toolkit で得られる TS と経路は、仮説として立てた機構の
 | 仮説の機構から計算を始める | 作る結合・切れる結合・移る H を書き出し、入力モードを選ぶ | {ref}`仮説から始める <ja-mechanism-hypothesis>` |
 | 協奏か段階かで計算を組む | `-s` のリテラルをまとめる・分ける | {ref}`反応の分け方を決める <ja-mechanism-split>` |
 | TS が得られたかを見る | n_imag と IRC の端点を確かめる | {ref}`TS を確かめる <ja-mechanism-check-ts>` |
-| n_imag が 2 以上で、余分なモードは反応部位の外 | `--flatten` を付ける。余分なモードが ML 領域と可動 MM 原子にまたがるなら `tsopt --no-microiter --flatten`、Hessian の範囲を絞っていたら広げ直す | {ref}`TS が得られないとき <ja-ts-search-fails>` |
+| n_imag が 2 以上で、余分なモードは反応部位の外 | `--flatten` を付ける。余分なモードが ML 領域と可動 MM 原子にまたがるなら `--quadmac` を付け、Hessian の範囲を絞っていたら広げ直す | {ref}`TS が得られないとき <ja-ts-search-fails>` |
 | n_imag が 2 以上で、2 つのモードがどちらも反応の結合を動かす | 段に分けて試す | {ref}`TS が得られないとき <ja-ts-search-fails>`、{ref}`反応の分け方を決める <ja-mechanism-split>` |
 | n_imag が 0、または候補が R・P の側へ滑り落ちた | `--refine-path` を付ける、別の初期構造から始める | {ref}`TS が得られないとき <ja-ts-search-fails>` |
 | 候補の機構を比べる、または IRC の端点が狙った R・P と違う | 段の順を入れ替える、段階と協奏を比べる、ML 領域の範囲を見直す | {ref}`候補の機構を比べる <ja-mechanism-compare>` |
@@ -78,7 +78,7 @@ TS 最適化が成功すると、反応モードの虚振動が 1 つ出ます�
 - **余分なモードが反応部位の外にある**（側鎖や水の回転など）：`--flatten` を付けてやり直してください。`tsopt`・`all` で使えます。最適化の後に n_imag が 2 以上なら、余分なモードに沿って構造を少しずらして最適化をやり直し、デフォルトでは最大 {ref}`50 回 <ja-flatten-precedence-caveat>` まで繰り返します。
 - **高次の鞍点で止まった**（n_imag が 2 以上のまま収束した）：その TS 最適化の最後の構造（`tsopt` の `final_geometry.*`、`all` では `segments/seg_NN/ts/` の中）から、同じ `--parm7` と `--model-pdb` で `--flatten` を付けた `tsopt` を始める方法もあります。
 - **`--flatten` の後**：IRC の両端をもう一度確かめてください。n_imag が 1 になっても、別の反応の TS 候補に移ることがあります。
-- **余分なモードが ML 領域と可動 MM 原子にまたがる**（基質と一緒に動く水など）：`tsopt` はデフォルトで {ref}`マイクロイテレーション <ja-microiteration>` を使うので、TS のステップで動くのは ML 原子とそれに結合した MM 原子だけです。`tsopt` に `--no-microiter --flatten` を付けてやり直し、TS のオプティマイザが可動原子のすべてを動かすようにしてください。`all` には `--microiter` が無いので、`all` の実行の `--parm7` と `--model-pdb` を `tsopt` に渡します。
+- **余分なモードが ML 領域と可動 MM 原子にまたがる**（基質と一緒に動く水など）：`tsopt` はデフォルトで {ref}`マイクロイテレーション <ja-microiteration>` を使うので、TS のステップで動くのは ML 原子とそれに結合した MM 原子だけです。`--quadmac` を付けて（`tsopt` でも `all` でも可）やり直し、TS のオプティマイザが可動原子のすべてを動かすようにしてください。それでも残るときは、`all` の実行の `--parm7` と `--model-pdb` を渡して `tsopt --no-microiter --flatten` を実行します。
 - **Hessian の範囲を絞っていた**：`tsopt` に小さい [`--hessian-cutoff`](model-setup.md#hessian-の範囲を絞る) を付けていたら、広げるか外して、デフォルト（可動 MM 原子のすべて）に戻してください。
 - **`--flatten` を使わない方法**：余分なモードのファイル `vib/imag_*_trj.xyz` と、B-factor に層を保った `vib/imag_*.pdb` には 20 のフレームがあり、6 番目と 16 番目が両方向に最も大きくずらした構造です。ビューアでこの 2 つをそれぞれ別の PDB に保存し、同じ電荷とスピンで、それぞれを TS-only モードか `tsopt` の初期構造にします。
   ```bash

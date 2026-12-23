@@ -417,6 +417,7 @@ ML Hessian evaluations needed.
 microiter:
  micro_thresh: null       # Convergence preset for MM relaxation (L-BFGS); null → same as macro thresh
  micro_max_cycles: 100000 # Micro-iteration cycle cap
+ quadmac: false           # Move ML and movable MM atoms together in the macro step (--quadmac)
 ```
 
 **Notes:**

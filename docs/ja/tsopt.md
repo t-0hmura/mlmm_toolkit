@@ -160,6 +160,7 @@ ML/MM の計算コマンドに共通のオプションは {ref}`ML/MM の共通�
 | `--hess-device` | `auto` / `cuda` / `cpu` | `auto` | TS 最適化と振動数解析で Hessian を保持し、行列演算を行うデバイス。`cpu` は評価済みの行列を CPU に移します |
 | `--ref-mode` | パス | `None` | 反応モードの参照方向（`.npz`, `.npy`, テキスト）。`all` が MEP から渡すもので、通常は指定しない。Dimer 法では使わない |
 | `--microiter/--no-microiter` | フラグ | `True` | 各マクロ TS ステップと、可動 MM 原子の L-BFGS 緩和を交互に実行。Dimer 法では使わず、`--embedcharge` ではマイクロイテレーションなしで最適化する |
+| `--quadmac/--no-quadmac` | フラグ | `False` | RS-P-RFO のマクロステップで、ML 原子と可動 MM 原子を一緒に動かす（{ref}`QuadMac <ja-microiteration>`） |
 | `--hessian-calc-mode` | `FiniteDifference` / `Analytical` | `FiniteDifference` | ML 領域の Hessian の計算法（有限差分 / 解析的） |
 | `--flatten/--no-flatten` | フラグ | `False` | 余分な虚振動を除く |
 | `--freeze-atoms` | 文字列 | `None` | 追加で固定する原子（1 始まり、カンマ区切り: 例 `'1,3,5'`） |
