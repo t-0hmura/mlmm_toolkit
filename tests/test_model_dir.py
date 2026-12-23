@@ -442,6 +442,8 @@ def _install_fake_mace(monkeypatch) -> list:
         ("omol:extra_large", "mace_omol", "MACE-omol-0-extra-large-1024.model", "extra_large"),
         ("MACE-POLAR-1-M", "mace_polar", "MACE-POLAR-1-M.model", "polar-1-m"),
         ("MACE-OFF23_small", "mace_off", "MACE-OFF23_small.model", "small"),
+        ("medium", "mace_off", "MACE-OFF23_medium.model", "medium"),
+        ("omol:", "mace_omol", "MACE-omol-0-extra-large-1024.model", None),
     ],
 )
 def test_mace_passes_the_local_file_as_model(

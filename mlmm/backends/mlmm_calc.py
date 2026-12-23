@@ -1401,9 +1401,13 @@ def _mace_model_argument(factory: str, alias: Optional[str]) -> Optional[str]:
     """The MLMM_MODEL_DIR file of a MACE foundation model, else ``alias``.
 
     ``factory`` is the mace-torch function that loads ``alias``; each accepts
-    a path to an existing model file in place of the name.
+    a path to an existing model file in place of the name. ``mace_omol`` loads
+    ``extra_large`` when no name is given.
     """
-    filename = MACE_WEIGHT_FILES.get((factory, alias)) if alias else None
+    if alias is None and factory == "mace_omol":
+        filename = MACE_WEIGHT_FILES[(factory, "extra_large")]
+    else:
+        filename = MACE_WEIGHT_FILES.get((factory, alias)) if alias else None
     local = use_local_weights("mace", filename)
     return alias if local is None else str(local)
 
@@ -1521,7 +1525,9 @@ class _MACEBackend(_ASEMLBackend):
         else:
             # Treat as a local model file or direct mace_off model
             self._ase_calc = mace_off(
-                model=mace_model, device=device_str, default_dtype=mace_dtype
+                model=_mace_model_argument("mace_off", mace_model),
+                device=device_str,
+                default_dtype=mace_dtype,
             )
 
         from mlmm.io.summary import register_mace_model_type
