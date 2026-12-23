@@ -262,7 +262,7 @@ def validate_quadmac(
         raise click.UsageError(
             "QuadMac is unavailable with --embedcharge because embedding disables microiteration."
         )
-    if str(coord_type).strip().lower() not in ("cart", "cartesian"):
+    if str(coord_type).strip().lower() != "cart":
         raise click.UsageError(
             "QuadMac requires Cartesian coordinates (geom.coord_type: cart or --coord-type cart)."
         )

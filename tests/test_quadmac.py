@@ -481,3 +481,18 @@ def test_quadmac_is_cited_only_when_used():
     doi = "10.1080/00268970500417846"
     assert doi not in [r["doi"] for r in method_references(payload)]
     assert [r["doi"] for r in method_references({**payload, "quadmac": True})].count(doi) == 1
+
+
+def test_a_rejected_child_option_is_reported(capsys):
+    import click
+    from mlmm.workflows import all as workflow
+
+    @click.command()
+    def child():
+        raise click.UsageError("this option is not available here")
+
+    with pytest.raises(SystemExit) as stop:
+        workflow._run_cli_main("tsopt", child, [], prefix="tsopt")
+    assert stop.value.code == 2
+    captured = capsys.readouterr()
+    assert "this option is not available here" in captured.out + captured.err

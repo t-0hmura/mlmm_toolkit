@@ -667,6 +667,7 @@ def _run_cli_main(
             _echo(f"[{label}] WARNING: {cmd_name} exited with code {code}")
     except Exception as e:
         if isinstance(e, click.ClickException) and e.exit_code == 2:
+            _echo(f"[{label}] ERROR: {cmd_name}: {e.format_message()}", err=True)
             raise SystemExit(2) from e
         from mlmm.cli.completion import record_child_failure
         record_child_failure()

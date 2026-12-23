@@ -1056,6 +1056,7 @@ def _run_microiter_opt(
             # The extrapolations combine gradients of different MM relaxations.
             rfo_args.update(
                 hessian_init="calc", gdiis=False, gediis=False, line_search=False,
+                rfo_overlaps=False,
             )
         macro_optimizer = optimizer_class(geometry, **rfo_args)
         macro_optimizer.prepare_opt()  # initialize Hessian from geometry.cart_hessian
