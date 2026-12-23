@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import importlib
 import json
 import inspect
 from types import SimpleNamespace
@@ -633,6 +634,137 @@ def test_geom_lanczos_reuses_only_the_current_base_gradient(
     assert eigval == expected_eigval
     np.testing.assert_array_equal(mode, expected_mode)
     np.testing.assert_array_equal(force_calls, reference_calls[int(cached):])
+
+
+def _climbing_lanczos_chain(atoms, coords, step, hessian=None, freeze_atoms=(),
+                            coord_type="cart"):
+    """Three images around ``coords``; the middle one is the highest."""
+
+    def calculator(offset):
+        def energy(cart_coords):
+            x = np.asarray(cart_coords, dtype=float).reshape(-1)
+            return 0.0 if hessian is None else 0.5 * x @ hessian @ x
+
+        def get_energy(_atoms, cart_coords):
+            return {"energy": energy(cart_coords) + offset}
+
+        def get_forces(_atoms, cart_coords):
+            x = np.asarray(cart_coords, dtype=float).reshape(-1)
+            forces = np.zeros_like(x) if hessian is None else -(hessian @ x)
+            return {"energy": energy(cart_coords) + offset, "forces": forces}
+
+        return SimpleNamespace(get_energy=get_energy, get_forces=get_forces)
+
+    images = []
+    typed_prims = None
+    for sign, offset in ((0, 0.0), (-1, -1.0), (1, -1.0)):
+        coord_kwargs = None if typed_prims is None else {"typed_prims": typed_prims}
+        image = Geometry(atoms, coords + sign * step, coord_type=coord_type,
+                         freeze_atoms=freeze_atoms, coord_kwargs=coord_kwargs)
+        if coord_type != "cart" and typed_prims is None:
+            typed_prims = image.internal.typed_prims
+        image.set_calculator(calculator(offset))
+        images.append(image)
+    images = [images[1], images[0], images[2]]
+    chain = ChainOfStates(images, climb=True, climb_lanczos=True)
+    chain.started_climbing = True
+    chain.started_climbing_lanczos = True
+    assert chain.get_hei_index() == 1
+    return chain
+
+
+def test_climbing_lanczos_tangent_is_the_movable_lowest_mode() -> None:
+    rng = np.random.default_rng(3)
+    n_atoms, frozen = 6, np.array([0, 1])
+    active = np.arange(6, 3 * n_atoms)
+    # Movable block with one negative mode, coupled to the frozen atoms.
+    q, _ = np.linalg.qr(rng.normal(size=(active.size, active.size)))
+    hessian = 0.5 * np.eye(3 * n_atoms)
+    hessian[np.ix_(active, active)] = q @ np.diag(
+        np.r_[-0.05, np.linspace(0.1, 1.0, active.size - 1)]
+    ) @ q.T
+    coupling = 0.2 * rng.normal(size=(6, active.size))
+    hessian[:6, 6:] = coupling
+    hessian[6:, :6] = coupling.T
+    eigvals, eigvecs = np.linalg.eigh(hessian[np.ix_(active, active)])
+    mode = eigvecs[:, 0]
+    # A coarse string tangent: 45 degrees off the movable mode, and with a
+    # part on frozen atoms that a random start would also have.
+    other = eigvecs[:, -1]
+    step = np.zeros(3 * n_atoms)
+    step[active] = np.cos(np.pi / 4) * mode + np.sin(np.pi / 4) * other
+    step[:6] = 0.3
+    chain = _climbing_lanczos_chain(
+        ["H"] * n_atoms, rng.normal(scale=0.01, size=3 * n_atoms), 0.05 * step,
+        hessian=hessian, freeze_atoms=frozen,
+    )
+
+    np.random.seed(0)
+    tangent = chain.get_tangent(1)
+
+    assert eigvals[0] < 0.0
+    np.testing.assert_array_equal(tangent.reshape(-1, 3)[frozen], 0.0)
+    assert abs(tangent[active] @ mode) > np.cos(np.radians(2.0))
+
+
+def _capture_lanczos_guesses(monkeypatch):
+    guesses = []
+
+    def fake_geom_lanczos(_geom, guess=None, **_kwargs):
+        guesses.append(None if guess is None else np.array(guess))
+        vec = np.ones(_geom.coords.size) if guess is None else np.asarray(guess)
+        return -1.0, vec / np.linalg.norm(vec)
+
+    cos_module = importlib.import_module(ChainOfStates.__module__)
+    monkeypatch.setattr(cos_module, "geom_lanczos", fake_geom_lanczos)
+    return guesses
+
+
+def test_climbing_lanczos_starts_from_the_path_on_movable_atoms(
+    monkeypatch,
+) -> None:
+    guesses = _capture_lanczos_guesses(monkeypatch)
+    coords = np.array([0.0, 0.0, 0.0, 1.8, 0.0, 0.0, -0.5, 1.7, 0.0])
+    step = np.array([0.2, 0.1, 0.0, 0.3, -0.2, 0.1, 0.0, 0.2, -0.1])
+    chain = _climbing_lanczos_chain(["O", "H", "H"], coords, 0.05 * step,
+                                    freeze_atoms=(0,))
+
+    first = chain.get_tangent(1)
+    assert guesses[0] is not None
+    expected = step.copy()
+    expected[:3] = 0.0
+    np.testing.assert_allclose(guesses[0] / np.linalg.norm(guesses[0]),
+                               expected / np.linalg.norm(expected), atol=1e-12)
+    # Same coordinates: the cached tangent, no new Lanczos run.
+    np.testing.assert_array_equal(chain.get_tangent(1), first)
+    assert len(guesses) == 1
+
+    # New coordinates: a previous tangent is reused without its frozen part.
+    chain.lanczos_tangents[chain.prev_lanczos_hash] = np.ones(coords.size)
+    chain.images[1].coords = coords + 0.01
+    chain.get_tangent(1)
+    np.testing.assert_array_equal(guesses[1][:3], 0.0)
+    np.testing.assert_array_equal(guesses[1][3:], 1.0)
+
+
+def test_climbing_lanczos_dlc_start_is_in_the_image_basis(monkeypatch) -> None:
+    guesses = _capture_lanczos_guesses(monkeypatch)
+    coords = np.array([0.0, 0.0, 0.0, 1.8, 0.0, 0.0, -0.5, 1.7, 0.0])
+    # Stretch of the first O-H bond.
+    step = np.array([0.0, 0.0, 0.0, 0.05, 0.0, 0.0, 0.0, 0.0, 0.0])
+    chain = _climbing_lanczos_chain(["O", "H", "H"], coords, step,
+                                    coord_type="dlc")
+    prev_image, image, next_image = chain.images
+    # DLC bases of different images are independent; flip one to show that
+    # the start does not depend on the basis of the next image.
+    next_image.internal.U = -next_image.internal.U
+
+    chain.get_tangent(1)
+
+    reference = image - prev_image
+    guess = guesses[0]
+    assert guess is not None
+    assert guess @ reference / np.linalg.norm(guess) / np.linalg.norm(reference) > 0.99
 
 
 def test_growing_string_reparametrization_guards_zero_density() -> None:

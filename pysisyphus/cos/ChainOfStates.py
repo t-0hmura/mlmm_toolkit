@@ -459,8 +459,13 @@ class ChainOfStates:
             first_term = _safe_normalize(tangent_minus)
             sec_term = _safe_normalize(tangent_plus)
             tangent = first_term + sec_term
-        # Upwinding tangent from [1] Eq. (8) and so on
-        elif kind == "upwinding":
+        # Upwinding tangent from [1] Eq. (8) and so on. It also starts the
+        # Lanczos iterations below.
+        elif kind in ("upwinding", "lanczos"):
+            if kind == "lanczos":
+                # Lanczos works in the coordinates of this image; for DLC,
+                # 'a - b' is expressed in the basis of 'a'.
+                tangent_plus = -(ith_image - next_image)
             prev_energy = prev_image.energy
             ith_energy = ith_image.energy
             next_energy = next_image.energy
@@ -500,7 +505,7 @@ class ChainOfStates:
                         if np.linalg.norm(tangent_plus) >= np.linalg.norm(tangent_minus)
                         else tangent_minus
                     )
-        elif kind == "lanczos":
+        if kind == "lanczos":
             # Calculating a lanczos tangent is costly, so we store the
             # tangent in a dictionary. The current coordinates are
             # stringified with precision=4 and then hashed. The tangent
@@ -521,6 +526,20 @@ class ChainOfStates:
                         f"Using tangent with hash={self.prev_lanczos_hash} "
                         "as initial guess for Lanczos algorithm."
                     )
+                if guess is None:
+                    # A random start can stop on a wrong Ritz value; the
+                    # path's own tangent is close to the reaction mode.
+                    guess = tangent
+                # The probe displaces frozen atoms while their gradient is
+                # zeroed, so the operator is only symmetric on movable DOFs.
+                guess = np.array(guess, dtype=float)
+                cartesian = ith_image.coord_type in ("cart", "cartesian")
+                if cartesian:
+                    guess.reshape(-1, 3)[ith_image.freeze_atoms] = 0.0
+                if np.linalg.norm(guess) < 1.0e-12:
+                    guess = np.random.rand(guess.size)
+                    if cartesian:
+                        guess.reshape(-1, 3)[ith_image.freeze_atoms] = 0.0
                 w_min, tangent = geom_lanczos(
                     ith_image, guess=guess, logger=self.logger
                 )
