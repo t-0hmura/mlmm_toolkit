@@ -30,6 +30,9 @@ logger = logging.getLogger(__name__)
 BOHR_PER_ANG = 1.8897261254578281
 EV_PER_HARTREE = 27.211386245988
 ANG_PER_BOHR = 0.529177210903
+# Without this column xTB gives the external charges a finite hardness and damps
+# them, while MODEL-low subtracts their bare Coulomb energy.
+PCHARGE_HARDNESS = 999.0
 FORCE_EV_ANG_PER_HA_BOHR = EV_PER_HARTREE / ANG_PER_BOHR
 
 _TOTAL_ENERGY_RE = re.compile(
@@ -105,7 +108,9 @@ def _write_pcharge(path, mm_coords_ang, mm_charges):
     with open(path, "w") as fh:
         fh.write(f"{coords_bohr.shape[0]}\n")
         for q, xyz in zip(charges, coords_bohr):
-            fh.write(f"{q: .12f} {xyz[0]: .12f} {xyz[1]: .12f} {xyz[2]: .12f}\n")
+            fh.write(
+                f"{q: .12f} {xyz[0]: .12f} {xyz[1]: .12f} {xyz[2]: .12f} {PCHARGE_HARDNESS}\n"
+            )
 
 
 def _build_xtb_cmd(xtb_cmd, xyz_filename, charge, multiplicity, xtb_acc, mode):

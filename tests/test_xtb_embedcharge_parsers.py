@@ -35,6 +35,17 @@ def test_dormant_xtb_parsers_and_unit_sign_accept_d_exponents(tmp_path) -> None:
     )
 
 
+def test_external_charges_are_written_as_point_charges(tmp_path) -> None:
+    path = tmp_path / "pcharge"
+    xtb._write_pcharge(path, [[1.0, 0.0, -2.0]], [-0.5])
+    count, row = path.read_text(encoding="utf-8").splitlines()
+    charge, x, y, z, hardness = map(float, row.split())
+    assert int(count) == 1
+    assert charge == -0.5
+    np.testing.assert_allclose([x, y, z], np.array([1.0, 0.0, -2.0]) * xtb.BOHR_PER_ANG)
+    assert hardness == 999.0
+
+
 def test_dormant_xtb_parsers_reject_truncated_records(tmp_path) -> None:
     engrad = tmp_path / "truncated.engrad"
     engrad.write_text(

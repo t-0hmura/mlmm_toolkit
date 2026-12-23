@@ -217,9 +217,8 @@ def test_xtb_correction_minus_model_low_coulomb_removes_the_first_order_term(tmp
             np.zeros((1, 3)), [1.0], np.array([[distance, 0.0, 0.0]]), [-1.0]
         )
         assert e_coul == pytest.approx(-AU2EV * BOHR / distance, rel=1.0e-5)
-        # xTB damps the Coulomb kernel at short range; the residual is far
-        # below the -1/R term that a double count would leave.
-        assert abs(d_e - e_coul) < 0.02 * abs(e_coul)
+        # Only the polarization of Li+ by the charge is left.
+        assert d_e == pytest.approx(e_coul, rel=1.0e-4)
 
 
 def test_manual_link_pair_counts_as_a_bond_for_the_near_atoms() -> None:
