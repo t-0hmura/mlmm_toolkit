@@ -452,6 +452,10 @@
      "status": "created"
     },
     "tag": "seg_01",
+    "thermo_conditions": {
+     "pressure_atm": 1.0,
+     "temperature_K": 298.15
+    },
     "thermo_symmetry": {
      "P": {
       "point_group": "Cinfv",
@@ -660,7 +664,7 @@
    },
    "pipeline_mode": "path-opt",
    "ref_pdb": null,
-   "schema_version": 1,
+   "schema_version": 2,
    "spin": 1
   },
   "run_id": "<run_id>",

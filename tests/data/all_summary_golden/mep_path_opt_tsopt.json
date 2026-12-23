@@ -433,7 +433,7 @@
    },
    "pipeline_mode": "path-opt",
    "ref_pdb": null,
-   "schema_version": 1,
+   "schema_version": 2,
    "spin": 1
   },
   "run_id": "<run_id>",

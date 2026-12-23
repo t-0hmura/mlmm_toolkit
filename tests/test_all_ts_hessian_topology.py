@@ -66,7 +66,7 @@ def test_irc_and_ts_freq_receive_tsopt_topology_pdb(
 
     ts_pdb, ts_xyz, g_ts = all_workflow._run_tsopt_on_hei(
         hei_pdb, 0, 1, tmp_path / "system.parm7", tmp_path / "model.pdb", True,
-        None, seg_dir, "hess", resolved_calc_template=template, ref_pdb=layered,
+        None, seg_dir, "hess", resolved_calc_template=template, ref_pdb=layered, start_xyz=hei_pdb.with_suffix(".xyz"),
     )
     tsopt_ref = argv["tsopt"][argv["tsopt"].index("--ref-pdb") + 1]
     assert tsopt_ref == str(layered)
