@@ -38,6 +38,52 @@ def test_oniom_export_validates_same_element_atom_identity(tmp_path, engine):
     assert output.read_bytes() != previous
 
 
+def test_orca_export_reuses_only_the_force_field_file_of_its_topology(tmp_path, monkeypatch, capsys):
+    pmd = pytest.importorskip("parmed")
+    from types import SimpleNamespace
+
+    from mlmm.backends.mlmm_calc import apply_cmap_policy
+    from mlmm.workflows import oniom_export
+
+    parm = pmd.load_file(str(DATA / "p_complex.parm7"))
+    apply_cmap_policy(parm, False)
+    topologies = []
+    for name in ("original", "changed"):
+        (tmp_path / name).mkdir()
+        topologies.append(tmp_path / name / "system.parm7")
+        parm.save(str(topologies[-1]))
+        parm.atoms[0].charge += 0.125
+        parm.atoms[1].charge -= 0.125
+    converted = []
+
+    def convert(argv, *, cwd, **_kwargs):
+        converted.append(Path(argv[-1]))
+        (Path(cwd) / "system.ORCAFF.prms").write_text(f"from {argv[-1]}\n")
+        return SimpleNamespace(returncode=0, stdout="")
+
+    monkeypatch.setattr(oniom_export.shutil, "which", lambda _name: "orca_mm")
+    monkeypatch.setattr(oniom_export.subprocess, "run", convert)
+    prms = tmp_path / "system.ORCAFF.prms"
+
+    def export(topology, name):
+        oniom_export.export_orca(
+            topology, None, tmp_path / name, input_path=DATA / "p_complex_layered.pdb"
+        )
+        return (tmp_path / name).read_text()
+
+    first = export(topologies[0], "first.inp")
+    assert export(topologies[0], "again.inp") == first
+    assert converted == topologies[:1]
+    with pytest.raises(ValueError, match="made from a topology other than"):
+        export(topologies[1], "second.inp")
+    assert not (tmp_path / "second.inp").exists()
+    assert prms.read_text() == f"from {topologies[0]}\n"
+    prms.unlink()
+    assert str(prms) in export(topologies[1], "second.inp")
+    assert converted == topologies
+    assert "check that it was made from" not in capsys.readouterr().out
+
+
 @pytest.mark.parametrize("failure", ["replace", "alias"])
 def test_mm_parm_preserves_previous_generation_on_pdb_failure(tmp_path, monkeypatch, failure):
     from mlmm.core import result_commit
