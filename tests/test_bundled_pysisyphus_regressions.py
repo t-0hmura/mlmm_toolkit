@@ -767,6 +767,37 @@ def test_climbing_lanczos_dlc_start_is_in_the_image_basis(monkeypatch) -> None:
     assert guess @ reference / np.linalg.norm(guess) / np.linalg.norm(reference) > 0.99
 
 
+def test_growing_string_defers_climbing_after_node_insertion() -> None:
+    cos = ChainOfStates.__new__(ChainOfStates)
+    cos.images = [SimpleNamespace(), SimpleNamespace(), SimpleNamespace()]
+    cos.coords_length = 2
+    cos.forces_list = [np.zeros(4)]
+
+    assert cos.check_for_climbing_start(1.0) is False
+
+
+def test_cos_climbing_rms_uses_moving_active_dofs_only() -> None:
+    image = SimpleNamespace(
+        coord_type="cart", active_dof_indices=np.array([0, 1, 2]),
+    )
+    cos = SimpleNamespace(
+        images=[image, image, image],
+        coords_length=6,
+        moving_indices=[1],
+        forces_list=[
+            np.array(
+                [10.0] * 6
+                + [0.1, 0.1, 0.1, 10.0, 10.0, 10.0]
+                + [10.0] * 6,
+            ),
+        ],
+        rms=lambda arr: np.sqrt(np.mean(np.square(arr))),
+        fully_grown=True,
+    )
+
+    assert ChainOfStates.check_for_climbing_start(cos, 0.2) is True
+
+
 def test_growing_string_reparametrization_guards_zero_density() -> None:
     assert GrowingString._reparam_step_fraction(0.0, 0.0, 1.0e-3) is None
     with pytest.raises(ValueError, match="coincident parameter densities"):
