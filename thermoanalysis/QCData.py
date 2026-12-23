@@ -5,9 +5,10 @@ from collections.abc import Mapping
 import numpy as np
 
 
-# Coordinates are known to PDB rounding (0.001 A). Atoms this close to one line
+# PDB rounding moves atoms by 0.001 A, and an optimization to the default threshold
+# leaves a linear molecule bent by up to about 0.006 A. Atoms this close to one line
 # form a linear molecule for the rigid modes, the rotor and the symmetry number.
-LINEAR_TOLERANCE_ANG = 1.0e-3
+LINEAR_TOLERANCE_ANG = 1.0e-2
 
 
 def _line_fit(coords3d):

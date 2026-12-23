@@ -102,9 +102,9 @@ def test_nonstationary_rotation_has_gradient_term():
 
 @pytest.mark.parametrize('dtype', [torch.float32, torch.float64])
 def test_resolved_near_collinear_rigid_ranks(dtype):
-    # A free triangle within 0.001 A of a line is linear; frozen anchors are
+    # A free triangle within 0.01 A of a line is linear; frozen anchors are
     # exact constraints, so their 1e-5 bohr offset still removes the rotation.
-    for height, full_rank, constrained_rank in [(0., 5, 1), (1.e-5, 5, 0), (1.e-2, 6, 0)]:
+    for height, full_rank, constrained_rank in [(0., 5, 1), (1.e-5, 5, 0), (5.e-2, 6, 0)]:
         triangle = np.array([[-1., 0., 0.], [0., height, 0.], [1., 0., 0.]])
         _, info = active_tr_basis(torch.tensor(triangle, dtype=dtype),
                                   torch.ones(3), [0, 1, 2])

@@ -87,7 +87,7 @@ def test_rounded_linear_molecule_matches_exact_linear_thermochemistry(
 def test_bent_and_nonlinear_molecules_stay_nonlinear(decimals):
     rng = np.random.default_rng(7)
     numbers, _, bonds, bends = MOLECULES["CO2"]
-    half = np.deg2rad(179.0 / 2)
+    half = np.deg2rad(175.0 / 2)
     bent = np.array([[-1.1621 * np.sin(half), 0.0, 1.1621 * np.cos(half)],
                      [0.0, 0.0, 0.0],
                      [1.1621 * np.sin(half), 0.0, 1.1621 * np.cos(half)]])
