@@ -38,6 +38,29 @@ def test_oniom_export_validates_same_element_atom_identity(tmp_path, engine):
     assert output.read_bytes() != previous
 
 
+def test_define_layer_separates_an_ion_from_a_residue_with_its_number(tmp_path):
+    from click.testing import CliRunner
+    from mlmm.cli import cli
+
+    def atom(record, serial, name, residue, number, x, element):
+        return (
+            f"{record:6s}{serial:5d} {name:4s} {residue:>3s} A{number:4d}    "
+            f"{x:8.3f}{0:8.3f}{0:8.3f}{1:6.2f}{0:6.2f}          {element:>2s}\n"
+        )
+
+    source, output = tmp_path / "in.pdb", tmp_path / "out.pdb"
+    source.write_text(
+        atom("ATOM", 1, " N  ", "GLY", 5, 19.0, "N") + atom("ATOM", 2, " CA ", "GLY", 5, 20.4, "C")
+        + atom("HETATM", 3, "CA  ", "CA", 5, 2.4, "CA") + atom("HETATM", 4, " O1 ", "LIG", 10, 0.0, "O") + "END\n"
+    )
+    result = CliRunner().invoke(cli, [
+        "define-layer", "-i", str(source), "--model-indices", "4", "--movable-cutoff", "8", "-o", str(output),
+    ])
+    assert result.exit_code == 0, result.output
+    layers = [float(line[60:66]) for line in output.read_text().splitlines() if line.startswith(("ATOM", "HETATM"))]
+    assert layers == [20.0, 20.0, 10.0, 0.0]
+
+
 def test_orca_export_reuses_only_the_force_field_file_of_its_topology(tmp_path, monkeypatch, capsys):
     pmd = pytest.importorskip("parmed")
     from types import SimpleNamespace

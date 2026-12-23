@@ -48,7 +48,7 @@ def _parse_pdb_atoms(pdb_path: Path) -> List[Dict[str, Any]]:
     - icode: insertion code
     - coord: (x, y, z) coordinates as numpy array
     - element: element symbol
-    - res_key: (chain_id, res_seq, icode) tuple for residue identification
+    - res_key: (chain_id, res_seq, icode, res_name) tuple for residue identification
     """
     atoms = []
     with open(pdb_path, "r") as f:
@@ -96,7 +96,8 @@ def _parse_pdb_atoms(pdb_path: Path) -> List[Dict[str, Any]]:
                 "icode": icode,
                 "coord": np.array([x, y, z]),
                 "element": element,
-                "res_key": (chain_id, res_seq, icode),
+                # An ion can share chain and number with an amino acid.
+                "res_key": (chain_id, res_seq, icode, res_name),
             })
             atom_idx += 1
 
