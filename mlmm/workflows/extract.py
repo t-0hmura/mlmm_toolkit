@@ -977,6 +977,14 @@ def _report_emptied_forced(structure, forced_ids: Set[Tuple], center_ids: Set[Tu
         )
 
 
+def _ids_with_kept_atoms(structure, selected_ids: Set[Tuple], skip_map: Dict[Tuple, Set[str]]) -> Set[Tuple]:
+    """Selected residues that keep an atom; one without atoms in the model carries no charge."""
+    return {
+        fid for fid in selected_ids
+        if any(a.get_name() not in skip_map.get(fid, set()) for a in structure[fid[1]][fid[2]].child_dict[fid[3]])
+    }
+
+
 def augment_disulfides(structure, selected_ids: Set[Tuple],
                        cutoff: float = DISULFIDE_CUTOFF):
     """
@@ -1329,6 +1337,18 @@ def mark_atoms_to_skip(structure, selected_ids: Set[Tuple], center_ids: Set[Tupl
             if "CA" in sk:
                 sk.remove("CA")
 
+    # A CA bonded to two kept carbons (CB1 and CB2 of AIB) stays: the caps of the two cut
+    # bonds would point at its position, 0.7 angstrom apart.
+    for fid, names in skip.items():
+        res = structure[fid[1]][fid[2]].child_dict[fid[3]]
+        if "CA" not in names or "CA" not in res:
+            continue
+        bond_max = _BOUNDARY_BOND_SCALE * 2.0 * _COVALENT_RADII_ANG["C"]
+        n_kept = sum(1 for a in res if a.get_name() not in names and _normalized_element(a) == "C"
+                     and np.linalg.norm(a.get_coord() - res["CA"].get_coord()) <= bond_max)
+        if n_kept > 1:
+            names.discard("CA")
+
     _sync_hydrogens_with_parents(structure, skip)
     return skip
 
@@ -1515,8 +1535,9 @@ def _parse_ligand_charge_option(ligand_charge: float | str | Dict[str, float] | 
 
 
 def _has_n_terminal_hydrogens(resname: str, atom_names: Set[str]) -> bool:
-    """Recognize Amber and CHARMM names for the terminal ammonium hydrogens."""
-    amber_count = len({"H1", "H2", "H3"} & atom_names)
+    """Recognize Amber, CHARMM and OpenMM names for the terminal ammonium hydrogens."""
+    # OpenMM and PDBFixer write H, H2 and H3.
+    amber_count = max(len({"H1", "H2", "H3"} & atom_names), len({"H", "H2", "H3"} & atom_names))
     # CHARMM CT3 uses HT1-HT3 for the C-terminal methyl group on CAT.
     charmm_count = 0 if {"NT", "CAT"} <= atom_names else len({"HT1", "HT2", "HT3"} & atom_names)
     count = max(amber_count, charmm_count)
@@ -1829,6 +1850,11 @@ def _assert_atom_ordering_identical(structs: List[PDB.Structure.Structure]):
     Enforce identical atom counts and compare every ordered atom identity
     across all input structures.
     """
+    # The input's atom name: Bio.PDB holds only its first four characters. A PDB input has no
+    # longer name to compare.
+    templates = [getattr(st, "_mlmm_coordinate_template", None) for st in structs]
+    full_names = all(t is not None and t.source_format == "mmcif" for t in templates)
+
     def signature(st: PDB.Structure.Structure) -> List[str]:
         sig: List[str] = []
         for model in st:
@@ -1838,7 +1864,8 @@ def _assert_atom_ordering_identical(structs: List[PDB.Structure.Structure]):
                     auth_chain, auth_resseq, auth_icode, auth_resname = residue_auth_identity(res)
                     base = f"{auth_chain}|{het}|{auth_resseq}{auth_icode}|{auth_resname}"
                     for atom in res:
-                        sig.append(base + f"|{atom.get_name()}")
+                        name = atom.xtra["mlmm_atom_site"].atom_name if full_names else atom.get_name()
+                        sig.append(base + f"|{name}")
         return sig
     sig0 = signature(structs[0])
     for i in range(1, len(structs)):
@@ -2212,7 +2239,7 @@ def extract_multi(args: argparse.Namespace, api=False, *, amino_acids: Mapping[s
     # ==== Charge summary (first model only) ====
     charge_summary = compute_charge_summary(
         structs[0],
-        selected_ids_per_struct[0],
+        _ids_with_kept_atoms(structs[0], selected_ids_per_struct[0], skip_maps_per_struct[0]),
         substrate_idsets_per_struct[0],
         getattr(args, "ligand_charge", None),
         keep_ncap_ids=_keys_to_fids(structs[0], keep_ncap_union),
@@ -2469,7 +2496,8 @@ def extract(args: argparse.Namespace, api=False) -> Dict[str, Any]:
 
         # Charge summary (single model)
         charge_summary = compute_charge_summary(
-            complex_struct, selected_ids, substrate_ids, getattr(args, "ligand_charge", None),
+            complex_struct, _ids_with_kept_atoms(complex_struct, selected_ids, skip_map),
+            substrate_ids, getattr(args, "ligand_charge", None),
             keep_ncap_ids=keep_ncap_ids,
             keep_ccap_ids=keep_ccap_ids,
             amino_acids=amino_acids,

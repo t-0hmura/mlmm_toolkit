@@ -829,7 +829,8 @@ def _audit_peptide(rename=None, omit=()):
 
 
 @pytest.mark.parametrize(("residue", "atoms", "n_caps"), [
-    ("AIB", [("CA", (0, 0, 0)), ("CB1", (1.53, 0, 0)), ("CB2", (0, 1.53, 0))], 2),
+    ("AIB", [("N", (0, 0, 1.46)), ("CA", (0, 0, 0)), ("C", (-0.88, -0.88, -0.88)),
+             ("CB1", (1.53, 0, 0)), ("CB2", (0, 1.53, 0))], 2),
     ("PCA", [("N", (0, 0, 0)), ("CD", (1.46, 0, 0))], 1),
     ("SAR", [("N", (0, 0, 0)), ("CN", (1.46, 0, 0))], 1),
     ("NME", [("N", (0, 0, 0)), ("CH3", (1.47, 0, 0))], 1),
@@ -845,6 +846,32 @@ def test_audit_carbon_caps_with_nonstandard_atom_names(tmp_path, residue, atoms,
         sorted(min(np.linalg.norm(cap - xyz) for _, xyz in model.values()) for cap in caps),
         [1.09] * n_caps, atol=0.001,
     )
+    # Caps on CB1 and CB2 of AIB along the bonds to a removed CA would be 0.6 A apart.
+    assert all(np.linalg.norm(a - b) > 1.5 for i, a in enumerate(caps) for b in caps[:i])
+
+
+@pytest.mark.parametrize("n_inputs", [1, 2])
+def test_audit_residue_without_written_atoms_adds_no_charge(tmp_path, n_inputs):
+    """GLU 50 has no side-chain atoms in the file, so truncation removes all of it."""
+    rows = [("HETATM", "C1", "LIG", 1, (0, 0, 0), "C")]
+    rows += [("ATOM", atom, "GLU", 50, (x, 0, 0), atom[0])
+             for atom, x in (("N", 10.0), ("CA", 11.46), ("C", 12.92), ("O", 14.12))]
+    output, result = _audit_run(tmp_path, rows, n_inputs=n_inputs, radius=0.0, selected_resn="A:GLU:50")
+    atoms, _ = _read_model(output)
+    assert atoms == {}
+    assert result["charge_summary"]["total_charge"] == 0
+
+
+@pytest.mark.parametrize("first_h", ["H1", "H"])
+def test_audit_n_terminal_ammonium_names_of_amber_and_openmm(tmp_path, first_h):
+    rows = [
+        (record, first_h if (number, atom) == (1, "H1") else atom, residue, number, xyz, elem)
+        for record, atom, residue, number, xyz, elem in _audit_peptide() if number <= 2
+    ]
+    output, result = _audit_run(tmp_path, rows, center="A:MET:1", radius=2.6)
+    atoms, _ = _read_model(output)
+    assert {(1, first_h), (1, "H2"), (1, "H3")} <= atoms.keys()
+    assert result["charge_summary"]["total_charge"] == 1
 
 
 def test_audit_d_proline_keeps_ring_and_previous_peptide_bond(tmp_path):
