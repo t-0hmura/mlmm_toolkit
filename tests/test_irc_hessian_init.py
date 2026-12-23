@@ -319,3 +319,78 @@ def test_hess_device_cuda_without_cuda_is_rejected_before_dry_run(
 
     assert result.exit_code == 1, result.output
     assert "--hess-device cuda was requested but no CUDA device is available" in result.output
+
+
+def _run_irc_with_layers(tmp_path, monkeypatch, movable_mm_indices, extra_args=()):
+    """Run the irc CLI with a core whose Hessian target leaves out MovableMM atoms."""
+    from mlmm.workflows import irc as irc_module
+
+    source, parm = tmp_path / "input.pdb", tmp_path / "input.parm7"
+    source.write_text("Structure parsing is replaced for this test.\n")
+    parm.write_text("No MM topology is read.\n")
+    prepared = SimpleNamespace(
+        original_path=source, source_path=source, geom_path=source,
+        cleanup=lambda: None,
+    )
+    hessian_calls, eulerpc_calls = [], []
+
+    def load_geometry(_path, **kwargs):
+        return Geometry(
+            ("O", "H", "H"),
+            np.array([0.0, 0.0, 0.0, 1.8, 0.0, 0.0, -0.4, 1.7, 0.0]),
+            coord_type="cart",
+            freeze_atoms=kwargs.get("freeze_atoms", []),
+        )
+
+    def fake_hessian(geometry, _calc_cfg, _device, **_kwargs):
+        hessian_calls.append(geometry)
+        return torch.eye(geometry.cart_coords.size, dtype=torch.float64), None
+
+    def fake_eulerpc(geometry, **_kwargs):
+        eulerpc_calls.append(geometry)
+        raise _EulerPCReached("EulerPCReached: no IRC integration requested.")
+
+    core = SimpleNamespace(movable_mm_indices=list(movable_mm_indices))
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(irc_module, "prepare_input_structure", lambda *_a, **_k: prepared)
+    monkeypatch.setattr(irc_module, "resolve_charge_spin_or_raise", lambda *_a, **_k: (0, 1))
+    monkeypatch.setattr(irc_module, "resolve_ml_layer_assignment", lambda **_k: (source, None))
+    monkeypatch.setattr(irc_module, "geom_loader", load_geometry)
+    monkeypatch.setattr(irc_module, "mlmm", lambda **_k: SimpleNamespace(core=core))
+    monkeypatch.setattr(irc_module, "_calc_full_hessian_torch", fake_hessian)
+    monkeypatch.setattr(irc_module, "_torch_device", lambda *_a: torch.device("cpu"))
+    monkeypatch.setattr(irc_module, "EulerPC", fake_eulerpc)
+
+    result = CliRunner().invoke(irc_module.cli, [
+        "-i", str(source), "--parm", str(parm), "-q", "0", "-m", "1",
+        "--out-dir", str(tmp_path / "out"), *extra_args,
+    ])
+    return result, hessian_calls, eulerpc_calls
+
+
+def test_movable_atom_outside_the_hessian_stops_irc_before_evaluation(
+    tmp_path, monkeypatch
+) -> None:
+    result, hessian_calls, eulerpc_calls = _run_irc_with_layers(
+        tmp_path, monkeypatch, movable_mm_indices=[2]
+    )
+
+    assert result.exit_code != 0
+    assert "IRC needs every movable atom in the Hessian" in result.output
+    assert "missing 1-based atom indices: 3." in result.output
+    assert hessian_calls == [] and eulerpc_calls == []
+
+
+@pytest.mark.parametrize(
+    ("movable_mm_indices", "extra_args"),
+    [([], ()), ([2], ("--freeze-atoms", "3"))],
+)
+def test_hessian_covering_every_movable_atom_reaches_eulerpc(
+    tmp_path, monkeypatch, movable_mm_indices, extra_args
+) -> None:
+    result, hessian_calls, eulerpc_calls = _run_irc_with_layers(
+        tmp_path, monkeypatch, movable_mm_indices, extra_args
+    )
+
+    assert "EulerPCReached" in result.output, result.output
+    assert len(hessian_calls) == len(eulerpc_calls) == 1

@@ -964,6 +964,22 @@ def cli(
         # Create mlmm calculator
         calc = mlmm(**calc_cfg)
         geometry.set_calculator(calc)
+        # EulerPC keeps movable atoms outside the Hessian at the TS and leaves
+        # them out of the convergence test, so refuse such a basis up front.
+        _outside_hessian = sorted(
+            set(getattr(getattr(calc, "core", None), "movable_mm_indices", None) or [])
+            - {int(i) for i in geometry.freeze_atoms}
+        )
+        if _outside_hessian:
+            preview = ", ".join(str(index + 1) for index in _outside_hessian[:12])
+            suffix = " …" if len(_outside_hessian) > 12 else ""
+            raise click.ClickException(
+                "IRC needs every movable atom in the Hessian, but the configured "
+                "Hessian target leaves movable atoms out before evaluation; missing "
+                f"1-based atom indices: {preview}{suffix}. Remove hess_cutoff / "
+                "hess_mm_atoms (the default covers all movable atoms) or freeze "
+                "these atoms."
+            )
 
         def _current_hessian_active_dofs() -> np.ndarray:
             """Return the exact Cartesian basis produced by the current calculator."""
