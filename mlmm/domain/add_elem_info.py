@@ -159,8 +159,8 @@ def guess_element(atom_name: str, resname: str, _is_het: bool = False) -> Option
                 return "H"
             return "O"
 
-        # Hydrogen (including D*)
-        if name_u.startswith(("H", "D")):
+        # Hydrogen (including D*; old-style names such as 1HG2 lead with a digit)
+        if name_u.lstrip("0123456789").startswith(("H", "D")):
             return "H"
 
         # Selenium (e.g., selenomethionine/selenocysteine)

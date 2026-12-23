@@ -38,6 +38,7 @@ def test_element_inference_reads_leap_halogens_and_four_character_hydrogens() ->
     assert guess_element(" CL1", "LIG", False) == "Cl"
     assert guess_element(" BR1", "LIG", False) == "Br"
     assert guess_element(" FE ", "HEM", False) == "Fe"
+    assert guess_element("1HG2", "ILE", False) == guess_element("1HE2", "GLN", False) == "H"
     assert guess_element(" F1 ", "LIG", False) == "F"
     assert guess_element(" C1 ", "LIG", False) == "C"
     assert guess_element("HG11", "LIG", True) == "H"
