@@ -87,7 +87,7 @@ The Gaussian input has the route `#p oniom(<method>:amber=softonly)`, the coordi
 
 * **Gaussian input** (`--mode g16`): the `-o` file (`.com` or `.gjf`). The console prints `[oniom-gaussian] Wrote '<file>'`, `QM atoms: N, Movable atoms: M`, and `Link boundaries: K`.
 * **ORCA input** (`--mode orca`): the `-o` file (`.inp`). The console prints `[oniom-orca] Wrote '<file>'`, `QM atoms: N, Active atoms: M`, and `Link boundaries (auto-capped by ORCA): K`.
-* **`ORCAFF.prms`** (ORCA): the `--orcaff` file, or `<parm7 stem>.ORCAFF.prms` in the directory of `-o`. An existing file is reused; a missing one is created with `orca_mm -convff -AMBER <parm7>` when `--convert-orcaff` is on and `orca_mm` is on `PATH`. If the file still does not exist, the console prints `[oniom-orca] NOTE: ORCAFF.prms not found at '<path>'. Run manually: cd <dir> && orca_mm -convff -AMBER <parm7>`, and the `.inp` is complete only after you run that command.
+* **`ORCAFF.prms`** (ORCA): the `--orcaff` file, or `<parm7 stem>.ORCAFF.prms` in the directory of `-o`. An existing file is reused if it was converted from the same topology, and the command stops if it was converted from another one; a file without a record (`<file>.parm7_sha256`) is reused with a note. A missing file is created with `orca_mm -convff -AMBER <parm7>` when `--convert-orcaff` is on and `orca_mm` is on `PATH`. If the file still does not exist, the console prints `[oniom-orca] NOTE: ORCAFF.prms not found at '<path>'. Run manually: cd <dir> && orca_mm -convff -AMBER <parm7>`, and the `.inp` is complete only after you run that command.
 
 ---
 

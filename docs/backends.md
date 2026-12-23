@@ -332,8 +332,8 @@ ML-region energy, forces, and Hessian in the correct units.
 - `--precision tf32`, and `--precision fp32` on ORB or MACE, are for screening
   only; check n_imag before you use the result.
 - With UMA and one worker, `--precision tf32` runs FAIR-Chem's UMA Nitro. In
-  fairchem-core 2.27, Nitro runs only `uma-s-1p2p1` on A100, H100, H200, GB200
-  and GB300 GPUs; anything else stops with an error. FAIR-Chem logs
+  fairchem-core 2.27, Nitro runs only `uma-s-1p2p1` and its fine-tunes, such as
+  `uma-s-1p2p1-ft-d4rev`, on A100, H100, H200, GB200 and GB300 GPUs; anything else stops with an error. FAIR-Chem logs
   `Running in a reduced-precision mode` for every tf32 run on a GPU.
 - AIMNet2 supports neither `--precision fp64` nor `--deterministic`; both stop
   the run with an error. AIMNet2 casts its model inputs to float32, and it

@@ -16,7 +16,7 @@ The rest of the package (`thermo.py`, `config.py`, `constants.py`) is close to u
 
 | file | divergence | rule |
 |------|------------|------|
-| `QCData.py` | branding + IO signature differences; one linearity test (0.001 Å from a line) for the rotor, the point group and the rigid modes | freq stage consumer contract, partial-Hessian path |
+| `QCData.py` | branding + IO signature differences; one linearity test (0.01 Å from a line) for the rotor, the point group and the rigid modes | freq stage consumer contract, partial-Hessian path |
 
 ## Change policy
 

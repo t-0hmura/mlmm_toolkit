@@ -93,7 +93,8 @@ over all retained residues. For an unknown ligand charge, see
 
 Amber terminal residue names (`NPRO`, `CGLU`, …, PDB columns 18–21) are read as
 the standard residue, and the terminal charge comes from the atoms present: +1
-only when H1, H2, and H3 remain (two of them for the Pro or Hyp ring N), −1
+only when H1, H2, and H3 (or H, H2, and H3) remain (two of them for the Pro
+or Hyp ring N), −1
 only when OXT remains. Check the terminal H atoms and OXT before trusting the
 summed charge, and select such a residue by the name written in the file
 (`-c NPRO`; `-c PRO` does not match it).

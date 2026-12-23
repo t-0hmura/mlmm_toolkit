@@ -57,7 +57,7 @@ The optimized R, TS, and P are written to `result_all/segments/seg_01/`.
 
 ### 4. Resume post-processing from a segment
 
-After a process stops, repeat the original command with the same `--out-dir` and add `--resume`. It keeps finished segments and restarts the first unfinished segment from its saved HEI.
+After a process stops, repeat the original command with the same `--out-dir` and add `--resume`. It keeps finished segments and restarts the first unfinished segment from its saved HEI. A run made with a version before 0.10.0 cannot be resumed.
 
 To redo the post-processing from segment N, repeat the original command with the same inputs, extraction, layer, path, and calculator options and the same `--out-dir`, and add `--resume-segment N`. Post-processing options other than `--precision-post`, such as `--tsopt-max-cycles`, can be changed. The combined DFT and DFT-based Gibbs energy plots require the DFT settings that affect the energies to match across all segments.
 

@@ -97,7 +97,10 @@ ORCA, `QMAtoms` and `ActiveAtoms` set the same layers.
 - The exported input has no job keyword, so as written it is a single point.
   Add `opt`, `freq`, or the job you want before running it.
 - ORCA needs `ORCAFF.prms`: the `--orcaff` file, or
-  `<parm7 stem>.ORCAFF.prms` next to `-o`. A missing file is created with
+  `<parm7 stem>.ORCAFF.prms` next to `-o`. An existing file is reused if it was
+  converted from the same topology; for another one the command stops, and a
+  file without a record (`<file>.parm7_sha256`) is reused with a note. A
+  missing file is created with
   `orca_mm -convff -AMBER` when `--convert-orcaff` is on (default) and
   `orca_mm` is on `PATH`. Otherwise the `.inp` is still written, the console
   prints `[oniom-orca] NOTE: ORCAFF.prms not found at '<path>'. Run manually: …`,

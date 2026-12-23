@@ -385,6 +385,7 @@ IRC は `execution_status` と `scientific_status` を出し、方向ごとの�
 | `execution_status` / `scientific_status` | string / string | 実行の完了度と、指定した数値最適化・計算段階の完了度。 |
 | `scientific_status_reasons` | string[] | 要求した結果の欠損・未収束などの理由。正常終了時は省略されます。 |
 | `pipeline_stop` | object（無い場合あり） | 早期停止時のみ存在。`stage` は `post`（`reason` は `no_segments` / `no_reactive_segment`）、`before_irc`（最初に止まったセグメントの TSOPT の理由と `segment`・`tsopt_result`）、または `endpoint_opt`（`endpoint_execution_failed` と端点別 `failures`、または `endpoint_not_converged`）。TS-only の停止は `stopped_segments` に入らない。`endpoint_not_converged` は `post_segments[].pipeline_stop` にだけ書く。そのセグメントの端点の最適化が収束しなかったので freq と DFT を行わず、ほかのセグメントは処理を続ける |
+| `scan` | object \| なし | scan を初期経路に使う `all` の、前段の scan の状態・各段階の結果・診断。 |
 | `stopped_segments` | object[]（無い場合あり） | IRC の前で止まったすべてのセグメント（`stage`・`segment`・`reason`）。ほかのセグメントは処理を続ける。`summary.log` では `Stopped before IRC` |
 | `expected_item_ids` / `observed_item_ids` | string[] | 期待された段と観測された段の ID。 |
 | `n_segments` | int | セグメント数 |
@@ -422,6 +423,7 @@ IRC は `execution_status` と `scientific_status` を出し、方向ごとの�
 | `post_segments[].tsopt.stopped_on_energy_plateau` | bool \| absent | TS 最適化がエネルギープラトーで止まったときに `true`（`tsopt` の `result.json` と同じ）。そのセグメントが IRC へ進むのは n_imag = 1 のときだけ |
 | `post_segments[].irc` / `.endpoint_assignment` / `.endpoint_opt` | object | 順に IRC の停止の診断、端点の向き付け、端点の最適化の収束記録。TS-only モードでは `endpoint_assignment.policy` は `higher_energy_endpoint_as_reactant`、`chemical_direction_known` は false。`endpoint_opt.reactant` と `.product` に `optimization_status`、`n_opt_cycles`、`max_cycles`、`stop_reason`（ある場合）を記録します。IRC がどう止まったかと結合変化が合うかは `scientific_status` に入りません。最適化した端点が意図した R と P かは、利用者が確かめます。最適化後の IRC 端点を対応する MEP 端点と比較して `endpoint_opt.connectivity_validated` が false になった場合は、結合の違いを `endpoint_opt.connectivity` の `reactant_vs_mep` と `product_vs_mep` に記録し、`run.log` と `summary.log` に警告を出します。 |
 | `post_segments[].thermo_symmetry` | object | 各段の freq が報告した状態別の点群と回転の対称数の記録。TS-only モードを含む R/TS/P を対象とし、有効な対称数の記録を持つ状態だけを含みます。欠けた状態は省き、どの状態にも有効な記録が無い場合だけ欄全体を省きます。 |
+| `post_segments[].thermo_conditions` | object \| なし | 熱化学の温度（`temperature_K`）と圧力（`pressure_atm`）。 |
 | `key_output_files` | object | 今回の実行の出力の索引。ルートのファイルはファイル名 → 説明、各 `seg_NN` は `{description, files}` で、`files` はそのセグメントディレクトリからの相対パス。 |
 | `current_output_paths` | string[] | `--out-dir` からの相対パスを並べたリスト。今回の実行が書いたファイルだけを含みます。 |
 

@@ -87,7 +87,7 @@ Gaussian の入力には、route の `#p oniom(<method>:amber=softonly)`、可�
 
 * **Gaussian の入力**（`--mode g16`）: `-o` のファイル（`.com` か `.gjf`）。端末に `[oniom-gaussian] Wrote '<file>'`、`QM atoms: N, Movable atoms: M`、`Link boundaries: K` が出ます。
 * **ORCA の入力**（`--mode orca`）: `-o` のファイル（`.inp`）。端末に `[oniom-orca] Wrote '<file>'`、`QM atoms: N, Active atoms: M`、`Link boundaries (auto-capped by ORCA): K` が出ます。
-* **`ORCAFF.prms`**（ORCA）: `--orcaff` のファイル、または `-o` と同じディレクトリの `<parm7 stem>.ORCAFF.prms`。あれば使い、無ければ `--convert-orcaff` が有効で `orca_mm` が `PATH` にあるときに `orca_mm -convff -AMBER <parm7>` で作ります。それでも無いときは端末に `[oniom-orca] NOTE: ORCAFF.prms not found at '<path>'. Run manually: cd <dir> && orca_mm -convff -AMBER <parm7>` が出ます。このコマンドを実行するまで `.inp` は完成しません。
+* **`ORCAFF.prms`**（ORCA）: `--orcaff` のファイル、または `-o` と同じディレクトリの `<parm7 stem>.ORCAFF.prms`。既存のファイルは、同じトポロジーから変換したものなら使い、別のトポロジーから変換したものならエラーで止まります。変換元の記録（`<file>.parm7_sha256`）が無いファイルは、注意を表示して使います。ファイルが無ければ `--convert-orcaff` が有効で `orca_mm` が `PATH` にあるときに `orca_mm -convff -AMBER <parm7>` で作ります。それでも無いときは端末に `[oniom-orca] NOTE: ORCAFF.prms not found at '<path>'. Run manually: cd <dir> && orca_mm -convff -AMBER <parm7>` が出ます。このコマンドを実行するまで `.inp` は完成しません。
 
 ---
 
