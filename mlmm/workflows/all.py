@@ -2225,7 +2225,9 @@ def _enrich_summary(
 
         for candidate_method, candidate_key in (
             ("DFT//MLIP/MM_Gibbs", "gibbs_dft_mlip"),
-            ("DFT", "dft"),
+            # ``dft`` is the ML-region DFT energy alone; rank the subtractive
+            # ML(DFT)/MM total instead.
+            ("DFT", "dft_mlmm"),
             (primary_gibbs_method, "gibbs_mlip"),
             (primary_method, "mlip"),
         ):
@@ -2303,6 +2305,19 @@ def _enrich_summary(
         energies = (diagrams_by_name.get(diagram_name) or {}).get(
             "energies_kcal", []
         )
+        if method == "DFT" and len(energies) >= 2:
+            # The DFT diagram holds the ML-region DFT energy; take the
+            # ML(DFT)/MM totals of the same first R and last P.
+            try:
+                e_first = float(
+                    post_by_idx[reactive[0].get("index")]["dft_mlmm"]["energies_au"][0]
+                )
+                e_last = float(
+                    post_by_idx[reactive[-1].get("index")]["dft_mlmm"]["energies_au"][-1]
+                )
+                energies = [0.0, (e_last - e_first) * AU2KCALPERMOL]
+            except (TypeError, KeyError, IndexError, ValueError):
+                energies = []
         if len(energies) >= 2:
             try:
                 first, last = float(energies[0]), float(energies[-1])
@@ -7394,6 +7409,7 @@ def cli(
         thermo_payloads: Dict[str, Dict[str, Any]] = {}
         GR = GT = GP = None
         eR_dft = eT_dft = eP_dft = None
+        eR_dft_mlmm = eT_dft_mlmm = eP_dft_mlmm = None
         dft_all_ok = not do_dft
         GR_dftMLIP = GT_dftMLIP = GP_dftMLIP = None
 
@@ -7537,6 +7553,9 @@ def cli(
             eR_dft = _dft_energy_ha(dR)
             eT_dft = _dft_energy_ha(dT)
             eP_dft = _dft_energy_ha(dP)
+            eR_dft_mlmm = _dft_total_mlmm_energy_ha(dR)
+            eT_dft_mlmm = _dft_total_mlmm_energy_ha(dT)
+            eP_dft_mlmm = _dft_total_mlmm_energy_ha(dP)
             dft_all_ok = all(e is not None for e in (eR_dft, eT_dft, eP_dft))
             if not dft_all_ok:
                 _failed_states = [s for s, e in zip(["R", "TS", "P"], [eR_dft, eT_dft, eP_dft]) if e is None]
@@ -7600,9 +7619,6 @@ def cli(
             # plus the ML/MM thermal correction. Raw model-region DFT, MLIP, and
             # 0.0 are never substitutes for a missing component.
             if do_thermo:
-                eR_dft_mlmm = _dft_total_mlmm_energy_ha(dR)
-                eT_dft_mlmm = _dft_total_mlmm_energy_ha(dT)
-                eP_dft_mlmm = _dft_total_mlmm_energy_ha(dP)
                 dG_R = _thermo_correction_ha(thermo_payloads.get("R"))
                 dG_T = _thermo_correction_ha(thermo_payloads.get("TS"))
                 dG_P = _thermo_correction_ha(thermo_payloads.get("P"))
@@ -7720,6 +7736,15 @@ def cli(
                 record["dft"]["settings"] = _common_dft_settings(
                     [result.get(DFT_RESULT_SETTINGS_KEY) for result in (dR, dT, dP)]
                 )
+            if eR_dft_mlmm is not None and eT_dft_mlmm is not None and eP_dft_mlmm is not None:
+                record["dft_mlmm"] = build_energy_level_dict(
+                    labels=["R", "TS", "P"],
+                    energies_au=[eR_dft_mlmm, eT_dft_mlmm, eP_dft_mlmm],
+                    ref_energy=eR_dft_mlmm,
+                    au_to_kcal=AU2KCALPERMOL,
+                    diagram_path=None,
+                    structures=_structs_seg,
+                )
             if GR_dftMLIP is not None and GT_dftMLIP is not None and GP_dftMLIP is not None:
                 record["gibbs_dft_mlip"] = build_energy_level_dict(
                     labels=["R", "TS", "P"],
@@ -7746,6 +7771,7 @@ def cli(
             thermo_payloads=thermo_payloads,
             G=(GR, GT, GP),
             dft_energies=(eR_dft, eT_dft, eP_dft),
+            dft_mlmm_energies=(eR_dft_mlmm, eT_dft_mlmm, eP_dft_mlmm),
             dft_all_ok=dft_all_ok,
             G_dft_mlip=(GR_dftMLIP, GT_dftMLIP, GP_dftMLIP),
             endpoint_stop=endpoint_stop,
@@ -8018,6 +8044,7 @@ def cli(
         thermo_payloads = post["thermo_payloads"]
         GR, GT, GP = post["G"]
         eR_dft, eT_dft, eP_dft = post["dft_energies"]
+        eR_dft_mlmm, eT_dft_mlmm, eP_dft_mlmm = post["dft_mlmm_energies"]
         _dft_all_ok = post["dft_all_ok"]
         GR_dftMLIP, GT_dftMLIP, GP_dftMLIP = post["G_dft_mlip"]
         # Set when an endpoint did not converge and freq and DFT were skipped.
@@ -8183,6 +8210,15 @@ def cli(
                 ref_energy=eR_dft,
                 au_to_kcal=AU2KCALPERMOL,
                 diagram_path=str((tsroot / "energy_diagram_DFT").with_suffix(".png")) if plot_enabled() else None,
+                structures=_structs,
+            )
+        if eR_dft_mlmm is not None and eT_dft_mlmm is not None and eP_dft_mlmm is not None:
+            segment_log["dft_mlmm"] = build_energy_level_dict(
+                labels=["R", "TS", "P"],
+                energies_au=[eR_dft_mlmm, eT_dft_mlmm, eP_dft_mlmm],
+                ref_energy=eR_dft_mlmm,
+                au_to_kcal=AU2KCALPERMOL,
+                diagram_path=None,
                 structures=_structs,
             )
         if GR_dftMLIP is not None and GT_dftMLIP is not None and GP_dftMLIP is not None:

@@ -278,6 +278,31 @@
       "TS": "<tmp>/out/segments/seg_01/structures/ts.pdb"
      }
     },
+    "dft_mlmm": {
+     "barrier_kcal": 21.335322118142294,
+     "delta_kcal": 5.020075792500397,
+     "diagram": null,
+     "energies_au": [
+      -100.5,
+      -100.466,
+      -100.492
+     ],
+     "energies_kcal": [
+      0.0,
+      21.335322118142294,
+      5.020075792500397
+     ],
+     "labels": [
+      "R",
+      "TS",
+      "P"
+     ],
+     "structures": {
+      "P": "<tmp>/out/segments/seg_01/structures/product.pdb",
+      "R": "<tmp>/out/segments/seg_01/structures/reactant.pdb",
+      "TS": "<tmp>/out/segments/seg_01/structures/ts.pdb"
+     }
+    },
     "endpoint_assignment": {
      "connectivity_validated": true,
      "match_matrix": {

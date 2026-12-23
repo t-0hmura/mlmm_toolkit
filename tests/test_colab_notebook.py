@@ -3249,7 +3249,8 @@ def test_colab_compact_selection_upload_viewer_and_advanced_contracts(
         }],
         "post_segments": [{
             "index": 1,
-            "dft": {"barrier_kcal": 7.8, "delta_kcal": -1.2},
+            "dft": {"barrier_kcal": 9.1, "delta_kcal": 0.4},
+            "dft_mlmm": {"barrier_kcal": 7.8, "delta_kcal": -1.2},
         }],
         "rate_limiting_step": {
             "segment": 1, "barrier_kcal": 7.8, "method": "DFT",
@@ -3263,7 +3264,8 @@ def test_colab_compact_selection_upload_viewer_and_advanced_contracts(
     assert "IRC frames: 5" not in ts_only_html
     assert "backend/model:" not in ts_only_html
     assert "MLIP model: <b>MACE-OMOL-0</b>" in ts_only_html
-    assert "model-region DFT" in ts_only_html
+    assert "ML(DFT)/MM" in ts_only_html
+    assert ">7.8<" in ts_only_html and ">9.1<" not in ts_only_html
     assert "energy order" in ts_only_html
     extra_artifacts = []
     for name in ("a.txt", "b.txt", "c.txt", "z.txt"):
@@ -6549,7 +6551,7 @@ def test_results_aggregate_segment_data_without_segment_controls(
     current = [str(summary), *[path for group in structures.values() for path in group.values()]]
 
     options, _ = app["_energy_diagram_options"](current, [], str(tmp_path), "all")
-    assert options.count(("DFT//MLIP ΔE", "energy:dft_e")) == 1
+    assert options.count(("model-region DFT ΔE", "energy:dft_e")) == 1
     assert all("Segment" not in label for label, _token in options)
     assert app["_ENERGY"]["views"]["energy:dft_e"]["structures"] == [
         structures[1]["R"], structures[1]["TS"], structures[1]["P"],
