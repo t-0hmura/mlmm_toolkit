@@ -14,6 +14,10 @@ from typing import Any, Optional, Sequence
 import numpy as np
 
 
+class HessianBasisError(ValueError):
+    """A valid Hessian file has no matching Cartesian basis."""
+
+
 def save_hessian_file(path: Path | str, hessian: Any) -> Path:
     """Atomically write ``hessian`` as a ``.npy`` array at the exact path and return it."""
     hess = np.asarray(hessian, dtype=np.float64)
@@ -68,7 +72,7 @@ def load_hessian_file_in_bases(
         if n == len(dofs):
             return hess, [int(d) for d in dofs]
     sizes = "".join(f" or {len(d)}x{len(d)} ({label})" for label, d in bases if len(d) != full)
-    raise ValueError(
+    raise HessianBasisError(
         f"Hessian in {path} is {n}x{n}; expected {full}x{full} (all atoms){sizes}; "
         "write it with the same --hess-cutoff and layer settings."
     )

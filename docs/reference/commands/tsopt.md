@@ -88,6 +88,11 @@ Options:
   --microiter / --no-microiter    Alternate one Hessian TS step with MM L-BFGS
                                   relaxation. Disabled for grad/dimer modes and
                                   embedding.  [default: microiter]
+  --quadmac / --no-quadmac        With --microiter, move the ML and movable MM
+                                  atoms together in each macro step, with
+                                  analytical MM Hessian blocks (QuadMac). Can
+                                  remove leftover imaginary modes that involve
+                                  the MM atoms.  [default: (no-quadmac)]
   --flatten / --no-flatten        Enable/disable extra imaginary-mode flattening
                                   loop. --flatten uses the default
                                   flatten_max_iter (50); --no-flatten forces it

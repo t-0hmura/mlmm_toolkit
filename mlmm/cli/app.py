@@ -179,6 +179,7 @@ _COMMAND_BOOL_TOGGLE_OPTIONS: dict[str, frozenset[str]] = {
             "--flatten",
             "--include-h2o",
             "--preopt",
+            "--quadmac",
             "--refine-path",
             "--scan-endopt",
             "--scan-one-based",
@@ -281,6 +282,7 @@ _COMMAND_BOOL_TOGGLE_OPTIONS: dict[str, frozenset[str]] = {
             "--embedcharge",
             "--flatten",
             "--microiter",
+            "--quadmac",
             "--mm-only",
             "--model-indices-one-based",
             "--one-based",
@@ -376,6 +378,7 @@ _COMMAND_BOOL_TOGGLE_OPTIONS: dict[str, frozenset[str]] = {
             "--model-indices-one-based",
             "--out-json",
             "--partial-hessian-flatten",
+            "--quadmac",
             "--show-config",
             "--skip-final-freq",
         }
@@ -392,6 +395,7 @@ _COMMAND_BOOL_SINGLE_FLAG_OPTIONS: dict[str, frozenset[str]] = {
 
 _COMMAND_BOOL_TOGGLE_NEGATIVE_ALIASES: dict[str, dict[str, str]] = {
     "all": {
+        "--quadmac": "--no-quadmac",
         "--scan-one-based": "--scan-zero-based",
     },
     "scan": {
@@ -407,6 +411,7 @@ _COMMAND_BOOL_TOGGLE_NEGATIVE_ALIASES: dict[str, dict[str, str]] = {
         "--model-indices-one-based": "--model-indices-zero-based",
         "--one-based": "--zero-based",
         "--microiter": "--no-microiter",
+        "--quadmac": "--no-quadmac",
     },
     "dft": {
         "--model-indices-one-based": "--model-indices-zero-based",
@@ -416,6 +421,7 @@ _COMMAND_BOOL_TOGGLE_NEGATIVE_ALIASES: dict[str, dict[str, str]] = {
         "--partial-hessian-flatten": "--full-hessian-flatten",
         "--ml-only-hessian-dimer": "--no-ml-only-hessian-dimer",
         "--microiter": "--no-microiter",
+        "--quadmac": "--no-quadmac",
     },
     "path-opt": {
         "--model-indices-one-based": "--model-indices-zero-based",

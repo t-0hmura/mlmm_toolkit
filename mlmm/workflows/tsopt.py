@@ -121,6 +121,7 @@ from mlmm.workflows._microiteration import (
     resolve_partition_from_core,
     describe_micro_stop,
     macro_progress_due,
+    validate_quadmac,
     macro_calc_config as _macro_calc_config,
     micro_relaxation_uses_cuda,
 )
@@ -586,9 +587,10 @@ def _load_initial_hessian_file(
     calc_kwargs: Dict[str, Any],
     *,
     hessian_atoms: Optional[Sequence[int]] = None,
+    fallback_on_basis_mismatch: bool = False,
 ) -> Dict[str, Any]:
     """Read a ``--read-hess`` file in the movable-atom or Hessian-atom basis."""
-    from mlmm.io.hessian_file import load_hessian_file_in_bases
+    from mlmm.io.hessian_file import HessianBasisError, load_hessian_file_in_bases
 
     freeze = calc_kwargs.get("freeze_atoms")
     frozen = set(int(i) for i in (geom.freeze_atoms if freeze is None else freeze))
@@ -611,6 +613,11 @@ def _load_initial_hessian_file(
         hessian, dofs = load_hessian_file_in_bases(
             path, n_atoms=len(geom.atomic_numbers), bases=bases
         )
+    except HessianBasisError as exc:
+        if fallback_on_basis_mismatch:
+            # Keep the file's priority over the TS cache even if it lacks DOFs.
+            return {"hessian": None}
+        raise click.BadParameter(str(exc)) from exc
     except ValueError as exc:
         raise click.BadParameter(str(exc)) from exc
     emit(f"[tsopt] Initial Hessian read from {path}.", narrative=True)
@@ -2933,7 +2940,8 @@ def _run_microiter_tsopt(
 ) -> Dict[str, Any]:
     """Run macro/micro alternating TS optimization (Gaussian 16-style microiteration).
 
-    Macro step: 1 Hessian-based TS step (RS-I-RFO / RS-P-RFO / TRIM) moving ML atoms + link-atom MM parents (full ONIOM force).
+    Macro step: 1 Hessian-based TS step (RS-I-RFO / RS-P-RFO / TRIM) moving
+    ML atoms + link-atom MM parents (full ONIOM force), plus movable MM in QuadMac.
     Micro step: L-BFGS relaxes the remaining MM atoms with MM-only forces.
     Link-atom MM parents are included in the macro step to maintain consistency
     of the link atom position across macro/micro boundaries.
@@ -2987,8 +2995,11 @@ def _run_microiter_tsopt(
 
     n_atoms = partition.n_atoms
 
+    quadmac = microiter_cfg.get("quadmac", False)
     macro_freeze = list(partition.macro_freeze_atoms)
     micro_freeze = list(partition.micro_freeze_atoms)
+    if quadmac:
+        macro_freeze = sorted(set(original_freeze) | set(partition.frozen_layer_atoms))
 
     max_cycles = optional_positive_int(opt_cfg.get("max_cycles"), "opt.max_cycles")
     macro_thresh = thresh if thresh is not None else rsirfo_cfg.get("thresh", "baker")
@@ -3007,6 +3018,19 @@ def _run_microiter_tsopt(
 
     # Create ONIOM calculator (shared core for MM-only calc)
     macro_calc_cfg = _macro_calc_config(calc_cfg, partition)
+    if quadmac:
+        macro_calc_cfg.update(
+            freeze_atoms=macro_freeze,
+            hess_mm_atoms=sorted(link_mm_parents | set(movable_mm)),
+            mm_hessian_mode="analytical",
+            return_partial_hessian=True,
+            out_hess_torch=True,
+        )
+        click.echo(
+            f"[microiter] QuadMac: macro step over {len(partition.macro_active_atoms)}"
+            f" + {len(partition.micro_active_atoms)} atoms; "
+            "analytical MM Hessian each cycle, Davidson step."
+        )
     macro_calc = mlmm(**macro_calc_cfg)
     mm_calc = mlmm_mm_only(macro_calc.core, freeze_atoms=micro_freeze)
     # A CPU MM backend leaves nothing of the micro steps in the CUDA cache;
@@ -3134,9 +3158,12 @@ def _run_microiter_tsopt(
         # reuse a cached TS Hessian only on a full evaluation-identity match.
         cached_ts = initial_hessian
         if cached_ts is None:
+            identity_cfg = (
+                {**calc_cfg, "mm_hessian_mode": "analytical"} if quadmac else calc_cfg
+            )
             cached_ts = _hess_load_matching(
                 "ts",
-                _hess_identity(geometry, calc_cfg, role="ts"),
+                _hess_identity(geometry, identity_cfg, role="ts"),
                 atol=1.1e-3,
             )
         macro_free_atoms = sorted(
@@ -3149,7 +3176,7 @@ def _run_microiter_tsopt(
         ]
         _cache_used = False
         if cached_ts is not None:
-            if initial_hessian is not None:
+            if initial_hessian is not None and not quadmac:
                 h_init = _initial_hessian_in_basis(
                     initial_hessian, macro_free_dofs, geometry.cart_coords.size
                 )
@@ -3185,8 +3212,12 @@ def _run_microiter_tsopt(
                 _cache_used = True
                 del h_init
             else:
+                source = (
+                    "The --read-hess file" if quadmac and initial_hessian is not None
+                    else "Cached TS Hessian"
+                )
                 click.echo(
-                    "[microiter] Cached TS Hessian basis does not cover the "
+                    f"[microiter] {source} basis does not cover the "
                     "ordered macro DOFs. Falling back to a fresh Hessian."
                 )
         if not _cache_used:
@@ -3195,7 +3226,13 @@ def _run_microiter_tsopt(
             geometry.freeze_atoms = macro_freeze
             geometry.set_calculator(macro_calc)
 
-            h_init = _calc_full_hessian_torch(geometry, macro_calc_cfg, device)
+            if quadmac:
+                h_init, _ = _freq_calc_full_hessian_torch(
+                    geometry, macro_calc_cfg, device,
+                    refresh_geom_meta=True, calculator=macro_calc,
+                )
+            else:
+                h_init = _calc_full_hessian_torch(geometry, macro_calc_cfg, device)
             geometry.cart_hessian = h_init
             click.echo(f"[microiter] Initial Hessian seeded (shape={h_init.shape[0]}x{h_init.shape[1]}).")
             del h_init
@@ -3220,7 +3257,17 @@ def _run_microiter_tsopt(
             flatten_enabled=flatten_enabled,
         )
 
-        macro_optimizer = TSOPT_CLASS_MAP[mode](geometry, **rsirfo_args)
+        optimizer_class = TSOPT_CLASS_MAP[mode]
+        if quadmac:
+            from mlmm.workflows._quadmac import quadmac_optimizer_class
+            optimizer_class = quadmac_optimizer_class(
+                optimizer_class,
+                np.flatnonzero(
+                    np.isin(macro_free_atoms, partition.macro_active_atoms).repeat(3)
+                ),
+            )
+            rsirfo_args.update(hessian_init="calc", hessian_xtb=False)
+        macro_optimizer = optimizer_class(geometry, **rsirfo_args)
         macro_optimizer.prepare_opt()  # initialize Hessian from geometry.cart_hessian
 
         # This loop prints its own rows instead of calling print_opt_progress().
@@ -3245,7 +3292,7 @@ def _run_microiter_tsopt(
             else range(max_cycles if run_macro else 0)
         )
         for macro_iter in macro_iterable:
-            # ---- Macro step: one Hessian TS step with ONIOM forces, MM frozen ----
+            # ---- Macro step: one Hessian TS step with ONIOM forces ----
             geometry.freeze_atoms = macro_freeze
             geometry.set_calculator(macro_calc)
 
@@ -3861,6 +3908,14 @@ def _prepare_tsopt_output_dir(
          "Disabled for grad/dimer modes and embedding.",
 )
 @click.option(
+    "--quadmac/--no-quadmac",
+    default=None,
+    show_default="no-quadmac",
+    help="With --microiter, move the ML and movable MM atoms together in each macro "
+         "step, with analytical MM Hessian blocks (QuadMac). Can remove leftover "
+         "imaginary modes that involve the MM atoms.",
+)
+@click.option(
     "--partial-hessian-flatten/--full-hessian-flatten",
     "partial_hessian_flatten",
     default=True,
@@ -4075,6 +4130,7 @@ def cli(
     thresh: Optional[str],
     opt_mode: str,
     microiter: bool,
+    quadmac: Optional[bool],
     partial_hessian_flatten: bool,
     flatten: Optional[bool],
     ml_only_hessian_dimer: bool,
@@ -4390,6 +4446,23 @@ def cli(
         config_layer_cfg,
         [(microiter_cfg, (("microiter",),))],
     )
+    if quadmac is not None:
+        microiter_cfg["quadmac"] = quadmac
+    try:
+        validate_quadmac(
+            microiter_cfg["quadmac"],
+            microiter=microiter,
+            hessian_optimizer=mode_resolved == "rsprfo",
+            optimizer_message=(
+                "QuadMac requires the RS-P-RFO optimizer (hess/rsprfo). "
+                "The grad and dimer modes use Dimer."
+            ),
+            calc_cfg=calc_cfg,
+            coord_type=geom_cfg["coord_type"],
+        )
+    except click.ClickException:
+        prepared_input.cleanup()
+        raise
 
     # Microiteration drives one macro TS step per cycle and works with any of the
     # Hessian TS optimizers (RS-I-RFO / RS-P-RFO / TRIM), which share the
@@ -4678,6 +4751,7 @@ def cli(
                     geometry,
                     calc_cfg,
                     hessian_atoms=_read_layers["ml"] | _read_layers["hess_mm"],
+                    fallback_on_basis_mismatch=microiter_cfg["quadmac"],
                 )
 
             echo_resolved_device()
@@ -5862,6 +5936,8 @@ def cli(
                 if _heavy_micro_cycles is not None:
                     result_data["n_micro_cycles"] = int(_heavy_micro_cycles)
                 result_data["microiteration"] = _heavy_microiteration_obj
+                if microiter_cfg["quadmac"]:
+                    result_data["microiteration"]["quadmac"] = True
             elif microiter_fallback_reason:
                 result_data["microiteration"] = {
                     "requested": True,

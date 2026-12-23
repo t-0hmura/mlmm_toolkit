@@ -4852,6 +4852,7 @@ class mlmm(PySiCalc):
         self.out_hess_torch = bool(out_hess_torch)
         self.hess_torch_double = bool(H_double)
         self._hess_scale = EV2AU / ANG2BOHR / ANG2BOHR
+        self._mm_oniom_systems = None
 
     @property
     def freeze_atoms(self) -> List[int] | None:
@@ -4896,6 +4897,50 @@ class mlmm(PySiCalc):
 
     def get_hessian(self, elem, coords):
         return self._run_core(coords, want_forces=True, want_hessian=True)
+
+    def get_mm_oniom_gradient(self, coords):
+        """Gradient (Hartree/bohr) of the MM terms of the ONIOM energy, E_real,MM - E_model,MM."""
+        core = self.core
+        positions = np.asarray(coords, dtype=float).reshape(-1, 3) * BOHR2ANG
+        _, forces = core.calc_real_low._energy_forces_from_positions(positions)
+        _, model = core.calc_model_low._energy_forces_from_positions(positions[core.selection_indices])
+        gradient = -np.array(forces, dtype=float)
+        gradient[core.selection_indices] += model
+        return (gradient * (EV2AU / ANG2BOHR)).ravel()
+
+    def get_mm_oniom_hessian(self, coords):
+        """Analytical Hessian (Hartree/bohr^2) of E_real,MM - E_model,MM on the ML device.
+
+        The basis is the ordered active Cartesian DOFs of the partial Hessian.
+        """
+        from hessian_ff.frozen_split import split_active_system
+
+        core = self.core
+        device = core.ml_device
+        active = list(core.hess_active_atoms)
+        if self._mm_oniom_systems is None or self._mm_oniom_systems[0] != active:
+            frozen = sorted(set(range(core._n_real)) - set(active))
+            real = core.calc_real_low.system
+            if frozen:
+                real, _ = split_active_system(real, frozen)
+            self._mm_oniom_systems = (
+                active, real.to(device=device), core.calc_model_low.system.to(device=device),
+                torch.as_tensor(
+                    [3 * core.full_to_hess_active[i] + k for i in core.selection_indices for k in range(3)],
+                    device=device,
+                ),
+            )
+        _, real, model, rows = self._mm_oniom_systems
+        xyz = torch.as_tensor(
+            np.asarray(coords, dtype=float).reshape(-1, 3) * BOHR2ANG, device=device,
+        )
+        hessian, _ = build_analytical_hessian(real, xyz.to(real.charge.dtype), active)
+        selection = torch.as_tensor(core.selection_indices, device=device)
+        model_hessian, _ = build_analytical_hessian(
+            model, xyz[selection].to(model.charge.dtype), range(len(core.selection_indices)),
+        )
+        hessian[rows[:, None], rows] -= model_hessian
+        return hessian.mul_(KCALMOL2EV * self._hess_scale).to(torch.float64)
 
     def save_scf_checkpoint(self, path=None, atoms=None):
         if atoms is not None:

@@ -115,6 +115,7 @@ from mlmm.workflows._microiteration import (
     resolve_partition_from_core,
     micro_convergence_kwargs,
     describe_micro_stop,
+    validate_quadmac,
     macro_progress_due,
     macro_calc_config as _macro_calc_config,
     micro_relaxation_uses_cuda,
@@ -791,6 +792,9 @@ def _run_microiter_opt(
 
     macro_freeze = list(partition.macro_freeze_atoms)
     micro_freeze = list(partition.micro_freeze_atoms)
+    quadmac = microiter_cfg.get("quadmac", False)
+    if quadmac:
+        macro_freeze = sorted(set(original_freeze) | set(partition.frozen_layer_atoms))
 
     max_cycles = optional_positive_int(opt_cfg.get("max_cycles"), "opt.max_cycles")
     thresh = opt_cfg.get("thresh", "gau")
@@ -932,6 +936,19 @@ def _run_microiter_opt(
 
         # Always create macro calculator (needed for optimization loop below)
         macro_calc_cfg = _macro_calc_config(calc_cfg, partition)
+        if quadmac:
+            macro_calc_cfg.update(
+                freeze_atoms=macro_freeze,
+                hess_mm_atoms=sorted(link_mm_parents | set(movable_mm)),
+                mm_hessian_mode="analytical",
+                return_partial_hessian=True,
+                out_hess_torch=True,
+            )
+            click.echo(
+                f"[microiter] QuadMac: macro step over {len(partition.macro_active_atoms)}"
+                f" + {len(partition.micro_active_atoms)} atoms; "
+                "analytical MM Hessian each cycle, Davidson step."
+            )
         macro_calc = mlmm(
             **macro_calc_cfg,
             _high_level_backend=base_calc.core._ml_backend,
@@ -940,6 +957,8 @@ def _run_microiter_opt(
             macro_calc = HessianDeviceCalculator(macro_calc, hess_device)
 
         macro_free_atoms = list(partition.macro_active_atoms)
+        if quadmac:
+            macro_free_atoms = sorted(set(macro_free_atoms) | set(partition.micro_active_atoms))
         macro_free_dofs = [
             3 * atom + axis
             for atom in macro_free_atoms
@@ -1025,7 +1044,20 @@ def _run_microiter_opt(
         rfo_args["thresh"] = thresh
         rfo_args["flatten_enabled"] = bool(flatten_enabled)
 
-        macro_optimizer = RFOptimizer(geometry, **rfo_args)
+        optimizer_class = RFOptimizer
+        if quadmac:
+            from mlmm.workflows._quadmac import quadmac_optimizer_class
+            optimizer_class = quadmac_optimizer_class(
+                RFOptimizer,
+                np.flatnonzero(
+                    np.isin(macro_free_atoms, partition.macro_active_atoms).repeat(3)
+                ),
+            )
+            # The extrapolations combine gradients of different MM relaxations.
+            rfo_args.update(
+                hessian_init="calc", gdiis=False, gediis=False, line_search=False,
+            )
+        macro_optimizer = optimizer_class(geometry, **rfo_args)
         macro_optimizer.prepare_opt()  # initialize Hessian from geometry.cart_hessian
 
         # Microiteration progress table (pysisyphus-style with micro_steps column)
@@ -1405,6 +1437,14 @@ def _run_microiter_opt(
          "Used in hess mode without embedding.",
 )
 @click.option(
+    "--quadmac/--no-quadmac",
+    default=None,
+    show_default="no-quadmac",
+    help="With --microiter, move the ML and movable MM atoms together in each macro "
+         "step, with analytical MM Hessian blocks (QuadMac). Can remove leftover "
+         "imaginary modes that involve the MM atoms.",
+)
+@click.option(
     "--hess-device",
     type=click.Choice(["auto", "cuda", "cpu"], case_sensitive=False),
     default="auto",
@@ -1590,6 +1630,7 @@ def cli(
     thresh: Optional[str],
     opt_mode: str,
     microiter: bool,
+    quadmac: Optional[bool],
     flatten: bool,
     hess_device: str,
     reject_uphill: bool,
@@ -1851,6 +1892,29 @@ def cli(
         finalize_dft_calculator_config(
             ctx, calc_cfg, output_dir=opt_cfg["out_dir"]
         )
+
+        microiter_cfg = dict(MICROITER_KW)
+        apply_yaml_overrides(
+            config_layer_cfg,
+            [(microiter_cfg, (("microiter",),))],
+        )
+        if quadmac is not None:
+            microiter_cfg["quadmac"] = quadmac
+        try:
+            if validate_quadmac(
+                microiter_cfg["quadmac"],
+                microiter=microiter,
+                hessian_optimizer=use_rfo and not mm_only,
+                optimizer_message=(
+                    "QuadMac requires --opt-mode hess and an ML region (no --mm-only)."
+                ),
+                calc_cfg=calc_cfg,
+                coord_type=geom_cfg["coord_type"],
+            ) and dist_freeze:
+                raise click.UsageError("QuadMac cannot be used with --dist-freeze.")
+        except click.ClickException:
+            prepared_input.cleanup()
+            raise
 
         out_dir_path = Path(opt_cfg["out_dir"]).resolve()
         error_out_dir = out_dir_path
@@ -2142,13 +2206,6 @@ def cli(
                 rfo_args["flatten_enabled"] = bool(flatten)
                 return RFOptimizer(geometry, **rfo_args)
             raise click.BadParameter(f"Unknown optimizer kind '{run_kind}'.")
-
-        # Resolve microiteration config from YAML
-        microiter_cfg = dict(MICROITER_KW)
-        apply_yaml_overrides(
-            config_layer_cfg,
-            [(microiter_cfg, (("microiter",),))],
-        )
 
         # Serialize state through one set of names (no dir-based discovery).
         optimizer = None
@@ -2536,6 +2593,8 @@ def cli(
                     terminal_microiter_result.get("micro_cycles", 0)
                 )
                 result_data["microiteration"] = _mi_outcome.to_result_object()
+                if microiter_cfg["quadmac"]:
+                    result_data["microiteration"]["quadmac"] = True
         elif bool(microiter) and microiter_fallback_reason:
             result_data["microiteration"] = {
                 "requested": True,

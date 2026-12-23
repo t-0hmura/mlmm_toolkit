@@ -217,6 +217,12 @@ Options:
                                   endpoint optimizations, because it can move R
                                   or P to another minimum that the IRC does not
                                   connect to the TS.  [default: no-flatten]
+  --quadmac / --no-quadmac        Move the ML and movable MM atoms together in
+                                  the macro steps of the TS and IRC endpoint
+                                  optimizations (QuadMac; needs the hess post-
+                                  optimization mode). Can remove leftover
+                                  imaginary modes that involve the MM atoms.
+                                  [default: (no-quadmac)]
   --reject-uphill / --no-reject-uphill
                                   Reject uphill RFO steps during post-IRC
                                   endpoint re-optimization only (tolerance: 1e-4

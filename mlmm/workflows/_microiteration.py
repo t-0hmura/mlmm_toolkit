@@ -29,7 +29,9 @@ field-isomorphic with the ordinary optimizer outcome vocabulary.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple
+from typing import Any, Dict, Iterable, List, Mapping, Optional, Sequence, Tuple
+
+import click
 
 from mlmm.core.utils import optimizer_cycle_count, optimizer_terminal_status
 from mlmm.workflows._hessian_device import resolve_hessian_device
@@ -234,6 +236,41 @@ def _core_index_attr(core: Any, attr: str) -> List[int]:
     """Read an index list attribute from the accepted calculator core."""
 
     return list(getattr(core, attr, []) or [])
+
+
+def validate_quadmac(
+    enabled: Any,
+    *,
+    microiter: bool,
+    hessian_optimizer: bool,
+    optimizer_message: str,
+    calc_cfg: Mapping[str, Any],
+    coord_type: str = "cart",
+) -> bool:
+    """Return the resolved ``microiter.quadmac``, or reject what it cannot run with."""
+    if not isinstance(enabled, bool):
+        raise click.BadParameter("microiter.quadmac must be a YAML boolean.")
+    if not enabled:
+        return False
+    if not microiter:
+        raise click.UsageError(
+            "QuadMac requires --microiter and cannot be used with --no-microiter."
+        )
+    if not hessian_optimizer:
+        raise click.UsageError(optimizer_message)
+    if calc_cfg.get("embedcharge"):
+        raise click.UsageError(
+            "QuadMac is unavailable with --embedcharge because embedding disables microiteration."
+        )
+    if str(coord_type).strip().lower() not in ("cart", "cartesian"):
+        raise click.UsageError(
+            "QuadMac requires Cartesian coordinates (geom.coord_type: cart or --coord-type cart)."
+        )
+    if str(calc_cfg.get("mm_backend")).strip().lower() == "openmm":
+        raise click.UsageError(
+            "QuadMac requires the hessian_ff MM backend for analytical Hessians."
+        )
+    return True
 
 
 def resolve_partition_from_core(

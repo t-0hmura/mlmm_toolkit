@@ -404,6 +404,13 @@ _CITATION_RECORDS: Dict[str, tuple[str, str]] = {
         "points on surfaces. J. Phys. Chem. 89, 52-57 (1985). "
         "https://doi.org/10.1021/j100247a015",
     ),
+    "quadmac": (
+        "Quadratically coupled ML/MM optimization (QuadMac)",
+        "Vreven, T.; Frisch, M. J.; Kudin, K. N.; Schlegel, H. B.; Morokuma, K. "
+        "Geometry optimization with QM/MM methods II: Explicit quadratic coupling. "
+        "Mol. Phys. 104, 701-714 (2006). "
+        "https://doi.org/10.1080/00268970500417846",
+    ),
     "lbfgs": (
         "Limited-memory BFGS (L-BFGS)",
         "Liu, D. C.; Nocedal, J. On the limited memory BFGS method for large "
@@ -574,6 +581,9 @@ def _method_citation_record_keys(payload: Dict[str, Any]) -> List[str]:
             "trim",
         }:
             keys.append("rfo")
+
+    if payload.get("quadmac") and (tsopt_used or endpoint_opt_used):
+        keys.append("quadmac")
 
     return list(dict.fromkeys(keys))
 

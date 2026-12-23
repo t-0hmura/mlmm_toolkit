@@ -422,6 +422,7 @@ IRC_KW: Dict[str, Any] = {
 # Microiteration defaults (Hessian-based opt / tsopt)
 
 MICROITER_KW: Dict[str, Any] = {
+    "quadmac": False,                # Move ML and movable MM together in the macro step
     # The MM relaxation is held to the SAME preset as the macro step: the macro
     # step's convergence is read from forces that depend on where the MM
     # environment sits, so a micro converged more loosely than the macro would

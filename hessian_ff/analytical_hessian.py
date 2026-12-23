@@ -19,6 +19,8 @@ DualVec3 = Tuple[Dual, Dual, Dual]
 _NATIVE_ANALYTICAL_AVAILABLE: bool | None = None
 # Pairs per native nonbonded Hessian call.
 NONBONDED_PAIR_CHUNK = 1 << 21
+# Small chunks suit the CPU caches; a GPU spends its time on kernel launches.
+GPU_TERM_CHUNK = 1 << 14
 
 
 def _has_native_analytical_ext() -> bool:
@@ -549,6 +551,7 @@ def build_analytical_hessian(
         rank=int(mpi_rank),
         size=int(mpi_size),
     )
+    chunk = {} if coords_work.device.type == "cpu" else {"chunk_terms": GPU_TERM_CHUNK}
     nangle = _add_angle_hessian_closed_form(
         h2=h2,
         system=system_work,
@@ -556,6 +559,7 @@ def build_analytical_hessian(
         active_map=active_map,
         rank=int(mpi_rank),
         size=int(mpi_size),
+        **chunk,
     )
     ndihed = _add_dihedral_hessian_closed_form(
         h2=h2,
@@ -564,6 +568,7 @@ def build_analytical_hessian(
         active_map=active_map,
         rank=int(mpi_rank),
         size=int(mpi_size),
+        **chunk,
     )
     ncmap = _add_cmap_hessian_closed_form(
         h2=h2,
@@ -572,6 +577,7 @@ def build_analytical_hessian(
         active_map=active_map,
         rank=int(mpi_rank),
         size=int(mpi_size),
+        **chunk,
     )
     n_nb = _add_nonbonded_pairset_closed_form(
         h2=h2,

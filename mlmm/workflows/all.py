@@ -108,6 +108,7 @@ from mlmm.workflows.charge_prep import (
     infer_present_terminal_cap_ids,
 )
 from mlmm.workflows._hessian_device import explicit_hessian_device
+from mlmm.workflows._microiteration import validate_quadmac
 from mlmm.workflows import path_search as _path_search
 from mlmm.workflows import path_opt as _path_opt
 from mlmm.workflows import opt as _opt_cli
@@ -140,6 +141,7 @@ from mlmm.workflows.align_freeze import (
 )
 from mlmm.core.defaults import (
     GEOM_KW_DEFAULT,
+    MICROITER_KW,
     MLMM_CALC_KW,
     OUT_DIR_ALL,
     SEGMENTS_DIRNAME,
@@ -2404,6 +2406,7 @@ def _enrich_summary(
             "post_opt_mode": citation_config.get("post_opt_mode"),
             "ts_opt_mode": citation_config.get("ts_opt_mode"),
             "endpoint_opt_mode": citation_config.get("endpoint_opt_mode"),
+            "quadmac": citation_config.get("quadmac"),
             "mep_mode": citation_config.get("mep_mode"),
             "dmf_correlated": citation_config.get("dmf_correlated"),
             "preopt": citation_config.get("preopt"),
@@ -3498,6 +3501,7 @@ def _run_tsopt_on_hei(hei_pdb: Path,
         _append_toggle_arg(ts_args, "--convert-files", overrides.get("convert_files"))
         _append_cli_arg(ts_args, "--thresh", overrides.get("thresh"))
         _append_toggle_arg(ts_args, "--flatten", overrides.get("flatten"))
+        _append_toggle_arg(ts_args, "--quadmac", overrides.get("quadmac"))
         _append_toggle_arg(ts_args, "--stop-plateau", overrides.get("stop_plateau"))
         _append_cli_arg(
             ts_args, "--stop-plateau-thresh", overrides.get("stop_plateau_thresh")
@@ -4063,6 +4067,7 @@ def _run_opt_for_state(
     precision: Optional[str] = None,
     tag: Optional[str] = None,
     hess_device: Optional[str] = None,
+    quadmac: Optional[bool] = None,
 ) -> Tuple[Any, Path, Optional[bool]]:
     """
     Run opt CLI for a single endpoint and return
@@ -4127,6 +4132,7 @@ def _run_opt_for_state(
         _append_cli_arg(args, "--stop-plateau-window", stop_plateau_window)
         if opt_mode in ("hess", "rfo"):
             _append_cli_arg(args, "--hess-device", hess_device)
+        _append_toggle_arg(args, "--quadmac", quadmac)
 
         if args_yaml is not None:
             args.extend(["--config", str(args_yaml)])
@@ -4822,6 +4828,17 @@ def _configure_all_help_visibility(command: click.Command) -> None:
     ),
 )
 @click.option(
+    "--quadmac/--no-quadmac",
+    "quadmac",
+    default=None,
+    show_default="no-quadmac",
+    help=(
+        "Move the ML and movable MM atoms together in the macro steps of the TS and IRC "
+        "endpoint optimizations (QuadMac; needs the hess post-optimization mode). Can remove "
+        "leftover imaginary modes that involve the MM atoms."
+    ),
+)
+@click.option(
     "--reject-uphill/--no-reject-uphill",
     "reject_uphill",
     default=False,
@@ -5124,6 +5141,7 @@ def cli(
     use_cmap: Optional[bool],
     tsopt_max_cycles: Optional[int],
     flatten: bool,
+    quadmac: Optional[bool],
     reject_uphill: bool,
     stop_plateau: bool,
     stop_plateau_thresh: Optional[float],
@@ -5602,6 +5620,19 @@ def cli(
     )
     tsopt_opt_mode_default = post_optimizer_mode
     endpoint_opt_mode_default = post_optimizer_mode
+    if quadmac and not do_tsopt:
+        raise click.UsageError("--quadmac requires --tsopt.")
+    quadmac_enabled = False
+    if do_tsopt:
+        _microiter_cfg = dict(MICROITER_KW)
+        apply_yaml_overrides(merged_yaml_cfg, [(_microiter_cfg, (("microiter",),))])
+        quadmac_enabled = validate_quadmac(
+            _microiter_cfg["quadmac"] if quadmac is None else quadmac,
+            microiter=True,
+            hessian_optimizer=post_optimizer_mode == "hess",
+            optimizer_message="QuadMac requires --opt-mode-post hess.",
+            calc_cfg=_resolved_calc_values,
+        )
 
     def _summary_config(
         *, dft_status: Optional[str] = None, dft_stage_done: bool = False
@@ -5619,6 +5650,8 @@ def cli(
             "thermo": do_thermo,
             "dft": do_dft,
         }
+        if quadmac_enabled:
+            config["quadmac"] = True
         if single_tsopt_mode and dft_stage_done:
             config["dft_status"] = dft_status
         config["opt_mode"] = opt_mode_norm
@@ -5688,6 +5721,7 @@ def cli(
             "post_opt_mode": tsopt_opt_mode_default,
             "ts_opt_mode": tsopt_opt_mode_default,
             "endpoint_opt_mode": endpoint_opt_mode_default,
+            "quadmac": quadmac_enabled,
             "mep_mode": mep_mode_kind,
             "dmf_correlated": dmf_correlated_effective,
             "post_segments": citation_post_segments,
@@ -5734,6 +5768,7 @@ def cli(
         thresh_post_forward=post_thresh_forward,
         flatten_explicit=_is_param_explicit("flatten"),
         flatten=flatten,
+        quadmac=quadmac,
         skip_final_freq=skip_final_freq,
         skip_final_freq_explicit=("skip_final_freq" in explicit_params),
         stop_plateau=_stop_plateau_eff,
@@ -5946,6 +5981,7 @@ def cli(
                 "thresh_dmf": thresh_dmf,
                 "thresh_post": thresh_post,
                 "flatten": bool(flatten),
+                "quadmac": quadmac_enabled,
                 "pre_opt": bool(pre_opt),
                 "detect_layer": bool(detect_layer),
                 "tsopt": bool(do_tsopt),
@@ -7239,6 +7275,7 @@ def cli(
                     topology_pdb=getattr(gT, "_tsopt_topology_pdb", None),
                     tag=f"{endpoint_prefix}{state}",
                     hess_device=hess_device_forward,
+                    quadmac=quadmac,
                 )
             except Exception as e:
                 _echo(
@@ -9200,6 +9237,7 @@ def cli(
                 mlip_precision=mlip_precision_resolved,
                 mlip_precision_post=mlip_precision_post_resolved,
             )
+            summary_payload["quadmac"] = quadmac_enabled
             summary_payload["layer_counts"] = dict(_layer_summary_counts)
             # summary.log lists the root summary.json, so it must exist first.
             _publish_root_summary(summary, warn_on_failure=True, mirrors=summary_mirrors)

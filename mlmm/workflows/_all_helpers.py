@@ -267,6 +267,7 @@ def build_tsopt_overrides(
     stop_plateau_thresh: Optional[float] = None,
     stop_plateau_window: Optional[int] = None,
     hess_device: Optional[str] = None,
+    quadmac: Optional[bool] = None,
 ) -> Dict[str, Any]:
     """Assemble the `tsopt_overrides` dict consumed by the post-MEP TSOPT call.
 
@@ -297,6 +298,8 @@ def build_tsopt_overrides(
         overrides["thresh"] = str(thresh_post_forward)
     if flatten_explicit:
         overrides["flatten"] = bool(flatten)
+    if quadmac is not None:
+        overrides["quadmac"] = bool(quadmac)
     if skip_final_freq_explicit:
         overrides["skip_final_freq"] = bool(skip_final_freq)
     if stop_plateau is not None:

@@ -67,6 +67,11 @@ Options:
   --microiter / --no-microiter    Alternate one RFO step with MM L-BFGS
                                   relaxation. Used in hess mode without
                                   embedding.  [default: microiter]
+  --quadmac / --no-quadmac        With --microiter, move the ML and movable MM
+                                  atoms together in each macro step, with
+                                  analytical MM Hessian blocks (QuadMac). Can
+                                  remove leftover imaginary modes that involve
+                                  the MM atoms.  [default: (no-quadmac)]
   --hess-device [auto|cuda|cpu]   Device for Hessian storage and matrix
                                   operations in RFO and --flatten. Does not
                                   change the calculator device.  [default: auto]
