@@ -175,6 +175,10 @@ def quadmac_optimizer_class(base, macro_positions):
                 # A fresh Hessian (start, recalculation or exact check).
                 self.H = self._split_high(self.H)
                 return self._full_system(gradient_full)
+            if self._rigid_projected_hessian(self.H) is not self.H:
+                # Fewer than three frozen atoms leave rigid motions free; only
+                # the full diagonalization removes them.
+                return self._full_system(gradient_full)
             self.cur_H = None
             system = self._reduced_system(self.active_from_full(
                 torch.from_numpy(np.asarray(gradient_full)).to(self.H)

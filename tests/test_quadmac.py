@@ -67,6 +67,8 @@ def _quadmac_optimizer(geometry, ml, tmp_path):
         geometry, hessian_init="calc", hessian_update="bofill", trust_radius=0.1,
         verify_saddle=False, out_dir=str(tmp_path), dump=False,
     )
+    # The toy Cartesian potential is not invariant under rigid motions.
+    optimizer._rigid_projected_hessian = lambda H: H
     optimizer.prepare_opt()
     return optimizer
 
@@ -89,6 +91,21 @@ def test_quadmac_davidson_step_matches_full_diagonalization(tmp_path):
         assert np.linalg.norm(step - reference) < 2e-3 * np.linalg.norm(reference)
         geometry.coords = geometry.coords + step
     assert optimizer._modes.shape[1] < geometry.coords.size
+
+
+def test_quadmac_removes_free_rigid_motions(tmp_path):
+    # Without frozen atoms the six rigid motions must not enter the step.
+    geometry, ml, _, _ = _model_surface()
+    optimizer = _quadmac_optimizer(geometry, ml, tmp_path)
+    del optimizer._rigid_projected_hessian
+    gradient = -np.asarray(geometry.cart_forces)
+    optimizer._hessian_system(gradient)  # splits the fresh Hessian
+    full = optimizer.quadmac_stats["full"]
+    _, H, eigvals, _ = optimizer._hessian_system(gradient)
+    assert H is optimizer.H
+    assert optimizer.quadmac_stats["full"] == full + 1
+    assert optimizer.quadmac_stats["cycles"] == 0  # no Davidson solve
+    assert eigvals.shape[0] == geometry.coords.size - 6
 
 
 def test_quadmac_minimization_leaves_no_negative_mode_of_the_environment(tmp_path):
