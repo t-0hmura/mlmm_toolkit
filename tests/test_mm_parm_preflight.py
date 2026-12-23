@@ -249,6 +249,17 @@ def test_add_ter_splits_distant_peptide_block(tmp_path) -> None:
     assert out[4].startswith("ATOM")
 
 
+def test_ligand_template_stops_at_the_insertion_code(tmp_path) -> None:
+    source = tmp_path / "ligands.pdb"
+    first = _atom(1, "C1", "LIG", 150, 0.0, 0.0, 0.0) + _atom(2, "O1", "LIG", 150, 1.4, 0.0, 0.0)
+    second = _atom(3, "C1", "LIG", 150, 12.0, 0.0, 0.0, "A") + _atom(4, "O1", "LIG", 150, 13.4, 0.0, 0.0, "A")
+    source.write_text(first + second + "END\n", encoding="utf-8")
+    target = tmp_path / "LIG.pdb"
+
+    assert mm_parm.extract_first_residue_pdb(source, "LIG", target)
+    assert target.read_text(encoding="utf-8") == first + "END\n"
+
+
 def test_disulfide_cys_pair_is_renamed_to_cyx(tmp_path) -> None:
     """A CYS taking part in a detected S-S must become CYX before loadpdb.
 

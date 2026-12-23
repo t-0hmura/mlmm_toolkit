@@ -684,7 +684,7 @@ def extract_first_residue_pdb(src_pdb: Path, resname: str, dst_pdb: Path) -> boo
                 continue
             rn = line[17:20].strip()
             if rn == resname and not found:
-                resseq = line[22:26]
+                resseq = line[22:27]  # with the insertion code
                 chain = line[21]
                 found = True
                 break
@@ -696,7 +696,7 @@ def extract_first_residue_pdb(src_pdb: Path, resname: str, dst_pdb: Path) -> boo
                 continue
             line = raw if raw.endswith("\n") else raw + "\n"
             rn = line[17:20].strip()
-            if rn == resname and line[22:26] == resseq and line[21] == chain:
+            if rn == resname and line[22:27] == resseq and line[21] == chain:
                 out_lines.append(line)
     if not out_lines:
         return False
