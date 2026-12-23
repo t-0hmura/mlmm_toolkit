@@ -99,7 +99,7 @@ For example:
 | `uma` | as in `checkpoints/` (`uma-s-1p2p1.pt`, `uma-m-1p1.pt`, …) | <https://huggingface.co/facebook/UMA> (license acceptance and login) |
 | `orb` | the end of the `weights_path` URL of the orb-models loader (`orbmol-v2-teqabfhg-20260523.ckpt`, `orb-v3-conservative-omol-20250820.ckpt`) | `https://orbitalmaterials-public-models.s3.us-west-1.amazonaws.com/forcefields/<file>` |
 | `mace` | `MACE-omol-0-extra-large-1024.model`, `MACE-POLAR-1-S.model` / `-M` / `-L`, `MACE-OFF23_small.model` / `_medium` / `_large` | <https://github.com/ACEsuit/mace-foundations/releases> (MACE-OFF23: <https://github.com/ACEsuit/mace-off>) |
-| `aimnet2` | `aimnet2_wb97m_d3_0.pt` (`aimnet2`), `aimnet2_2025_b973c_d3_0.pt` (`aimnet2-2025`), `aimnet2nse_wb97m_0.pt` (`aimnet2-nse`), `aimnet2-pd_0.pt` (`aimnet2-pd`) | `https://storage.googleapis.com/aimnetcentral/aimnet2v2/` |
+| `aimnet2` | `aimnet2_wb97m_d3_0.pt` (`aimnet2`), `aimnet2_2025_b973c_d3_0.pt` (`aimnet2-2025`), `aimnet2nse_wb97m_0.pt` (`aimnet2-nse`), `aimnet2-pd_0.pt` (`aimnet2-pd`) | `https://storage.googleapis.com/aimnetcentral/aimnet2v2/AIMNet2/<file>` (`AIMNet2NSE/` for `aimnet2-nse` and `AIMNet2Pd/` for `aimnet2-pd` in place of `AIMNet2/`) |
 
 For UMA, also put `references/iso_atom_elem_refs.yaml` and
 `references/form_elem_refs.yaml` from the same Hugging Face repository in a

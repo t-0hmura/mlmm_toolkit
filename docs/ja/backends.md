@@ -64,7 +64,7 @@ export MLMM_MODEL_DIR=/shared/mlip-weights
 | `uma` | `checkpoints/` にある名前のまま（`uma-s-1p2p1.pt`、`uma-m-1p1.pt` など） | <https://huggingface.co/facebook/UMA>（ライセンスへの同意とログインが要ります） |
 | `orb` | orb-models の読み込み関数の `weights_path` の URL の末尾（`orbmol-v2-teqabfhg-20260523.ckpt`、`orb-v3-conservative-omol-20250820.ckpt`） | `https://orbitalmaterials-public-models.s3.us-west-1.amazonaws.com/forcefields/<file>` |
 | `mace` | `MACE-omol-0-extra-large-1024.model`、`MACE-POLAR-1-S.model`・`-M`・`-L`、`MACE-OFF23_small.model`・`_medium`・`_large` | <https://github.com/ACEsuit/mace-foundations/releases>（MACE-OFF23 は <https://github.com/ACEsuit/mace-off>） |
-| `aimnet2` | `aimnet2_wb97m_d3_0.pt`（`aimnet2`）、`aimnet2_2025_b973c_d3_0.pt`（`aimnet2-2025`）、`aimnet2nse_wb97m_0.pt`（`aimnet2-nse`）、`aimnet2-pd_0.pt`（`aimnet2-pd`） | `https://storage.googleapis.com/aimnetcentral/aimnet2v2/` |
+| `aimnet2` | `aimnet2_wb97m_d3_0.pt`（`aimnet2`）、`aimnet2_2025_b973c_d3_0.pt`（`aimnet2-2025`）、`aimnet2nse_wb97m_0.pt`（`aimnet2-nse`）、`aimnet2-pd_0.pt`（`aimnet2-pd`） | `https://storage.googleapis.com/aimnetcentral/aimnet2v2/AIMNet2/<file>`（`AIMNet2/` の部分は、`aimnet2-nse` では `AIMNet2NSE/`、`aimnet2-pd` では `AIMNet2Pd/`） |
 
 UMA では、同じ Hugging Face のリポジトリの `references/iso_atom_elem_refs.yaml` と `references/form_elem_refs.yaml` も、checkpoint と同じ場所の `references/` に置いてください。ないときは警告を出して計算を続けます。この参照エネルギーが要るのは、ML 領域が 1 原子のときだけです。
 
