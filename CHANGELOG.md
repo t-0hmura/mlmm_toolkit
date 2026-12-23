@@ -11,19 +11,33 @@ The format follows [Keep a Changelog](https://keepachangelog.com/).
 - With `--dft` and without `--thermo`, `rate_limiting_step` and `overall_reaction_energy_kcal` in `summary.json` are now ML(DFT)/MM energies, also written to the new `post_segments[].dft_mlmm`. They had been the DFT energies of the ML region alone, without the MM contribution.
 - With `--embedcharge`, the xTB correction of the MLIP backends now treats the MM charges as point charges. xTB had damped them, so distant charges did not cancel; the error for a unit charge at 10 Å was 0.34 kcal/mol.
 - `irc` now stops with an error before the calculation when YAML `calc.hess_cutoff` or `calc.hess_mm_atoms` leaves movable atoms out of the Hessian. Those atoms had stayed at the TS geometry while the IRC was reported as converged.
+- `all --resume` and `--resume-segment` no longer accept an output directory of an earlier version, because its energies may not be comparable.
+- `all -s` now stops when the last structure of a scan stage did not converge. It had continued to the path search.
 
 ### Added
 
 - The MLIP weights can now be read from shared directories named by the environment variable `MLMM_MODEL_DIR` (several joined with `:`). For UMA, ORB, MACE and AIMNet2, a model whose downloaded file is in `<dir>/<backend>/` or `<dir>/` is loaded from there, with no download and, for UMA, no Hugging Face login; other models are downloaded as before. The run prints `[backend] Using local weights: <path>`, and the model name in the output does not change.
 - `opt`, `tsopt` and `all` have `--quadmac`: each macro step of microiteration moves the ML and movable MM atoms together, with analytical MM Hessian blocks (QuadMac, Vreven et al. 2006). It can remove imaginary modes that remain in the MM environment after the optimization of R, TS or P. It is off by default.
+- `summary.log` of `all` lists the ML(DFT)/MM energies, and `summary.json` has the scan outcome in `scan`.
 
 ### Fixed
 
 - Previously, the climbing image of GSM could take a wrong tangent when the model had frozen atoms. The tangent search now starts from the path direction and leaves the frozen atoms out.
 - Previously, climbing could start too early in GSM, because the force average included the frozen atoms. It now uses the movable atoms only.
 - Previously, TS optimization with RS-P-RFO, RS-I-RFO or TRIM could follow a rotation of the whole structure when fewer than three atoms were frozen, and end without an imaginary mode. The free rigid motions are now removed, as in `freq`.
-- Previously, a linear molecule such as CO2 could be treated as nonlinear because of coordinate rounding, which changed its Gibbs energy by up to 2.8 kcal/mol. A molecule whose atoms lie within 0.001 Å of one line is now linear.
+- Previously, a linear molecule such as CO2 could be treated as nonlinear because of coordinate rounding or a slight bend after optimization, which changed its Gibbs energy by up to 2.8 kcal/mol. A molecule whose atoms lie within 0.01 Å of one line is now linear.
 - Previously, the MEP energy diagram could take the reactant, product and intermediates from the wrong structures of the path. It now shows the energies of the path ends and of the last structure of each segment.
+- Previously, `all --resume-segment` with another temperature, pressure or DFT setting could mix energies of different conditions in `rate_limiting_step` and the diagrams of all segments. It no longer does.
+- Previously, `all` stopped without the reason when a stage rejected an option. It now prints the reason.
+- Previously, in a PDB without the element column, hydrogens such as HO5' and 1HG2 and heme iron could be read as other elements, and a PDB whose atom count differed from its MASTER record stopped with an error. Both are now read correctly.
+- Previously, `extract` missed the +1 of an N terminus with hydrogens named H, H2 and H3, counted the charge of a residue that kept no atoms, and added two overlapping link hydrogens to AIB. These are fixed.
+- Previously, `extract` could swap atoms between mmCIF inputs when their names differ only after the fourth character. It now stops with an error.
+- Previously, a TS-only `all` run with an XYZ input and `--ref-pdb` could start from an older XYZ file of the same name, and could move MM atoms of R and P that were frozen in the TS. Both are fixed.
+- Previously, `all --model-pdb` did not pass the ML region to the scan and the path search, and `all -s` could stop after the scan when atoms were frozen. Both are fixed.
+- Previously, DMF with `--no-align` could report convergence without optimizing the path when the frozen atoms of the end structures differed. This is fixed.
+- Previously, LEaP ions and halogens without the element column were rejected as an atom-order mismatch. They are now accepted.
+- Previously, `mm-parm` merged two ligands that differ only by insertion code, and `define-layer` merged an ion and an amino acid with one residue number. They are now kept apart.
+- Previously, `oniom-export --mode orca` could reuse the ORCA force-field file of another topology. It now stops.
 
 ## [0.9.3] — 2026-12-18
 
