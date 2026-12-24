@@ -10,7 +10,7 @@ test_dft_embedding_charges.py.
 from __future__ import annotations
 
 import shutil
-from types import MethodType
+from types import MethodType, SimpleNamespace
 
 import numpy as np
 import pytest
@@ -73,7 +73,8 @@ def _fd_forces(energy, x0: np.ndarray, step: float = 1.0e-5) -> np.ndarray:
     return out
 
 
-def test_point_charge_coulomb_derivatives_match_finite_differences() -> None:
+@pytest.mark.parametrize("width", [None, 1.5])
+def test_point_charge_coulomb_derivatives_match_finite_differences(width) -> None:
     from mlmm.backends.mlmm_calc import point_charge_coulomb, point_charge_coulomb_hessian
 
     rng = np.random.default_rng(0)
@@ -84,15 +85,17 @@ def test_point_charge_coulomb_derivatives_match_finite_differences() -> None:
     x0 = np.vstack([ml, pc])
 
     def energy(x):
-        return point_charge_coulomb(x[:3], q_ml, x[3:], q_pc)[0]
+        return point_charge_coulomb(x[:3], q_ml, x[3:], q_pc, smearing_width=width)[0]
 
     def forces(x):
-        _, f_ml, f_pc = point_charge_coulomb(x[:3], q_ml, x[3:], q_pc, need_forces=True)
+        _, f_ml, f_pc = point_charge_coulomb(
+            x[:3], q_ml, x[3:], q_pc, need_forces=True, smearing_width=width)
         return np.vstack([f_ml, f_pc]).reshape(-1)
 
     assert np.allclose(forces(x0), _fd_forces(energy, x0), atol=1.0e-6)
 
-    hess = point_charge_coulomb_hessian(ml, q_ml, pc, q_pc, [0, 1, 2], [0, 1, 2, 3])
+    hess = point_charge_coulomb_hessian(
+        ml, q_ml, pc, q_pc, [0, 1, 2], [0, 1, 2, 3], smearing_width=width)
     fd_hess = np.column_stack([
         -(forces(xp) - forces(xm)) / 2.0e-5
         for xp, xm in (
@@ -102,7 +105,7 @@ def test_point_charge_coulomb_derivatives_match_finite_differences() -> None:
     ])
     assert np.allclose(hess, fd_hess, atol=1.0e-5)
 
-    sub = point_charge_coulomb_hessian(ml, q_ml, pc, q_pc, [1], [2])
+    sub = point_charge_coulomb_hessian(ml, q_ml, pc, q_pc, [1], [2], smearing_width=width)
     rows = [3, 4, 5, 15, 16, 17]
     assert np.allclose(sub, hess[np.ix_(rows, rows)])
 
@@ -263,8 +266,15 @@ def test_embedding_with_no_point_charges_stops() -> None:
         core.compute(np.array([[0.0, 0.0, 0.0], [1.0, 0.0, 0.0]]), return_forces=True)
 
 
-def test_compute_subtracts_the_model_low_coulomb_with_matching_derivatives() -> None:
-    """compute() removes k*q_ML*q_PC/r once; forces and Hessian are its derivatives."""
+@pytest.mark.parametrize("width", [None, 1.5])
+def test_compute_subtracts_the_model_low_coulomb_with_matching_derivatives(width) -> None:
+    """compute() removes the Coulomb energy that the embedding counts, once.
+
+    An embedding of Gaussian charges (MACE-POLAR) counts erf(r / 2 sigma)/r only;
+    the rest of k*q_ML*q_PC/r stays in REAL-low. Forces and Hessian are derivatives.
+    """
+    from math import erf
+
     import torch
     from ase import Atoms
     from test_mlmm_result_constraints import _force_only_core
@@ -285,6 +295,12 @@ def test_compute_subtracts_the_model_low_coulomb_with_matching_derivatives() -> 
     core.symmetrize_hessian = True
     core.return_partial_hessian = True
     core._get_mm_charges = MethodType(lambda self, indices: charges[list(indices)], core)
+    if width is not None:
+        core._embed_correction = SimpleNamespace(
+            smearing_width=width,
+            compute_correction=lambda need_hessian, **_: (
+                0.0, np.zeros((2, 3)), np.zeros((6, 6)) if need_hessian else None),
+        )
 
     def prep(self, coords):
         x = np.asarray(coords, dtype=float).reshape(2, 3)
@@ -311,7 +327,9 @@ def test_compute_subtracts_the_model_low_coulomb_with_matching_derivatives() -> 
     x0 = np.array([[0.0, 0.0, 0.0], [2.5, 0.4, -0.3]])
     k = 14.3996454784  # e^2 / (4 pi eps0) in eV*Å (CODATA 2018)
     out = core.compute(x0, return_forces=True, return_hessian=True)
-    assert out["energy"] == pytest.approx(-k * 0.4 * -0.3 / np.linalg.norm(x0[1]), rel=1.0e-6)
+    r = np.linalg.norm(x0[1])
+    kernel = 1.0 / r if width is None else erf(r / (2.0 * width)) / r
+    assert out["energy"] == pytest.approx(-k * 0.4 * -0.3 * kernel, rel=1.0e-6)
 
     def energy(x):
         return core.compute(x)["energy"]

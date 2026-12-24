@@ -31,6 +31,7 @@ class PolarMACE(torch.nn.Module):
         super().__init__()
         self.parameter = torch.nn.Parameter(torch.tensor(1., dtype=torch.float64))
         self.coulomb_energy = Source()
+        self.coulomb_energy.density_smearing_width = 1.5
         self.electric_potential_descriptor = Source()
         self.fail = False
     def forward(self, graph, **kwargs):
@@ -108,6 +109,10 @@ def test_modules_restored_and_sources_cleared_on_success_and_failure(adapter):
         adapter.compute_correction(*args)
     assert (adapter.model.coulomb_energy,adapter.model.electric_potential_descriptor)==originals
     assert adapter._energy.external is adapter._features.external is None
+
+
+def test_adapter_reports_the_width_of_the_model_charges(adapter):
+    assert adapter.smearing_width == 1.5
 
 
 def test_empty_mm_region_is_exact_zero(adapter):

@@ -205,7 +205,7 @@ UMA and ORB models are compiled only with `--compile` or `calc.compile_model: tr
 `--embedcharge` includes MM charges in the high-level calculation using ONIOM-EE. The treatment depends on the backend. With OpenMM, electrostatic embedding requires a topology without virtual sites.
 
 - **MLIPs**: electrostatic effects from MM point charges are corrected at the xTB level.
-- **MACE-POLAR**: MACE-POLAR itself computes the polarization and electrostatic interaction with MM charges. xTB is not required. External charges use MACE-POLAR's Gaussian-basis operators.
+- **MACE-POLAR**: MACE-POLAR itself computes the polarization and electrostatic interaction with MM charges. xTB is not required. The model treats the charges as Gaussians 1.5 Å wide, whose interaction is weaker than that of point charges below about 5 Å; this short-range difference stays at the force-field level.
 - **DFT**: MM point charges are included directly in the PySCF Hamiltonian.
 
 With electrostatic embedding, the input MM point charges also receive forces from the ML region, which are added to the corresponding MM atoms.

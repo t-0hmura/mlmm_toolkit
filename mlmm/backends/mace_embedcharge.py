@@ -32,6 +32,10 @@ class MACEPolarEmbedding:
         self.hessian_step = float(hessian_step)
         if not np.isfinite(self.hessian_step) or self.hessian_step <= 0:
             raise ValueError("Embedding Hessian step must be positive and finite")
+        # MACE-POLAR evaluates only the interaction of Gaussian charges of this
+        # width (Å); its short-range electrostatics is in the local terms, which
+        # do not see the MM atoms.
+        self.smearing_width = float(self.model.coulomb_energy.density_smearing_width)
         self._lock = threading.RLock()
         self._energy = GTOElectrostaticExternalSourceEnergy.from_energy(self.model.coulomb_energy)
         self._features = GTOElectrostaticExternalSourceFeatures.from_features(

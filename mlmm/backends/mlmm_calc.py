@@ -40,6 +40,7 @@ from mlmm.core.output import emit
 import numpy as np
 import torch
 import torch.nn as nn
+from scipy.special import erf
 
 from ase import Atoms
 from ase.io import read as _ase_read
@@ -467,6 +468,23 @@ def no_point_charge_message(cutoff: Optional[float], *, cli: bool = False) -> st
     )
 
 
+def _coulomb_radial(
+    r: np.ndarray, smearing_width: Optional[float]
+) -> Tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Coulomb kernel and its first two derivatives.
+
+    1/r between point charges, or erf(r / 2 sigma)/r between Gaussian charges
+    of width sigma (``smearing_width``, Å).
+    """
+    if smearing_width is None:
+        return 1.0 / r, -1.0 / r**2, 2.0 / r**3
+    a = 0.5 / float(smearing_width)
+    value = erf(a * r) / r
+    gauss = 2.0 * a / np.sqrt(np.pi) * np.exp(-((a * r) ** 2))
+    first = (gauss - value) / r
+    return value, first, -2.0 * a * a * gauss - 2.0 * first / r
+
+
 def point_charge_coulomb(
     ml_positions: np.ndarray,
     ml_charges: np.ndarray,
@@ -474,19 +492,21 @@ def point_charge_coulomb(
     pc_charges: np.ndarray,
     *,
     need_forces: bool = False,
+    smearing_width: Optional[float] = None,
 ) -> Tuple[float, Optional[np.ndarray], Optional[np.ndarray]]:
     """Coulomb energy (eV) between ML force-field charges and point charges.
 
-    Returns ``(energy, forces_on_ml, forces_on_point_charges)`` in eV and
+    ``smearing_width`` (Å) spreads both as Gaussians. Returns ``(energy, forces_on_ml, forces_on_point_charges)`` in eV and
     eV/Å; the forces are None unless ``need_forces``.
     """
     d = np.asarray(ml_positions, float)[:, None, :] - np.asarray(pc_positions, float)[None, :, :]
     r = np.linalg.norm(d, axis=2)
     qq = _COULOMB_K_EV * np.outer(np.asarray(ml_charges, float), np.asarray(pc_charges, float))
-    energy = float(np.sum(qq / r))
+    value, first, _ = _coulomb_radial(r, smearing_width)
+    energy = float(np.sum(qq * value))
     if not need_forces:
         return energy, None, None
-    pair_forces = (qq / r**3)[:, :, None] * d
+    pair_forces = (-qq * first / r)[:, :, None] * d
     return energy, pair_forces.sum(axis=1), -pair_forces.sum(axis=0)
 
 
@@ -497,6 +517,8 @@ def point_charge_coulomb_hessian(
     pc_charges: np.ndarray,
     ml_rows: Sequence[int],
     pc_rows: Sequence[int],
+    *,
+    smearing_width: Optional[float] = None,
 ) -> np.ndarray:
     """Hessian (eV/Å²) of :func:`point_charge_coulomb` on a subset of atoms.
 
@@ -514,9 +536,11 @@ def point_charge_coulomb_hessian(
         d = ml_pos[i_rows][:, None, :] - pc_pos[j_rows][None, :, :]
         r = np.linalg.norm(d, axis=2)
         u = d / r[:, :, None]
-        coeff = qq[np.ix_(i_rows, j_rows)] / r**3
-        return coeff[:, :, None, None] * (
-            3.0 * u[:, :, :, None] * u[:, :, None, :] - eye
+        _, first, second = _coulomb_radial(r, smearing_width)
+        radial = (second - first / r)[:, :, None, None]
+        tangential = (first / r)[:, :, None, None]
+        return qq[np.ix_(i_rows, j_rows)][:, :, None, None] * (
+            radial * u[:, :, :, None] * u[:, :, None, :] + tangential * eye
         )
 
     all_pc = np.arange(pc_pos.shape[0])
@@ -3412,6 +3436,8 @@ class MLMMCore:
     ) -> Tuple[float, Optional[np.ndarray], Optional[np.ndarray]]:
         """ONIOM-EE model-low term: ML force-field charges with the point charges.
 
+        It has the kernel of the high level, so that REAL-low keeps the part of
+        the ML-MM Coulomb energy that the high level leaves out.
         Returns the energy (eV) and, with ``need_forces``, the forces (eV/Å) on
         the ML atoms (``selection_indices`` order) and on ``indices``.
         """
@@ -3423,7 +3449,12 @@ class MLMMCore:
             positions[list(indices)],
             self._get_mm_charges(list(indices)),
             need_forces=need_forces,
+            smearing_width=self._embedding_smearing_width(),
         )
+
+    def _embedding_smearing_width(self) -> Optional[float]:
+        """Gaussian width (Å) of the charges in the embedding; None for point charges."""
+        return getattr(getattr(self, "_embed_correction", None), "smearing_width", None)
 
     def _configure_native_dft_embedding(self, atoms_real: Atoms) -> None:
         """Update PySCF point charges from the current real-system geometry."""
@@ -4265,6 +4296,7 @@ class MLMMCore:
                             self._get_mm_charges(embed_indices),
                             ml_rows,
                             pc_rows,
+                            smearing_width=self._embedding_smearing_width(),
                         )
                         embed_dH_infos.append((
                             -h_coul,
