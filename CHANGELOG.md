@@ -14,7 +14,6 @@ The format follows [Keep a Changelog](https://keepachangelog.com/).
 - With `--embedcharge`, the xTB correction of the MLIP backends now treats the MM charges as point charges. xTB had damped them, so distant charges did not cancel; the error for a unit charge at 10 Å was 0.34 kcal/mol.
 - With a MACE-POLAR model, `--embedcharge` now keeps the short-range ML–MM electrostatics at the force-field level. They had been left out, which weakened a hydrogen bond to a water by about 10 kcal/mol at 1.8 Å.
 - `irc`, and `opt` and `tsopt` in Hessian mode without microiteration, now stop with an error before the calculation when `--hessian-cutoff`, `calc.hess_cutoff` or `calc.hess_mm_atoms` leaves movable atoms out of the Hessian. Those atoms had stayed in place while the run was reported as converged.
-- `--coord-type dlc`, `redund` and `tric` now stop with an error when atoms are frozen, which includes the frozen MM layer, or with microiteration. The run could report convergence at a structure that is not a minimum.
 - `all --resume` and `--resume-segment` no longer accept an output directory of an earlier version, because its energies may not be comparable.
 - `all -s` now stops when the last structure of a scan stage did not converge. It had continued to the path search.
 
@@ -30,11 +29,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/).
 Calculation:
 
 - Gibbs energies of `all --thermo` with three or more inputs: R and P from the second segment on used other movable atoms than the TS.
-- 12-6-4 ion parameters with `--mm-backend openmm`: C4 energy between a metal and its ligands in the ML region counted in addition to the ML energy (28 kcal/mol for one Mg2+ site).
+- 12-6-4 ion parameters with `--mm-backend openmm`: C4 energy between a metal and its ligands in the ML region left in the MM energy, in addition to the ML energy (28 kcal/mol for one Mg2+ site).
 - GSM: wrong tangent of the climbing image, and climbing started too early, when atoms are frozen.
 - DMF: convergence reported without optimization with `--no-align` when the frozen atoms of the end structures differ; atoms swapped when the end structures list the elements in a different order (now an error).
 - TS optimization: rotation of the whole structure followed when fewer than three atoms are frozen.
-- Thermochemistry: linear molecules such as CO2 treated as nonlinear (up to 2.8 kcal/mol in the Gibbs energy). Atoms within 0.01 Å of one line now count as linear.
+- Internal coordinates (`--coord-type dlc`, `redund` and `tric`) with frozen atoms: convergence reported at a structure that is not a minimum, or a stop with an error. The coordinates now include the Cartesian ones of the movable atoms (HDLC), and the convergence test reads the Cartesian forces.
+- `--coord-type tric`: undefined rotation of linear fragments.
+- Thermochemistry: linear molecules such as CO2 treated as nonlinear, which changed their Gibbs energy. Atoms within 0.01 Å of one line now count as linear.
 - DFT: missing effective core potential with basis sets such as LANL2DZ, cc-pVTZ-PP and, for Ce to Lu, def2, which gave meaningless energies. The run stops when PySCF has no potential for the basis set.
 - `path-search`: segments reported as converged when the first path or the end structures had not converged.
 - `sp` with `geom.coord_type: dlc`: forces and Hessian written in internal coordinates.
@@ -45,7 +46,7 @@ Calculation:
 - Stop of `-c` with `--no-detect-layer`, and of `-s` after the scan when atoms are frozen.
 - TS-only runs with an XYZ input and `--ref-pdb`: older XYZ file of the same name used, and MM atoms of R and P moved that are frozen in the TS.
 - Energies of different conditions mixed after `--resume-segment` with another temperature, pressure or DFT setting.
-- Barrier of zero with `irc.forward: false` or `irc.backward: false` (now an error).
+- Barrier of zero with `--tsopt` and `irc.forward: false` or `irc.backward: false` (now an error).
 - Wrong energies in the MEP energy diagram, and values of one segment shown for the whole reaction in `summary.log`.
 - DFT grid level or solvent given only in `dft.pyscf` rejected.
 - Reason not printed when a stage rejects an option.

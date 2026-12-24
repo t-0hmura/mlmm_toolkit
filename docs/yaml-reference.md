@@ -128,7 +128,7 @@ Geometry loading and coordinate handling.
 
 ```yaml
 geom:
- coord_type: cart # "cart" (Cartesian), "redund" (redundant internals), "dlc" (delocalized internals), or "tric" (translation-rotation internals) for opt and tsopt; all uses cart or dlc; path-opt and path-search always use cart; with frozen atoms or microiteration, only cart
+ coord_type: cart # "cart" (Cartesian), "redund" (redundant internals), "dlc" (delocalized internals), or "tric" (translation-rotation internals) for opt and tsopt; all uses cart or dlc; path-opt and path-search always use cart
  freeze_atoms: [] # 1-based frozen-atom indices
 ```
 

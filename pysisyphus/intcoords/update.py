@@ -222,12 +222,12 @@ def transform_int_step(
         if cart_rms < last_rms:
             # Store results of the conversion cycle for laster use, if
             # the internal-cartesian-transformation goes bad.
-            best_cycle = (new_cart_coords.copy(), new_internals.copy())
+            best_cycle = (new_cart_coords.copy(), new_internals.copy(), new_prim_ints)
             best_cycle_ind = i
         elif i != 0:
             # On loss of improvement, fall back to the best previous step.
             log(logger, f"Backconversion failed! Falling back to step {best_cycle_ind}")
-            new_cart_coords, new_internals = best_cycle
+            new_cart_coords, new_internals, new_prim_ints = best_cycle
             break
         else:
             raise Exception(

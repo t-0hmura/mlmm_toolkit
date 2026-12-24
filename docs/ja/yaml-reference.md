@@ -128,7 +128,7 @@ max_cycles: 100000
 
 ```yaml
 geom:
- coord_type: cart # opt と tsopt では "cart"（デカルト）・"redund"（冗長内部座標）・"dlc"（非局在化内部座標）・"tric"（並進・回転を含む内部座標）、all では cart か dlc、path-opt・path-search では常に cart。固定原子があるときとマイクロイテレーションでは cart だけ
+ coord_type: cart # opt と tsopt では "cart"（デカルト）・"redund"（冗長内部座標）・"dlc"（非局在化内部座標）・"tric"（並進・回転を含む内部座標）、all では cart か dlc、path-opt・path-search では常に cart
  freeze_atoms: [] # 1 始まりの固定原子インデックス
 ```
 

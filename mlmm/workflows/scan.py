@@ -964,8 +964,6 @@ def cli(
                 owned_path.unlink(missing_ok=True)
             freeze = list(geom_cfg.get("freeze_atoms") or [])
             coord_type = geom_cfg.get("coord_type", GEOM_KW_DEFAULT["coord_type"])
-            from mlmm.core.utils import reject_internal_coordinates_with_frozen_atoms
-            reject_internal_coordinates_with_frozen_atoms(coord_type, freeze)
             geom = geom_loader(
                 geom_input_path,
                 coord_type=coord_type,

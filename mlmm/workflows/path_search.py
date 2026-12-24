@@ -198,8 +198,6 @@ def _load_structures(
         geom_path = prepared.geom_path
         cfg: Dict[str, Any] = {"freeze_atoms": list(base_freeze)}
         freeze = merge_freeze_atom_indices(cfg)
-        from mlmm.core.utils import reject_internal_coordinates_with_frozen_atoms
-        reject_internal_coordinates_with_frozen_atoms(coord_type, freeze)
         g = geom_loader(geom_path, coord_type=coord_type, freeze_atoms=freeze)
         g.freeze_atoms = np.array(freeze, dtype=int)
         geoms.append(g)

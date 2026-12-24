@@ -653,6 +653,25 @@ class Optimizer(metaclass=abc.ABCMeta):
         self.coords[-1] = self.geometry.coords.copy()
         self.cart_coords[-1] = self.geometry.cart_coords.copy()
 
+    def _movable_cartesian_forces(self):
+        """Cartesian forces that the convergence test adds to those in internal
+        coordinates when atoms are frozen; None when it does not need them."""
+        geometry = self.geometry
+        freeze_atoms = np.asarray(getattr(geometry, "freeze_atoms", ()), dtype=int)
+        if (
+            self.is_cos
+            or getattr(geometry, "internal", None) is None
+            or freeze_atoms.size == 0
+            or len(self.modified_forces) == len(self.forces)
+        ):
+            return None
+        forces = geometry.cart_forces
+        if isinstance(forces, torch.Tensor):
+            forces = forces.detach().cpu().numpy()
+        forces = np.asarray(forces, dtype=float).reshape(-1, 3)
+        movable = np.delete(forces, freeze_atoms, axis=0)
+        return movable if movable.size else None
+
     def check_convergence(
         self, step=None, multiple=1.0, overachieve_factor=None, allow_stall=True
     ):
@@ -691,6 +710,10 @@ class Optimizer(metaclass=abc.ABCMeta):
 
         max_force = np.abs(forces).max()
         max_step = np.abs(step).max()
+        cartesian_forces = self._movable_cartesian_forces()
+        if cartesian_forces is not None:
+            max_force = max(max_force, np.abs(cartesian_forces).max())
+            rms_force = max(rms_force, np.sqrt(np.mean(np.square(cartesian_forces))))
 
         self.max_forces.append(max_force)
         self.rms_forces.append(rms_force)

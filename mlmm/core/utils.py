@@ -3824,27 +3824,6 @@ def require_movable_atoms_in_hessian(task: str, outside: Collection[int]) -> Non
     )
 
 
-def reject_internal_coordinates_with_frozen_atoms(coord_type, freeze_atoms, *, microiter: bool = False) -> None:
-    """Stop before a run whose coordinates do not hold the motion relative to frozen atoms.
-
-    The primitives that touch a frozen atom are left out of the internal coordinates,
-    so the forces along this motion would be missing from the convergence test.
-    """
-    kind = str(coord_type or "cart").lower()
-    n_frozen = 0 if freeze_atoms is None else len(freeze_atoms)
-    if kind == "cart" or not (n_frozen or microiter):
-        return
-    reason = (
-        f"{n_frozen} atoms are frozen (the frozen MM layer included)" if n_frozen
-        else "microiteration freezes the MM atoms in the steps of the ML region"
-    )
-    raise click.BadParameter(
-        f"'{kind}' cannot be used with frozen atoms, and {reason}. "
-        "Use --coord-type cart (geom.coord_type: cart).",
-        param_hint="--coord-type",
-    )
-
-
 def validate_geometry_config(geom_cfg):
     """Reject coordinate settings that Cartesian geometry cannot accept."""
     if str(geom_cfg.get("coord_type", "cart")).lower() == "cart" and geom_cfg.get("coord_kwargs"):

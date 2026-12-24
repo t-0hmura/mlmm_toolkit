@@ -116,7 +116,7 @@ The other remedy, changing the precision (`--precision`), is in [`tsopt` → Wro
 - `--flatten` removes extra imaginary modes; it cannot create a reaction mode that is missing.
 - On a coarse path, `--refine-path` can split the reaction into unneeded stages, each with its own MEP, TS optimization, IRC, and frequency calculation.
 - Changing the cutoff that counts n_imag does not bring a structure closer to a TS; how n_imag is counted is in [tsopt](tsopt.md).
-- Keep the default Cartesian coordinates (`--coord-type cart`). Internal coordinates such as `dlc` stop with an error when atoms are frozen or microiteration is on.
+- Keep the default Cartesian coordinates (`--coord-type cart`). `tsopt` also accepts internal coordinates such as `dlc`, and `all` accepts `cart` or `dlc`, but internal coordinates are slow to build for ML/MM models.
 
 ## See also
 

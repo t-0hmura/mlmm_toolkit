@@ -2248,11 +2248,6 @@ def cli(
                 )
                 use_microiter = False
 
-        from mlmm.core.utils import reject_internal_coordinates_with_frozen_atoms
-        reject_internal_coordinates_with_frozen_atoms(
-            coord_type, geometry.freeze_atoms, microiter=use_microiter
-        )
-
         if use_microiter:
             emit("\n====== Optimization (RFO + Microiteration) ======\n", narrative=True)
             microiter_result = _run_microiter_opt(

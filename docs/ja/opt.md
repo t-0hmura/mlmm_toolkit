@@ -127,7 +127,7 @@ ML/MM の計算コマンドに共通のオプションは {ref}`ML/MM の共通�
 | `--mm-only/--no-mm-only` | フラグ | `False` | MM 力場だけで全系を最小化する（`grad` のときだけ） |
 | `--thresh` | プリセット | `gau` | 収束条件（`gau_loose`, `gau`, `gau_tight`, `gau_vtight`, `baker`, `never`。下の表を参照） |
 | `--max-cycles` | 整数 | `100000` | 最適化サイクルの上限。`--flatten` の各回と共有 |
-| `--coord-type` | `cart` / `redund` / `dlc` / `tric` | `cart` | 最適化の座標系。固定原子があるときとマイクロイテレーションでは `cart` だけ |
+| `--coord-type` | `cart` / `redund` / `dlc` / `tric` | `cart` | 最適化の座標系。ML/MM では `cart` のままにする |
 | `--dump/--no-dump` | フラグ | `False` | 軌跡 `optimization_trj.xyz` と `optimization_all_trj.xyz` を書き出す |
 | `--distance-restraint` | 文字列 | `None` | 調和の距離拘束。直接書く（`'[(i,j,target_Å),...]'`）か、YAML/JSON ファイルで指定。`(i,j)` は最初の距離を保つ |
 | `--restraint-k` | 浮動小数点数 | `300` | 距離拘束の力の定数（eV·Å⁻²） |

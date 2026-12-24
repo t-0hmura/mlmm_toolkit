@@ -622,6 +622,14 @@ CoordInfo = namedtuple(
 )
 
 
+def _is_linear(coords3d, thresh=1e-3):
+    """Whether two or more atoms lie on one line."""
+    if len(coords3d) < 3:
+        return len(coords3d) == 2
+    singular = np.linalg.svd(coords3d - coords3d.mean(axis=0), compute_uv=False)
+    return bool(singular[1] < thresh * singular[0])
+
+
 def setup_redundant(
     atoms,
     coords3d,
@@ -723,12 +731,22 @@ def setup_redundant(
     aux_interfrag_bonds = list()
     translation_inds = list()
     rotation_inds = list()
+    cartesian_inds = list()
     # With translational & rotational internal coordinates (TRIC) we don't need
     # interfragment coordinates.
     if tric:
-        translation_inds = [list(fragment) for fragment in fragments]
+        # The rotation of a linear fragment about its axis is undefined; its atoms
+        # get Cartesian coordinates instead of translations and rotations.
+        linear = [
+            fragment for fragment in fragments if _is_linear(coords3d[list(fragment)])
+        ]
+        cartesian_inds = sorted(atom for fragment in linear for atom in fragment)
+        others = [fragment for fragment in fragments if fragment not in linear]
+        translation_inds = [list(fragment) for fragment in others]
         # Exclude rotational coordinates for atomic species (1 atom)
-        rotation_inds = [list(fragment) for fragment in fragments if len(fragment) > 1]
+        rotation_inds = [list(fragment) for fragment in others if len(fragment) > 1]
+    elif hybrid:
+        pass  # Cartesian coordinates already hold the fragments relative to each other
     # Without TRIC, explicit interfragment coordinates connect the fragments.
     else:
         # interfrag_bonds, aux_interfrag_bonds = connect_fragments_kmeans(
@@ -802,7 +820,6 @@ def setup_redundant(
     if tric:
         improper_dihedrals = []
 
-    cartesian_inds = []
     if hybrid:
         cartesian_inds = [i for i, _ in enumerate(atoms)]
 

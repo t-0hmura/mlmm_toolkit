@@ -1942,8 +1942,6 @@ class HessianDimer:
         # Geometry & masses (use provided geom kwargs so freeze_atoms etc. apply)
         gkw = dict(geom_kwargs or {})
         coord_type = gkw.pop("coord_type", GEOM_KW_DEFAULT["coord_type"])
-        from mlmm.core.utils import reject_internal_coordinates_with_frozen_atoms
-        reject_internal_coordinates_with_frozen_atoms(coord_type, gkw.get("freeze_atoms"))
         freeze_geom = list(gkw.get("freeze_atoms", [])) if "freeze_atoms" in gkw else []
         freeze_calc_raw = self.calc_kwargs.get("freeze_atoms") or []
         try:
@@ -4722,13 +4720,8 @@ def cli(
                 optim_all_path.unlink()
 
             coord_type = geom_cfg.get("coord_type", "cart")
-            from mlmm.core.utils import (
-                reject_internal_coordinates_with_frozen_atoms, validate_geometry_config,
-            )
+            from mlmm.core.utils import validate_geometry_config
             validate_geometry_config(geom_cfg)
-            reject_internal_coordinates_with_frozen_atoms(
-                coord_type, geom_cfg.get("freeze_atoms"), microiter=use_microiter
-            )
             coord_kwargs = dict(geom_cfg)
             coord_kwargs.pop("coord_type", None)
             geometry = geom_loader(
