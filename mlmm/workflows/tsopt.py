@@ -4743,7 +4743,9 @@ def cli(
 
                 require_movable_atoms_in_hessian(
                     "A TS search without microiteration",
-                    set(_tsopt_layer_sets.get("movable_mm") or ()) - set(freeze_atoms_final),
+                    set(_tsopt_layer_sets.get("movable_mm") or ())
+                    - set(_tsopt_layer_sets.get("hess_mm") or ())
+                    - set(freeze_atoms_final),
                 )
             # Reject a final-analysis basis wider than the Hessian before the
             # optimization, as the Dimer path does.

@@ -2291,6 +2291,7 @@ def cli(
                 require_movable_atoms_in_hessian(
                     "RFO without microiteration",
                     set(getattr(_core, "movable_mm_indices", None) or [])
+                    - set(getattr(_core, "hess_mm_indices", None) or [])
                     - {int(i) for i in geometry.freeze_atoms},
                 )
                 _seed_rfo_initial_hessian(

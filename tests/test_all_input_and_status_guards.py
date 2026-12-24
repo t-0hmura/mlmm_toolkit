@@ -24,9 +24,9 @@ PARM7 = SMOKE / "p_complex.parm7"
 LAYERED = SMOKE / "p_complex_layered.pdb"
 
 
-def _model_pdb(path: Path, *, strip=lambda line: line) -> Path:
+def _model_pdb(path: Path) -> Path:
     lines = [l for l in LAYERED.read_text().splitlines() if l.startswith(("ATOM", "HETATM"))]
-    path.write_text("\n".join(strip(l) for l in lines if float(l[60:66]) < 1) + "\nEND\n")
+    path.write_text("\n".join(l for l in lines if float(l[60:66]) < 1) + "\nEND\n")
     return path
 
 
@@ -58,21 +58,21 @@ def test_model_topology_keeps_the_c4_terms_of_12_6_4_parameters(tmp_path):
 
 def test_ml_elements_read_from_the_pdb_must_match_the_parm7(tmp_path, monkeypatch):
     monkeypatch.setattr(mlmm_calc, "_create_ml_backend", lambda *a, **kw: SimpleNamespace(close=lambda: None))
-    changed = []
+    read = mlmm_calc.read
 
-    def strip(line):
-        # A carbon named CA in column 13 of an element-less PDB is read as calcium.
-        if not changed and line[12:16].strip().startswith("C"):
-            changed.append(line)
-            return line[:76].ljust(76) + "CA"
-        return line
+    def misread(path, *args, **kwargs):
+        # A carbon named CA from column 13 of a PDB without elements is read as calcium.
+        atoms = read(path, *args, **kwargs)
+        if Path(path).name == "model.pdb":
+            atoms[atoms.get_chemical_symbols().index("C")].symbol = "Ca"
+        return atoms
 
-    model = _model_pdb(tmp_path / "model.pdb", strip=strip)
     options = dict(input_pdb=str(LAYERED), real_parm7=str(PARM7), use_bfactor_layers=True,
-                   model_charge=-1, model_mult=1, ml_device="cpu")
-    assert changed
+                   model_pdb=str(_model_pdb(tmp_path / "model.pdb")), model_charge=-1, model_mult=1, ml_device="cpu")
+    mlmm_calc.mlmm(**options).close()
+    monkeypatch.setattr(mlmm_calc, "read", misread)
     with pytest.raises(ValueError, match="is read as Ca from the PDB but is C in the parm7"):
-        mlmm_calc.mlmm(model_pdb=str(model), **options)
+        mlmm_calc.mlmm(**options)
 
 
 def test_movable_atoms_outside_the_hessian_stop_the_run():
