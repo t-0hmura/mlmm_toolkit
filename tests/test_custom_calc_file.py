@@ -267,3 +267,116 @@ def test_sp_accepts_legacy_mlmm_yaml_section(tmp_path: Path) -> None:
 
     assert result.exit_code == 0, result.output
     assert "use_cmap: false" in result.output
+
+
+# A model with its own electrostatic embedding, in the QM/MM interface of ASE:
+# one charge of +1 e in the field of the point charges.
+EMBEDDING_CALC = textwrap.dedent(
+    '''
+    import numpy as np
+    from ase.calculators.calculator import Calculator, all_changes
+    from scipy.special import erf
+
+    K, WIDTH = 14.3996454784, {width}
+
+
+    class PointCharges:
+        def __init__(self, charges):
+            self.charges = charges
+
+        def set_positions(self, positions):
+            self.positions = positions
+
+        def get_forces(self, calculator):
+            return calculator.point_charge_forces
+
+
+    class ChargeInField(Calculator):
+        implemented_properties = ["energy", "forces"]
+        embedding_smearing_width = WIDTH
+        point_charges = None
+
+        def embed(self, charges):
+            self.point_charges = PointCharges(charges)
+            return self.point_charges
+
+        def calculate(self, atoms=None, properties=("energy",), system_changes=all_changes):
+            super().calculate(atoms, properties, system_changes)
+            pos = atoms.get_positions()
+            energy, forces = 0.5 * float(np.sum(pos ** 2)), -pos
+            if self.point_charges is not None:
+                d = pos[0] - self.point_charges.positions
+                r = np.linalg.norm(d, axis=1)
+                a = None if WIDTH is None else 0.5 / WIDTH
+                kernel = 1.0 / r if a is None else erf(a * r) / r
+                slope = -kernel / r
+                if a is not None:
+                    slope += 2.0 * a / np.sqrt(np.pi) * np.exp(-((a * r) ** 2)) / r
+                energy += K * float(np.sum(self.point_charges.charges * kernel))
+                pair = -K * (self.point_charges.charges * slope / r)[:, None] * d
+                forces = forces + pair.sum(axis=0)
+                self.point_charge_forces = -pair
+            self.results = {{"energy": energy, "forces": forces}}
+
+
+    def get_calculator(**kwargs):
+        return ChargeInField()
+    '''
+)
+
+
+def _ion_pair_core(tmp_path: Path, calc_text: str, **options):
+    from test_dft_embedding_charges import _ion_pair
+
+    from mlmm.backends.mlmm_calc import MLMMCore
+
+    pdb, parm7, model, coords = _ion_pair(tmp_path, 3.0)
+    core = MLMMCore(
+        input_pdb=str(pdb), real_parm7=str(parm7), model_pdb=str(model), model_charge=1,
+        backend="custom", calc_file=str(_write(tmp_path / "model.py", calc_text)),
+        ml_device="cpu", mm_device="cpu", mm_threads=1, use_bfactor_layers=False,
+        H_double=True, return_partial_hessian=False, **options,
+    )
+    return core, np.asarray(coords, dtype=float)
+
+
+@pytest.mark.parametrize("width", [None, 1.5])
+def test_calculator_with_embed_uses_its_own_embedding(tmp_path: Path, width) -> None:
+    core, coords = _ion_pair_core(tmp_path, EMBEDDING_CALC.format(width=width), embedcharge=True)
+    plain, _ = _ion_pair_core(tmp_path, EMBEDDING_CALC.format(width=width))
+    try:
+        assert core.embedding_method == "calculator" and core._embed_correction is None
+        # The model holds the force-field charge of the ion, so that its field term
+        # and the one taken out of MODEL-low cancel at every position of the MM atom.
+        for shift in (0.0, 0.7, 3.0):
+            moved = coords + np.array([[0.1, 0.2, 0.0], [shift, 0.0, 0.3]])
+            embedded = core.compute(moved, return_forces=True)
+            mechanical = plain.compute(moved, return_forces=True)
+            assert embedded["energy"] == pytest.approx(mechanical["energy"], abs=2.0e-5)
+            assert np.allclose(embedded["forces"], mechanical["forces"], atol=2.0e-5)
+        hessian = np.asarray(core.compute(moved, return_forces=True, return_hessian=True)["hessian"])
+        reference = np.asarray(plain.compute(moved, return_forces=True, return_hessian=True)["hessian"])
+        assert np.allclose(hessian, reference, atol=1.0e-3)
+        assert abs(reference).max() > 0.1
+    finally:
+        core.cleanup()
+        plain.cleanup()
+
+
+def test_calculator_without_embed_keeps_the_xtb_correction(tmp_path: Path) -> None:
+    core, _ = _ion_pair_core(tmp_path, TOY_CALC, embedcharge=True)
+    try:
+        assert core.embedding_method == "xtb" and core._embed_correction is not None
+    finally:
+        core.cleanup()
+
+
+def test_embedding_without_point_charge_forces_stops(tmp_path: Path) -> None:
+    text = EMBEDDING_CALC.format(width=None).replace(
+        "return calculator.point_charge_forces", "return np.zeros((0, 3))")
+    core, coords = _ion_pair_core(tmp_path, text, embedcharge=True)
+    try:
+        with pytest.raises(ValueError, match="1 point charges"):
+            core.compute(coords, return_forces=True)
+    finally:
+        core.cleanup()

@@ -1734,6 +1734,63 @@ class _CustomBackend(_ASEMLBackend):
         self._model_mult = model_mult
 
 
+class _EmbeddedCustomBackend(_ASEMLBackend):
+    """``--calc-file`` calculator that embeds the MM point charges itself.
+
+    It uses the QM/MM interface of ASE: ``calculator.embed(charges)`` returns an
+    object with ``set_positions(positions)`` and ``get_forces(calculator)``, the
+    forces on the point charges. Energy and forces of the calculator include the
+    interaction with the point charges, not the one between them. A calculator
+    whose charges are Gaussians names their width (Å) in
+    ``embedding_smearing_width``.
+    """
+
+    def __init__(self, backend: _CustomBackend):
+        self._ase_calc = backend._ase_calc
+        self._device = backend._device
+        self._model_charge = backend._model_charge
+        self._model_mult = backend._model_mult
+        width = getattr(self._ase_calc, "embedding_smearing_width", None)
+        self.smearing_width = None if width is None else float(width)
+        if width is not None and not self.smearing_width > 0:
+            raise ValueError(f"embedding_smearing_width must be positive, got {width!r}")
+        self._potential: Any = None
+        self._positions: Optional[np.ndarray] = None
+        self._mm_indices: List[int] = []
+        self._mm_forces: Optional[np.ndarray] = None
+
+    def set_embedding(self, coords, charges, indices) -> None:
+        positions = np.array(coords, dtype=float).reshape(-1, 3)
+        if self._potential is None:
+            self._potential = self._ase_calc.embed(np.array(charges, dtype=float))
+        self._mm_indices = [int(i) for i in indices]
+        if self._positions is not None and np.array_equal(positions, self._positions):
+            return
+        self._positions = positions
+        self._potential.set_positions(positions.copy())
+        # ASE compares only the atoms of the calculator with its cached result.
+        reset = getattr(self._ase_calc, "reset", None)
+        if callable(reset):
+            reset()
+
+    def eval(self, atoms: Atoms, need_grad: bool = True) -> Tuple[float, np.ndarray, Any]:
+        self._mm_forces = None
+        result = super().eval(atoms, need_grad)
+        if need_grad:
+            forces = np.asarray(self._potential.get_forces(self._ase_calc), dtype=float)
+            if forces.shape != (len(self._mm_indices), 3) or not np.isfinite(forces).all():
+                raise ValueError(
+                    "embed(...).get_forces(calculator) of the --calc-file calculator must "
+                    f"return finite forces on the {len(self._mm_indices)} point charges, "
+                    f"got shape {forces.shape}."
+                )
+            self._mm_forces = forces
+        return result
+
+    def mm_forces(self):
+        return list(self._mm_indices), self._mm_forces
+
+
 _ANNOUNCED_MODEL_LOADS: set = set()
 
 
@@ -3118,14 +3175,19 @@ class MLMMCore:
         polar_models = getattr(mace_calculator, "models", ())
         native_polar = (self.backend_name == "mace" and len(polar_models) == 1
                         and type(polar_models[0]).__name__ == "PolarMACE")
+        native_custom = self.backend_name == "custom" and callable(
+            getattr(mace_calculator, "embed", None))
         self.embedding_method = ("mace-polar" if native_polar else (
-            "pyscf" if self.backend_name == "dft" else "xtb")) if self.embedcharge else "none"
+            "pyscf" if self.backend_name == "dft" else (
+                "calculator" if native_custom else "xtb"))) if self.embedcharge else "none"
+        if self.embedding_method == "calculator":
+            self._ml_backend = _EmbeddedCustomBackend(self._ml_backend)
         if self.embedcharge and native_polar:
             from mlmm.backends.mace_embedcharge import MACEPolarEmbedding
             self._embed_correction = MACEPolarEmbedding(
                 mace_calculator, hessian_step=embedcharge_step,
             )
-        elif self.embedcharge and self.backend_name != "dft":
+        elif self.embedding_method == "xtb":
             self._embed_correction = _EmbedChargeCorrection(
                 xtb_cmd=xtb_cmd,
                 xtb_acc=xtb_acc,
@@ -3454,14 +3516,26 @@ class MLMMCore:
 
     def _embedding_smearing_width(self) -> Optional[float]:
         """Gaussian width (Å) of the charges in the embedding; None for point charges."""
-        return getattr(getattr(self, "_embed_correction", None), "smearing_width", None)
-
-    def _configure_native_dft_embedding(self, atoms_real: Atoms) -> None:
-        """Update PySCF point charges from the current real-system geometry."""
-
-        if getattr(self, "backend_name", None) != "dft" or not getattr(
-            self, "embedcharge", False
+        for source in (
+            getattr(self, "_embed_correction", None), getattr(self, "_ml_backend", None)
         ):
+            width = getattr(source, "smearing_width", None)
+            if width is not None:
+                return width
+        return None
+
+    def _high_level_embeds_charges(self) -> bool:
+        """Whether MODEL-high itself holds the point charges (DFT, or a custom
+        calculator with ``embed()``) instead of a separate correction."""
+        return bool(getattr(self, "embedcharge", False)) and (
+            getattr(self, "backend_name", None) == "dft"
+            or getattr(self, "embedding_method", None) == "calculator"
+        )
+
+    def _configure_high_level_embedding(self, atoms_real: Atoms) -> None:
+        """Pass the point charges at the current geometry to MODEL-high."""
+
+        if not self._high_level_embeds_charges():
             return
         mm_indices = list(self.embedding_point_charge_indices(atoms_real))
         if not mm_indices:
@@ -3472,8 +3546,9 @@ class MLMMCore:
             mm_indices,
         )
         if self.print_timing and not getattr(self, "_embedcharge_logged", False):
+            owner = "native PySCF" if self.backend_name == "dft" else "the calculator's own"
             emit(
-                f"[embedcharge] {len(mm_indices)} MM point charges use native PySCF embedding.",
+                f"[embedcharge] {len(mm_indices)} MM point charges use {owner} embedding.",
                 narrative=True,
             )
             self._embedcharge_logged = True
@@ -3500,7 +3575,7 @@ class MLMMCore:
         atoms_real, _atoms_model, atoms_model_lh, _links, _freeze = (
             self._prep_3_layer_atoms(coord_ang)
         )
-        self._configure_native_dft_embedding(atoms_real)
+        self._configure_high_level_embedding(atoms_real)
         return atoms_model_lh
 
     def save_scf_checkpoint(self, path, atoms):
@@ -3517,7 +3592,7 @@ class MLMMCore:
             return False
         return bool(loader(path, self._checkpoint_model_atoms(atoms)))
 
-    def _compute_native_dft_embedded_hessian(self, coord_ang: np.ndarray) -> Dict:
+    def _compute_high_level_embedded_hessian(self, coord_ang: np.ndarray) -> Dict:
         """Differentiate the complete conservative ML/MM force vector."""
 
         start = time.perf_counter()
@@ -4122,12 +4197,8 @@ class MLMMCore:
         # derived active maps at the evaluation boundary so direct API users
         # receive the same mask semantics as the higher-level adapters.
         self._update_active_dof_mappings()
-        if (
-            return_hessian
-            and getattr(self, "backend_name", None) == "dft"
-            and getattr(self, "embedcharge", False)
-        ):
-            return self._compute_native_dft_embedded_hessian(coord_ang)
+        if return_hessian and self._high_level_embeds_charges():
+            return self._compute_high_level_embedded_hessian(coord_ang)
         timing: Dict[str, float | str] = {}
         hess_total_start: Optional[float] = time.perf_counter() if return_hessian else None
         hess_vram_base_alloc: Optional[float] = None
@@ -4146,7 +4217,7 @@ class MLMMCore:
         atoms_model.set_pbc(False)
         atoms_model_LH.set_pbc(False)
 
-        self._configure_native_dft_embedding(atoms_real)
+        self._configure_high_level_embedding(atoms_real)
 
         need_forces = return_forces or return_hessian
         use_parallel = (self.ml_device.type == "cuda") and (getattr(self.calc_real_low, "device", None) == "cpu")
@@ -4236,13 +4307,10 @@ class MLMMCore:
                 redistributed = J @ grad_link
                 F_combined[ml_idx] += redistributed[:3]
                 F_combined[mm_idx] += redistributed[3:]
-            if (
-                getattr(self, "backend_name", None) == "dft"
-                and getattr(self, "embedcharge", False)
-            ):
+            if self._high_level_embeds_charges():
                 mm_indices, mm_forces = self._ml_backend.mm_forces()
                 if mm_forces is None or len(mm_indices) != len(mm_forces):
-                    raise RuntimeError("PySCF embedding did not return MM point-charge forces.")
+                    raise RuntimeError("The embedding did not return MM point-charge forces.")
                 for row, real_index in enumerate(mm_indices):
                     F_combined[int(real_index)] += mm_forces[row]
             results["forces"] = F_combined

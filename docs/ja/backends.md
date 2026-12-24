@@ -141,6 +141,7 @@ UMA と ORB のモデルは、`--compile` か `calc.compile_model: true` を指�
 - **MLIP**：MM点電荷からの静電効果をxTB計算レベルで補正します。
 - **MACE-POLAR**：MM電荷による分極と静電相互作用を、MACE-POLAR自身で計算します。xTBは不要です。このモデルは電荷を幅1.5 ÅのGauss関数にぼかして扱うので、約5 Å以内の相互作用は点電荷どうしより弱くなります。この近距離の差は力場の値で補います。
 - **DFT**：PySCFのHamiltonianにMM点電荷を直接含めます。
+- **自作の calculator**（`--calc-file`）：ASE の `embed()` を持つ calculator は、自身の埋め込みを使います。それ以外はxTBで補正します。[自作モデルの静電埋め込み](#自作モデルの静電埋め込み)を参照してください。
 
 静電埋め込みの場合、入力したMM点電荷にもML領域からの力が返り、対応するMM原子に加算されます。
 
@@ -189,6 +190,37 @@ mlmm all   -i R.pdb P.pdb --parm7 system.parm7 --model-pdb ml_region.pdb --calc-
 - 関数が `charge`・`spin`（多重度。`mult`・`multiplicity` の名前でも渡します）・`device` を引数に持つか、`**kwargs` を持てば、これらが渡されるので、全電荷が要るエンジン（xTB など）も設定できます。関数の名前は `--calc-file-func-name NAME` で変えられ、その名前に Calculator のインスタンスを代入してもかまいません。
 - 自作の calculator が計算するのは **ML 領域だけ**です。MM 側は通常どおり `hessian_ff` か OpenMM で計算し、ONIOM の結合も変わりません。Hessian は有限差分で求めるので、`freq` と `tsopt --opt-mode hess` はどのエンジンでも動きます。固定原子の指定も通常どおり有効です。
 - `all` と、ML/MM の計算を行う各サブコマンドで使えます。`all` は、calculator を使うすべての段に同じ関数を渡します。独自の `--backend` 名を持つ、インストールできるバックエンドにするときは [開発者向け](#開発者向け) を見てください。
+
+### 自作モデルの静電埋め込み
+
+`--embedcharge` を付けたとき、ASE の QM/MM 用の `embed()` を持つ calculator は、自身の方法で静電埋め込みを計算します。`embed()` の無い calculator には、xTB の補正を使います。
+
+```python
+class PointCharges:
+    def __init__(self, charges):         # MM の電荷（e）
+        self.charges = charges
+
+    def set_positions(self, positions):  # MM の位置（Å）。ステップごとに渡される
+        self.positions = positions
+
+    def get_forces(self, calculator):    # MM の電荷にかかる力（eV/Å）
+        return calculator.point_charge_forces
+
+
+class MyModel(Calculator):
+    implemented_properties = ["energy", "forces"]
+
+    def embed(self, charges):
+        self.point_charges = PointCharges(charges)
+        return self.point_charges
+
+    def calculate(self, atoms=None, properties=("energy",), system_changes=all_changes):
+        ...  # self.point_charges の場の中でのエネルギーと力
+```
+
+- エネルギーには、ML 領域と点電荷の相互作用を含め、点電荷どうしの相互作用は含めません。
+- 電荷を Gauss 関数にぼかし、相互作用が erf(r/2σ)/r になるモデルでは、属性 `embedding_smearing_width` に σ（Å）を書きます。MODEL-low でも同じ電荷を使い、点電荷との近距離の差は力場の値で補います。
+- Hessian は、DFT と同じく ML/MM 全体の力の有限差分で求めます。
 
 ## Python API
 

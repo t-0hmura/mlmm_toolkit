@@ -207,6 +207,7 @@ UMA and ORB models are compiled only with `--compile` or `calc.compile_model: tr
 - **MLIPs**: electrostatic effects from MM point charges are corrected at the xTB level.
 - **MACE-POLAR**: MACE-POLAR itself computes the polarization and electrostatic interaction with MM charges. xTB is not required. The model treats the charges as Gaussians 1.5 Å wide, whose interaction is weaker than that of point charges below about 5 Å; this short-range difference stays at the force-field level.
 - **DFT**: MM point charges are included directly in the PySCF Hamiltonian.
+- **Custom calculator** (`--calc-file`): a calculator with ASE's `embed()` method uses its own embedding; any other gets the xTB correction. See [Electrostatic embedding of a custom model](#electrostatic-embedding-of-a-custom-model).
 
 With electrostatic embedding, the input MM point charges also receive forces from the ML region, which are added to the corresponding MM atoms.
 
@@ -283,6 +284,43 @@ mlmm all   -i R.pdb P.pdb --parm7 system.parm7 --model-pdb ml_region.pdb --calc-
   `all` forwards the same factory to every stage that uses a calculator. For a
   permanent, installable backend with its own `--backend` name, see
   [For developers](#for-developers).
+
+### Electrostatic embedding of a custom model
+
+With `--embedcharge`, a calculator that has the `embed()` method of ASE's QM/MM
+interface computes the electrostatic embedding itself. Any other calculator gets
+the xTB correction.
+
+```python
+class PointCharges:
+    def __init__(self, charges):         # MM charges (e)
+        self.charges = charges
+
+    def set_positions(self, positions):  # MM positions (Å), set at every step
+        self.positions = positions
+
+    def get_forces(self, calculator):    # forces on the MM charges (eV/Å)
+        return calculator.point_charge_forces
+
+
+class MyModel(Calculator):
+    implemented_properties = ["energy", "forces"]
+
+    def embed(self, charges):
+        self.point_charges = PointCharges(charges)
+        return self.point_charges
+
+    def calculate(self, atoms=None, properties=("energy",), system_changes=all_changes):
+        ...  # energy and forces in the field of self.point_charges
+```
+
+- The energy includes the interaction between the ML region and the point charges,
+  but not the one between the point charges.
+- A model that spreads the charges as Gaussians, so that they interact as
+  erf(r/2σ)/r, names σ (Å) in the attribute `embedding_smearing_width`. MODEL-low
+  then uses the same charges, and the short-range difference from point charges
+  stays at the force-field level.
+- The Hessian is a finite difference of the complete ML/MM force, as for DFT.
 
 ## Python API
 

@@ -21,6 +21,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/).
 
 - The MLIP weights can now be read from shared directories named by the environment variable `MLMM_MODEL_DIR` (several joined with `:`). For UMA, ORB, MACE and AIMNet2, a model whose downloaded file is in `<dir>/<backend>/` or `<dir>/` is loaded from there, with no download and, for UMA, no Hugging Face login; other models are downloaded as before. The run prints `[backend] Using local weights: <path>`, and the model name in the output does not change.
 - `opt`, `tsopt` and `all` have `--quadmac`: each macro step of microiteration moves the ML and movable MM atoms together, with analytical MM Hessian blocks (QuadMac, Vreven et al. 2006). It can remove imaginary modes that remain in the MM environment after the optimization of R, TS or P. It is off by default.
+- With `--embedcharge`, a `--calc-file` calculator that has the `embed()` method of ASE's QM/MM interface uses its own electrostatic embedding. Other calculators keep the xTB correction.
 - `summary.log` of `all` lists the ML(DFT)/MM energies, and `summary.json` has the scan outcome in `scan`.
 
 ### Fixed

@@ -22,6 +22,9 @@ that returns an :class:`ase.calculators.calculator.Calculator`::
 Then::
 
     mlmm sp -i complex.pdb --parm system.parm7 --calc-file my_calc.py
+
+With ``--embedcharge``, a calculator that has ``embed()`` of ASE's QM/MM interface
+computes the electrostatic embedding itself (``_EmbeddedCustomBackend``).
 """
 
 from __future__ import annotations

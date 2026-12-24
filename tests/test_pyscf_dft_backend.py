@@ -538,8 +538,8 @@ def test_embedding_charge_indices_are_fixed_for_the_pes_lifetime() -> None:
 
     initial = Atoms("HHH", positions=[[0, 0, 0], [1, 0, 0], [3, 0, 0]])
     moved = Atoms("HHH", positions=[[0, 0, 0], [3, 0, 0], [1, 0, 0]])
-    core._configure_native_dft_embedding(initial)
-    core._configure_native_dft_embedding(moved)
+    core._configure_high_level_embedding(initial)
+    core._configure_high_level_embedding(moved)
 
     assert recorded == [[1], [1]]
 
