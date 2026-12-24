@@ -6,13 +6,14 @@ The format follows [Keep a Changelog](https://keepachangelog.com/).
 
 ## [Unreleased]
 
-## [0.10.0] — 2026-12-24
+## [0.10.0] — 2026-12-25
 
 ### Breaking changes
 
 - With `--dft` and without `--thermo`, `rate_limiting_step` and `overall_reaction_energy_kcal` in `summary.json` are now ML(DFT)/MM energies, also written to the new `post_segments[].dft_mlmm`. They had been the DFT energies of the ML region alone, without the MM contribution.
 - With `--embedcharge`, the xTB correction of the MLIP backends now treats the MM charges as point charges. xTB had damped them, so distant charges did not cancel; the error for a unit charge at 10 Å was 0.34 kcal/mol.
-- `irc` now stops with an error before the calculation when YAML `calc.hess_cutoff` or `calc.hess_mm_atoms` leaves movable atoms out of the Hessian. Those atoms had stayed at the TS geometry while the IRC was reported as converged.
+- With a MACE-POLAR model, `--embedcharge` now keeps the short-range ML–MM electrostatics at the force-field level. They had been left out, which weakened a hydrogen bond to a water by about 10 kcal/mol at 1.8 Å.
+- `irc`, and `opt` and `tsopt` with `--no-microiter`, now stop with an error before the calculation when YAML `calc.hess_cutoff` or `calc.hess_mm_atoms` leaves movable atoms out of the Hessian. Those atoms had stayed in place while the run was reported as converged.
 - `all --resume` and `--resume-segment` no longer accept an output directory of an earlier version, because its energies may not be comparable.
 - `all -s` now stops when the last structure of a scan stage did not converge. It had continued to the path search.
 
@@ -24,22 +25,38 @@ The format follows [Keep a Changelog](https://keepachangelog.com/).
 
 ### Fixed
 
-- Previously, the climbing image of GSM could take a wrong tangent when the model had frozen atoms. The tangent search now starts from the path direction and leaves the frozen atoms out.
-- Previously, climbing could start too early in GSM, because the force average included the frozen atoms. It now uses the movable atoms only.
-- Previously, TS optimization with RS-P-RFO, RS-I-RFO or TRIM could follow a rotation of the whole structure when fewer than three atoms were frozen, and end without an imaginary mode. The free rigid motions are now removed, as in `freq`.
-- Previously, a linear molecule such as CO2 could be treated as nonlinear because of coordinate rounding or a slight bend after optimization, which changed its Gibbs energy by up to 2.8 kcal/mol. A molecule whose atoms lie within 0.01 Å of one line is now linear.
-- Previously, the MEP energy diagram could take the reactant, product and intermediates from the wrong structures of the path. It now shows the energies of the path ends and of the last structure of each segment.
-- Previously, `all --resume-segment` with another temperature, pressure or DFT setting could mix energies of different conditions in `rate_limiting_step` and the diagrams of all segments. It no longer does.
-- Previously, `all` stopped without the reason when a stage rejected an option. It now prints the reason.
-- Previously, in a PDB without the element column, hydrogens such as HO5' and 1HG2 and heme iron could be read as other elements, and a PDB whose atom count differed from its MASTER record stopped with an error. Both are now read correctly.
-- Previously, `extract` missed the +1 of an N terminus with hydrogens named H, H2 and H3, counted the charge of a residue that kept no atoms, and added two overlapping link hydrogens to AIB. These are fixed.
-- Previously, `extract` could swap atoms between mmCIF inputs when their names differ only after the fourth character. It now stops with an error.
-- Previously, a TS-only `all` run with an XYZ input and `--ref-pdb` could start from an older XYZ file of the same name, and could move MM atoms of R and P that were frozen in the TS. Both are fixed.
-- Previously, `all --model-pdb` did not pass the ML region to the scan and the path search, and `all -s` could stop after the scan when atoms were frozen. Both are fixed.
-- Previously, DMF with `--no-align` could report convergence without optimizing the path when the frozen atoms of the end structures differed. This is fixed.
-- Previously, LEaP ions and halogens without the element column were rejected as an atom-order mismatch. They are now accepted.
-- Previously, `mm-parm` merged two ligands that differ only by insertion code, and `define-layer` merged an ion and an amino acid with one residue number. They are now kept apart.
-- Previously, `oniom-export --mode orca` could reuse the ORCA force-field file of another topology. It now stops.
+Calculation:
+
+- Gibbs energies of `all --thermo` with three or more inputs: R and P from the second segment on used other movable atoms than the TS.
+- 12-6-4 ion parameters with `--mm-backend openmm`: C4 energy between a metal and its ligands in the ML region counted in addition to the ML energy (28 kcal/mol for one Mg2+ site).
+- GSM: wrong tangent of the climbing image, and climbing started too early, when atoms are frozen.
+- DMF: convergence reported without optimization with `--no-align` when the frozen atoms of the end structures differ; atoms swapped when the end structures list them in a different order (now an error).
+- TS optimization: rotation of the whole structure followed when fewer than three atoms are frozen.
+- Internal coordinates with frozen atoms: convergence reported at a structure that is not a minimum.
+- Thermochemistry: linear molecules such as CO2 treated as nonlinear (up to 2.8 kcal/mol in the Gibbs energy). Atoms within 0.01 Å of one line now count as linear.
+- DFT: missing effective core potential with basis sets such as LANL2DZ and cc-pVTZ-PP, which gave meaningless energies.
+- `path-search`: segments reported as converged when the first path or the end structures had not converged.
+- `sp` with `geom.coord_type: dlc`: forces and Hessian written in internal coordinates.
+
+`all`:
+
+- `--model-pdb`: ML region not passed to the scan and the path search, and ML charge taken from `-c` when both are given.
+- Stop of `-c` with `--no-detect-layer`, and of `-s` after the scan when atoms are frozen.
+- TS-only runs with an XYZ input and `--ref-pdb`: older XYZ file of the same name used, and MM atoms of R and P moved that are frozen in the TS.
+- Energies of different conditions mixed after `--resume-segment` with another temperature, pressure or DFT setting.
+- Barrier of zero with `irc.forward: false` or `irc.backward: false` (now an error).
+- Wrong energies in the MEP energy diagram, and values of one segment shown for the whole reaction in `summary.log`.
+- DFT grid level or solvent given only in `dft.pyscf` rejected.
+- Reason not printed when a stage rejects an option.
+
+Structures and charges:
+
+- Hydrogens such as HO5' and 1HG2 and heme iron read as other elements in a PDB without the element column. ML atoms whose element differs from the parm7 now stop the run.
+- Error for a PDB whose atom count differs from its MASTER record, and for LEaP ions and halogens without the element column.
+- Charge of an N terminus with hydrogens named H, H2 and H3 (+1), of residues that keep no atoms or only their main chain (0), and of EU (+2; EU3 is +3).
+- `extract`: two overlapping link hydrogens on AIB, and atoms swapped between mmCIF inputs whose names differ only after the fourth character (now an error).
+- `mm-parm`: two ligands merged that differ only by insertion code. `define-layer`: an ion and an amino acid merged that share a residue number.
+- `oniom-export --mode orca`: ORCA force-field file of another topology reused (now an error).
 
 ## [0.9.3] — 2026-12-18
 
