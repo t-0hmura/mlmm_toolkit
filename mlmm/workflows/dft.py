@@ -1049,6 +1049,7 @@ def cli(
             )
         dft_kw["engine"] = engine_name
         from mlmm.core.dft_settings import (
+            drop_defaults_given_in_pyscf,
             resolve_dft_settings,
             standalone_dft_settings_mapping,
         )
@@ -1067,22 +1068,13 @@ def cli(
             and not _is_param_explicit("func_basis")
         ):
             _settings_dft_cfg.pop("func_basis", None)
-        _pyscf_detail = _settings_dft_cfg.get("pyscf", {})
-        if isinstance(_pyscf_detail, dict):
-            for _name, _section, _attribute in (
-                ("conv_tol", "mf", "conv_tol"),
-                ("max_cycle", "mf", "max_cycle"),
-                ("grid_level", "grids", "level"),
-                ("verbose", "mol", "verbose"),
-            ):
-                _section_cfg = _pyscf_detail.get(_section, {})
-                if (
-                    isinstance(_section_cfg, dict)
-                    and _attribute in _section_cfg
-                    and _name not in _yaml_dft_cfg
-                    and not _is_param_explicit(_name)
-                ):
-                    _settings_dft_cfg.pop(_name, None)
+        drop_defaults_given_in_pyscf(
+            _settings_dft_cfg,
+            {
+                name for name in _settings_dft_cfg
+                if name in _yaml_dft_cfg or _is_param_explicit(name)
+            },
+        )
         resolved_settings = resolve_dft_settings({
             "backend": "dft",
             "model_charge": int(charge),

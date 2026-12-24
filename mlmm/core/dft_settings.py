@@ -8,7 +8,7 @@ import re
 from copy import deepcopy
 from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
-from typing import Any, Dict, Mapping, Optional, Tuple
+from typing import Any, Collection, Dict, Mapping, Optional, Tuple
 
 import click
 
@@ -217,6 +217,15 @@ def _exact_int(value: Any, path: str) -> int:
     return parsed
 
 
+# (field, dft.pyscf section, attribute) that name the same setting
+_PYSCF_DETAIL_FIELDS = (
+    ("conv_tol", "mf", "conv_tol"),
+    ("max_cycle", "mf", "max_cycle"),
+    ("grid_level", "grids", "level"),
+    ("verbose", "mol", "verbose"),
+)
+
+
 def standalone_dft_settings_mapping(
     dft_cfg: Mapping[str, Any], *, extra_fields: Tuple[str, ...] = ("out_dir", "ecp")
 ) -> Dict[str, Any]:
@@ -229,6 +238,23 @@ def standalone_dft_settings_mapping(
             "Unknown dft key(s): " + ", ".join(f"dft.{key}" for key in unknown)
         )
     return {key: value for key, value in raw.items() if key in _STANDALONE_FIELDS}
+
+
+def drop_defaults_given_in_pyscf(
+    settings: Dict[str, Any], given: Collection[str]
+) -> Dict[str, Any]:
+    """Remove built-in defaults that dft.pyscf sets in detail.
+
+    ``given`` names the fields set by YAML ``dft.*`` or a CLI option; a conflict
+    needs two such values, so only the other fields are removed.
+    """
+    detail = settings.get("pyscf")
+    if isinstance(detail, dict):
+        for name, section, attribute in _PYSCF_DETAIL_FIELDS:
+            section_cfg = detail.get(section)
+            if isinstance(section_cfg, dict) and attribute in section_cfg and name not in given:
+                settings.pop(name, None)
+    return settings
 
 
 @dataclass(frozen=True)

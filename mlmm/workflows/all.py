@@ -60,6 +60,19 @@ def _validate_postprocessing_dependencies(
         )
 
 
+def _require_both_irc_directions(merged_yaml_cfg: Any, *, do_tsopt: bool) -> None:
+    """Reject a one-sided IRC: its open end is the TS, not a reactant or product."""
+    irc_cfg = merged_yaml_cfg.get("irc") if isinstance(merged_yaml_cfg, Mapping) else None
+    if not do_tsopt or not isinstance(irc_cfg, Mapping):
+        return
+    off = [name for name in ("forward", "backward") if name in irc_cfg and not irc_cfg[name]]
+    if off:
+        raise click.UsageError(
+            "`all` needs both IRC directions to find the reactant and the product; "
+            f"remove irc.{' and irc.'.join(off)}: false from the YAML or run `irc` on its own."
+        )
+
+
 def _reject_redundant_dft_postprocessing(
     *, effective_backend: str, do_dft: bool
 ) -> None:
@@ -5623,6 +5636,7 @@ def cli(
             narrative=True,
         )
 
+    _require_both_irc_directions(merged_yaml_cfg, do_tsopt=bool(do_tsopt))
     _validate_postprocessing_dependencies(
         do_tsopt=do_tsopt,
         do_thermo=do_thermo,
@@ -5950,6 +5964,7 @@ def cli(
     _post_settings = None
     if do_dft:
         from mlmm.core.dft_settings import (
+            drop_defaults_given_in_pyscf as _drop_defaults_given_in_pyscf,
             resolve_dft_settings as _resolve_post_dft_settings,
             standalone_dft_settings_mapping as _standalone_post_mapping,
         )
@@ -5970,7 +5985,10 @@ def cli(
                 "model_mult": int(spin),
                 "embedcharge": embedcharge,
                 "embedcharge_cutoff": embedcharge_cutoff,
-                "dft": _standalone_post_mapping(_post_validation),
+                "dft": _drop_defaults_given_in_pyscf(
+                    _standalone_post_mapping(_post_validation),
+                    {*(merged_yaml_cfg.get("dft") or {}), *dft_overrides},
+                ),
             }
         )
     _post_dft_preview = (

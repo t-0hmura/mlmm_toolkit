@@ -4738,6 +4738,13 @@ def cli(
             # the microiteration path) for the checks before the optimization
             # and the B-factor annotation.
             _tsopt_layer_sets = _collect_layer_atom_sets({**calc_cfg, **shared_ml_high})
+            if not use_microiter:
+                from mlmm.core.utils import require_movable_atoms_in_hessian
+
+                require_movable_atoms_in_hessian(
+                    "A TS search without microiteration",
+                    set(_tsopt_layer_sets.get("movable_mm") or ()) - set(freeze_atoms_final),
+                )
             # Reject a final-analysis basis wider than the Hessian before the
             # optimization, as the Dimer path does.
             _resolve_validated_hessian_analysis_atoms(

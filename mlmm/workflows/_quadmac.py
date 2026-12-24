@@ -84,6 +84,7 @@ def quadmac_optimizer_class(base, macro_positions, seed_coords=None):
     class QuadMacOptimizer(base):
         def __init__(self, geometry, **kwargs):
             super().__init__(geometry, **kwargs)
+            self._max_atom_requested = self.trust_norm == "max_atom"
             if saddle:
                 # Selects the scalar restriction that asks _trust_step_norm below.
                 self.trust_norm = "max_atom"
@@ -169,7 +170,7 @@ def quadmac_optimizer_class(base, macro_positions, seed_coords=None):
 
         def _trust_step_norm(self, step, *, full=False):
             """L2 norm of the ML part; the MM part may move by the same rms."""
-            if not saddle:
+            if not saddle or self._max_atom_requested:
                 return super()._trust_step_norm(step, full=full)
             flat = np.asarray(as_numpy(step), dtype=float).reshape(-1)
             active = self._active_dofs()
@@ -192,6 +193,8 @@ def quadmac_optimizer_class(base, macro_positions, seed_coords=None):
                 # Fewer than three frozen atoms leave rigid motions free; only
                 # the full diagonalization removes them.
                 or self._rigid_projected_hessian(self.H) is not self.H
+                # The first subspace holds only the lowest modes.
+                or (saddle and max(self.roots) >= KEEP)
             ):
                 return self._full_system(gradient_full)
             self.cur_H = None

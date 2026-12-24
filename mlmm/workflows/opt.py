@@ -2285,6 +2285,14 @@ def cli(
         else:
             main_kind = "rfo" if use_rfo else "lbfgs"
             if use_rfo:
+                from mlmm.core.utils import require_movable_atoms_in_hessian
+
+                _core = getattr(base_calc, "core", None)
+                require_movable_atoms_in_hessian(
+                    "RFO without microiteration",
+                    set(getattr(_core, "movable_mm_indices", None) or [])
+                    - {int(i) for i in geometry.freeze_atoms},
+                )
                 _seed_rfo_initial_hessian(
                     geometry,
                     calc_cfg,

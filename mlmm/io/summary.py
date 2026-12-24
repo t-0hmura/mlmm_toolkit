@@ -1547,6 +1547,7 @@ def write_summary_log(dest: Path, payload: Dict[str, Any]) -> None:
     lines.append("[4] Energy diagrams (overview)")
     diagrams: Iterable[Dict[str, Any]] = payload.get("energy_diagrams", []) or []
     diag_by_method: Dict[str, Dict[str, Any]] = {}
+    n_reactive = sum(e.get("kind", "seg") in {"seg", "tsopt"} for e in segment_entries.values())
     state_order: List[str] = []
 
     if diagrams:
@@ -1579,9 +1580,12 @@ def write_summary_log(dest: Path, payload: Dict[str, Any]) -> None:
                     f"    Image : {_shorten_path(diag_payload.get('image'), root_out_path)}"
                 )
 
-            # The table shows the whole reaction: an all-segment diagram
-            # replaces the first segment's.
-            if method_key not in diag_by_method or name.endswith("_all"):
+            # The table shows the whole reaction: with several segments, only the
+            # MEP and the all-segment diagrams do.
+            if name.endswith("_all") or (
+                method_key not in diag_by_method
+                and (method_key == "mep" or n_reactive <= 1)
+            ):
                 diag_by_method[method_key] = diag_payload
             if not state_order and labels:
                 state_order = list(labels)

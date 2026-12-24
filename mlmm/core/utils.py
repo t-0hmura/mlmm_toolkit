@@ -3791,6 +3791,27 @@ from mlmm.cli.completion import (
 )
 
 
+def require_movable_atoms_in_hessian(task: str, outside: Collection[int]) -> None:
+    """Stop a run that would hold movable atoms outside its Hessian in place.
+
+    ``outside`` are 0-based movable atoms that have no row in the Hessian. The
+    step and the convergence test leave them out, so the result would look
+    converged with forces on these atoms.
+    """
+    missing = sorted({int(i) for i in outside})
+    if not missing:
+        return
+    preview = ", ".join(str(index + 1) for index in missing[:12])
+    suffix = " …" if len(missing) > 12 else ""
+    raise click.ClickException(
+        f"{task} needs every movable atom in the Hessian, but the configured "
+        "Hessian target leaves movable atoms out before evaluation; missing "
+        f"1-based atom indices: {preview}{suffix}. Remove hess_cutoff / "
+        "hess_mm_atoms (the default covers all movable atoms), list these "
+        "atoms in hess_mm_atoms, or freeze them."
+    )
+
+
 def validate_geometry_config(geom_cfg):
     """Reject coordinate settings that Cartesian geometry cannot accept."""
     if str(geom_cfg.get("coord_type", "cart")).lower() == "cart" and geom_cfg.get("coord_kwargs"):

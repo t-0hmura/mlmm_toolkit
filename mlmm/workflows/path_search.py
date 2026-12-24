@@ -1615,7 +1615,6 @@ def _build_multistep_path(
         # optimization explicitly converged; fold their convergence rather than
         # hardcode True, so a nonconverged single-structure opt cannot silently
         # become a usable reactive leaf (fail-closed).
-        from mlmm.workflows._outcomes import combine_step_convergence
         _kink_converged = combine_step_convergence(
             [left_conv] + inter_convs + [right_conv]
         )
@@ -1673,7 +1672,10 @@ def _build_multistep_path(
         delta_kcal=float(delta_kcal),
         summary=step_summary if _changed else "(no covalent changes detected)",
         kind=step_kind,
-        converged=getattr(ref1, "is_converged", None),
+        converged=combine_step_convergence([
+            getattr(gsm0, "is_converged", None), left_conv, right_conv,
+            getattr(ref1, "is_converged", None),
+        ]),
         peak_image=step_imgs[int(ref1.hei_idx)],
         end_image=step_imgs[-1],
     )

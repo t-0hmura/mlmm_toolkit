@@ -2063,7 +2063,39 @@ def write_model_parm7(
     apply_cmap_policy(model, use_cmap)
     model.save(str(model_parm7), overwrite=True)
     _normalize_prmtop_lj_tables(str(model_parm7))
+    _copy_c4_table(real_parm7, model_parm7, selection)
     model.save(str(model_rst7), overwrite=True)
+
+
+def _copy_c4_table(real_parm7, model_parm7, selection) -> None:
+    """Copy the 12-6-4 C4 coefficients, which ParmEd drops from a slice.
+
+    Without them only the full system has the C4 term, and the C4 energy inside
+    the ML region stays on top of the ML energy.
+    """
+    from parmed.amber import AmberFormat
+
+    real = AmberFormat(str(real_parm7)).parm_data
+    c4 = real.get("LENNARD_JONES_CCOEF")
+    if not c4:
+        return
+    fmt = AmberFormat(str(model_parm7))
+    model = fmt.parm_data
+    n_real, n_model = real["POINTERS"][1], model["POINTERS"][1]
+    # Atom types of the slice in the numbering of the full system.
+    parent = {
+        model_type: real["ATOM_TYPE_INDEX"][index]
+        for index, model_type in zip(selection, model["ATOM_TYPE_INDEX"])
+    }
+    table = [0.0] * len(model["LENNARD_JONES_ACOEF"])
+    for i, real_i in parent.items():
+        for j, real_j in parent.items():
+            slot = model["NONBONDED_PARM_INDEX"][n_model * (i - 1) + j - 1]
+            real_slot = real["NONBONDED_PARM_INDEX"][n_real * (real_i - 1) + real_j - 1]
+            if slot > 0 and real_slot > 0:
+                table[slot - 1] = c4[real_slot - 1]
+    fmt.add_flag("LENNARD_JONES_CCOEF", "5E16.8", data=table)
+    fmt.write_parm(str(model_parm7))
 
 
 def _normalize_prmtop_lj_tables(parm7_path: str) -> None:
@@ -3124,6 +3156,16 @@ class MLMMCore:
             else read(self.input_pdb)
         )
         self._atoms_model_tpl = read(self.model_pdb)
+        for symbol, index in zip(
+            self._atoms_model_tpl.get_chemical_symbols(), self.selection_indices
+        ):
+            atom = real_top.atoms[index]
+            if atom.atomic_number > 0 and pmd.periodic_table.Element[atom.atomic_number] != symbol:
+                raise ValueError(
+                    f"ML atom {index + 1} ({atom.name} {atom.residue.name}) is read as {symbol} "
+                    f"from the PDB but is {pmd.periodic_table.Element[atom.atomic_number]} in the "
+                    "parm7. Fill in the element columns of the PDB (columns 77-78)."
+                )
         tmp = self._atoms_model_tpl.copy()
         for _ in self.mlmm_links:
             tmp += Atoms("H", positions=[[0.0, 0.0, 0.0]])
@@ -4941,7 +4983,10 @@ class mlmm(PySiCalc):
                 if i in core.full_to_hess_active
                 for k in range(3)
             ]
-            rows, model_rows = torch.as_tensor(pairs, device=device).T
+            # Without a movable ML atom the list is empty and nothing is subtracted.
+            rows, model_rows = torch.as_tensor(
+                pairs, dtype=torch.long, device=device,
+            ).reshape(-1, 2).T
             self._mm_oniom_systems = (
                 active, real.to(device=device), core.calc_model_low.system.to(device=device),
                 rows, model_rows,

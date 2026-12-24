@@ -223,7 +223,7 @@ def retained_energy_diagrams(summary: Mapping[str, Any], segment: int) -> list[d
         image = str(item.get("image") or item.get("diagram") or "")
         name = Path(image).name
         if name in _REGENERATED_ROOT_OUTPUTS or name.endswith("_all.png"): continue
-        if not image and str(item.get("name", "")).startswith("energy_diagram_") and "MEP" not in item["name"]:
+        if not image and str(item.get("name", "")).startswith("energy_diagram_") and "mep" not in item["name"].lower():
             continue  # no plot was written, so its segment is unknown
         match = _SEGMENT_PATH.search(image.replace("\\", "/"))
         if match is not None and int(match.group(1)) >= int(segment): continue

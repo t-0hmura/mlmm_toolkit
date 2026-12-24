@@ -255,7 +255,17 @@ def test_quadmac_trust_norm_allows_the_same_rms_in_both_regions(tmp_path):
     assert optimizer._trust_step_norm(step) == pytest.approx(norm)
 
 
-@pytest.fixture(params=[False, True], ids=["free_ml", "frozen_ml_atom"])
+def test_quadmac_keeps_a_requested_atomic_trust_norm(tmp_path):
+    geometry, ml, _, _ = _model_surface()
+    optimizer = _quadmac_optimizer(geometry, ml, tmp_path)
+    optimizer._max_atom_requested = True  # rsirfo.trust_norm: max_atom
+    step = np.zeros(geometry.coords.size)
+    mm_atom = next(a for a in range(step.size // 3) if 3 * a not in set(np.asarray(ml).tolist()))
+    step[3 * mm_atom] = 0.2
+    assert optimizer._trust_step_norm(step, full=True) == pytest.approx(0.2)
+
+
+@pytest.fixture(params=["free_ml", "frozen_ml_atom", "frozen_ml_region"])
 def oniom_calculator(request, monkeypatch, tmp_path):
     """A real ML/MM calculator on the smoke topology with a harmonic ML backend."""
     class Harmonic(mlmm_calc._MLBackend):
@@ -276,8 +286,9 @@ def oniom_calculator(request, monkeypatch, tmp_path):
     model = tmp_path / "model.pdb"
     model.write_text("\n".join(l for l in atoms if float(l[60:66]) < 1) + "\nEND\n")
     frozen = [i for i, line in enumerate(atoms) if float(line[60:66]) > 15]
-    if request.param:
-        frozen = sorted([*frozen, next(i for i, line in enumerate(atoms) if float(line[60:66]) < 1)])
+    region = [i for i, line in enumerate(atoms) if float(line[60:66]) < 1]
+    held = {"free_ml": [], "frozen_ml_atom": region[:1], "frozen_ml_region": region}[request.param]
+    frozen = sorted([*frozen, *held])
     calculator = mlmm_calc.mlmm(
         input_pdb=str(smoke / "p_complex_layered.pdb"), real_parm7=str(smoke / "p_complex.parm7"),
         model_pdb=str(model), use_bfactor_layers=True, model_charge=-1, model_mult=1,
@@ -296,7 +307,8 @@ def test_mm_oniom_hessian_is_the_derivative_of_the_mm_oniom_gradient(oniom_calcu
     dofs = np.array([3 * atom + axis for atom in active for axis in range(3)])
     rows = calculator.core.full_to_hess_active
     model = {3 * rows[i] for i in calculator.core.selection_indices if i in rows}
-    for column in sorted({min(model), max(model) + 1, 0, dofs.size // 2, dofs.size - 1}):
+    ends = {min(model), max(model) + 1} if model else set()  # empty with a frozen ML region
+    for column in sorted({*ends, 0, dofs.size // 2, dofs.size - 1}):
         plus, minus = coords.copy(), coords.copy()
         plus[dofs[column]] += 1e-3
         minus[dofs[column]] -= 1e-3

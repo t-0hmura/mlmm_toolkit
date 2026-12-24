@@ -520,7 +520,7 @@ def cli(
             for name in ("result.json", "summary.json"):
                 (out_dir_path / name).unlink(missing_ok=True)
 
-        coord_type = geom_cfg.get("coord_type", "cart")
+        geom_cfg["coord_type"] = coord_type = "cart"  # forces and Hessian are written per atom
         from mlmm.core.utils import validate_geometry_config
         validate_geometry_config(geom_cfg)
         coord_kwargs = dict(geom_cfg)
