@@ -1602,7 +1602,9 @@ def compute_charge_summary(structure,
             q = 0.0
         elif rn in amino_acids:
             q = float(amino_acids[rn])
-            if q == AMINO_ACIDS.get(rn) and rn not in {"NTER", "CTER"} and "CB" not in res:
+            if q == AMINO_ACIDS.get(rn) and rn not in {"NTER", "CTER"} and (
+                {a.get_name() for a in res} <= BACKBONE_ATOMS
+            ):
                 q = 0.0  # main-chain piece without its charged side chain (pdb2pocket models)
             if rn in {"HIS", "HID", "HIE"} and q == 0 and {"HD1", "HE2"} <= {a.get_name() for a in res}:
                 _echo_warning(
