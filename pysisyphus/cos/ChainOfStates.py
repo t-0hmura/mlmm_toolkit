@@ -442,7 +442,9 @@ class ChainOfStates:
 
         # If (i == 0) or (i == len(self.images)-1) then one
         # of this tangents is zero.
-        tangent_plus = next_image - ith_image
+        # 'a - b' is expressed in the internal coordinates of 'a'; both tangents
+        # must be in those of this image, as its forces are.
+        tangent_plus = -(ith_image - next_image)
         tangent_minus = ith_image - prev_image
 
         # Handle first and last image
@@ -462,10 +464,6 @@ class ChainOfStates:
         # Upwinding tangent from [1] Eq. (8) and so on. It also starts the
         # Lanczos iterations below.
         elif kind in ("upwinding", "lanczos"):
-            if kind == "lanczos":
-                # Lanczos works in the coordinates of this image; for DLC,
-                # 'a - b' is expressed in the basis of 'a'.
-                tangent_plus = -(ith_image - next_image)
             prev_energy = prev_image.energy
             ith_energy = ith_image.energy
             next_energy = next_image.energy

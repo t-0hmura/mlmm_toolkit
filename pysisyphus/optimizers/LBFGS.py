@@ -267,7 +267,9 @@ class LBFGS(Optimizer):
         ###############
 
         ip_gradient, ip_step = None, None
-        if self.line_search and len(self.energies) > 1:
+        # A rebuild of internal coordinates can change their number.
+        same_size = len(self.forces) > 1 and self.forces[-2].size == forces.size
+        if self.line_search and len(self.energies) > 1 and same_size:
             ip_energy, ip_gradient, ip_step = poly_line_search(
                 energy, self.energies[-2], -forces, -self.forces[-2], self.steps[-1]
             )

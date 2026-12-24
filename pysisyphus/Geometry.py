@@ -352,6 +352,14 @@ class Geometry:
             coord_kwargs["freeze_atoms"] = self.freeze_atoms.copy()
             if getattr(self, "coord_type", "cart") != "cart":
                 coord_kwargs.setdefault("freeze_atoms_exclude", True)
+                # Primitives that touch a frozen atom are left out, so the motion of
+                # the movable fragments relative to it needs its own coordinates.
+                needs_tric = (
+                    coord_kwargs["freeze_atoms_exclude"]
+                    and not coord_kwargs.get("internals_with_frozen", False)
+                )
+                if needs_tric and coord_kwargs.setdefault("tric", True):
+                    coord_kwargs.setdefault("recalc_B", True)
         elif "freeze_atoms" in coord_kwargs:
             coord_kwargs["freeze_atoms"] = self.freeze_atoms.copy()
         return coord_kwargs

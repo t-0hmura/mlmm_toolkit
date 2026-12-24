@@ -454,7 +454,7 @@ class GrowingString(GrowingChainOfStates):
         # Simple tangent, pointing at each other, for the frontier images.
         if not self.fully_grown and i in (self.lf_ind, self.rf_ind):
             next_ind = i + 1 if (i <= self.lf_ind) else i - 1
-            tangent = self.images[next_ind] - self.images[i]
+            tangent = -(self.images[i] - self.images[next_ind])
             tangent = _safe_normalize(tangent)
         else:
             tangent = super().get_tangent(i, kind="upwinding")

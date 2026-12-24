@@ -145,6 +145,14 @@ class RFOptimizer(HessianOptimizer):
         forces_act = self.active_list(self.forces)
         coords_act = self.active_list(self.coords)
         steps_act = self.active_list(self.steps)
+        # GDIIS and the line search need one coordinate basis; drop the entries
+        # from before a rebuild of internal coordinates that changed their number.
+        size = self.forces[-1].size
+        n_same = next(
+            (k for k, old in enumerate(reversed(self.forces)) if old.size != size),
+            len(self.forces),
+        )
+        forces_act, coords_act = forces_act[-n_same:], coords_act[-n_same:]
 
         ref_gradient = gradient.copy() if isinstance(gradient, np.ndarray) else gradient.clone()
         # Reference step, used for judging the proposed GDIIS step
@@ -194,7 +202,9 @@ class RFOptimizer(HessianOptimizer):
         # comment the line below and uncomment the line following it.
         elif self.gediis and can_gediis:
             # if self.gediis and can_gediis and (diis_result == None):
-            diis_result = gediis(coords_act, self.energies, forces_act, hessian=H)
+            diis_result = gediis(
+                coords_act, self.energies[-n_same:], forces_act, hessian=H,
+            )
             self.successful_gediis += 1 if diis_result else 0
 
         try:

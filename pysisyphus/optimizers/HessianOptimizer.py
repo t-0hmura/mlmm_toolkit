@@ -1471,7 +1471,7 @@ class HessianOptimizer(Optimizer):
             and (self.forces[-2].shape == gradient_full.shape)
             and len(self.coords) > 1
             # Coordinates may have been rebuilt. Take care of that.
-            and (self.coords[-2].shape == self.coords[1].shape)
+            and (self.coords[-2].shape == self.coords[-1].shape)
             and len(self.energies) > 1
         )
         if can_update:
