@@ -966,12 +966,12 @@ def cli(
         geometry.set_calculator(calc)
         # EulerPC keeps movable atoms outside the Hessian at the TS and leaves
         # them out of the convergence test, so refuse such a basis up front.
-        from mlmm.core.utils import require_movable_atoms_in_hessian
+        from mlmm.core.utils import (
+            movable_atoms_outside_hessian, require_movable_atoms_in_hessian,
+        )
 
         require_movable_atoms_in_hessian(
-            "IRC",
-            set(getattr(getattr(calc, "core", None), "movable_mm_indices", None) or [])
-            - {int(i) for i in geometry.freeze_atoms},
+            "IRC", movable_atoms_outside_hessian(calc, geometry.freeze_atoms)
         )
 
         def _current_hessian_active_dofs() -> np.ndarray:

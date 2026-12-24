@@ -15,7 +15,7 @@ from collections.abc import Iterable as _Iterable, Mapping, Sequence as _Sequenc
 from dataclasses import dataclass, field
 from numbers import Real, Integral
 from pathlib import Path
-from typing import Any, Callable, Collection, Dict, Optional, Sequence, List, Tuple
+from typing import Any, Callable, Collection, Dict, Iterable, Optional, Sequence, List, Set, Tuple
 
 import click
 import numpy as np
@@ -3793,6 +3793,16 @@ from mlmm.cli.completion import (
 )
 
 
+def movable_atoms_outside_hessian(calculator: Any, freeze_atoms: Iterable[int]) -> Set[int]:
+    """Movable MM atoms (0-based) without a row in the Hessian of an ML/MM calculator."""
+    core = getattr(calculator, "core", None)
+    return (
+        set(getattr(core, "movable_mm_indices", None) or [])
+        - set(getattr(core, "hess_mm_indices", None) or [])
+        - {int(i) for i in freeze_atoms}
+    )
+
+
 def require_movable_atoms_in_hessian(task: str, outside: Collection[int]) -> None:
     """Stop a run that would hold movable atoms outside its Hessian in place.
 
@@ -3811,6 +3821,27 @@ def require_movable_atoms_in_hessian(task: str, outside: Collection[int]) -> Non
         f"1-based atom indices: {preview}{suffix}. Remove hess_cutoff / "
         "hess_mm_atoms (the default covers all movable atoms), list these "
         "atoms in hess_mm_atoms, or freeze them."
+    )
+
+
+def reject_internal_coordinates_with_frozen_atoms(coord_type, freeze_atoms, *, microiter: bool = False) -> None:
+    """Stop before a run whose coordinates do not hold the motion relative to frozen atoms.
+
+    The primitives that touch a frozen atom are left out of the internal coordinates,
+    so the forces along this motion would be missing from the convergence test.
+    """
+    kind = str(coord_type or "cart").lower()
+    n_frozen = 0 if freeze_atoms is None else len(freeze_atoms)
+    if kind == "cart" or not (n_frozen or microiter):
+        return
+    reason = (
+        f"{n_frozen} atoms are frozen (the frozen MM layer included)" if n_frozen
+        else "microiteration freezes the MM atoms in the steps of the ML region"
+    )
+    raise click.BadParameter(
+        f"'{kind}' cannot be used with frozen atoms, and {reason}. "
+        "Use --coord-type cart (geom.coord_type: cart).",
+        param_hint="--coord-type",
     )
 
 

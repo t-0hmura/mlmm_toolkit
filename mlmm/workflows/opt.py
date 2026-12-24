@@ -2248,6 +2248,11 @@ def cli(
                 )
                 use_microiter = False
 
+        from mlmm.core.utils import reject_internal_coordinates_with_frozen_atoms
+        reject_internal_coordinates_with_frozen_atoms(
+            coord_type, geometry.freeze_atoms, microiter=use_microiter
+        )
+
         if use_microiter:
             emit("\n====== Optimization (RFO + Microiteration) ======\n", narrative=True)
             microiter_result = _run_microiter_opt(
@@ -2285,14 +2290,13 @@ def cli(
         else:
             main_kind = "rfo" if use_rfo else "lbfgs"
             if use_rfo:
-                from mlmm.core.utils import require_movable_atoms_in_hessian
+                from mlmm.core.utils import (
+                    movable_atoms_outside_hessian, require_movable_atoms_in_hessian,
+                )
 
-                _core = getattr(base_calc, "core", None)
                 require_movable_atoms_in_hessian(
                     "RFO without microiteration",
-                    set(getattr(_core, "movable_mm_indices", None) or [])
-                    - set(getattr(_core, "hess_mm_indices", None) or [])
-                    - {int(i) for i in geometry.freeze_atoms},
+                    movable_atoms_outside_hessian(base_calc, geometry.freeze_atoms),
                 )
                 _seed_rfo_initial_hessian(
                     geometry,
@@ -2442,6 +2446,10 @@ def cli(
             emit(f"[Imaginary modes] n={n_imag} ({ims})", narrative=True)
 
             flatten_kind = mode_resolved  # reuse same optimizer type
+            from mlmm.core.utils import movable_atoms_outside_hessian
+            if movable_atoms_outside_hessian(base_calc, geometry.freeze_atoms):
+                # RFO without microiteration would hold these atoms in place.
+                flatten_kind = "lbfgs"
             for it in range(OPT_FLATTEN_MAX_ITER):
                 if n_imag == 0:
                     break

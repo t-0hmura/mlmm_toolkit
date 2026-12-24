@@ -1434,6 +1434,7 @@ def _flatten_once_with_modes_for_geom(
     reference_mode: Optional[np.ndarray] = None,
     *,
     active_atoms: Optional[Sequence[int]] = None,
+    primary_index: Optional[int] = None,
     line_search: bool = False,
     line_search_max_amp_ang: float = HESSIAN_DIMER_KW["flatten_line_search_max_amp_ang"],
 ) -> bool:
@@ -1448,8 +1449,8 @@ def _flatten_once_with_modes_for_geom(
     if len(neg_idx_all) <= 1:
         return False
 
-    primary_idx = None
-    if reference_mode is not None:
+    primary_idx = None if primary_index is None else int(primary_index)
+    if primary_idx is None and reference_mode is not None:
         reference = np.asarray(reference_mode, dtype=float).reshape(-1)
         reference_norm = float(np.linalg.norm(reference))
         if reference.size == 3 * len(masses_amu) and reference_norm > 0.0:
@@ -1941,6 +1942,8 @@ class HessianDimer:
         # Geometry & masses (use provided geom kwargs so freeze_atoms etc. apply)
         gkw = dict(geom_kwargs or {})
         coord_type = gkw.pop("coord_type", GEOM_KW_DEFAULT["coord_type"])
+        from mlmm.core.utils import reject_internal_coordinates_with_frozen_atoms
+        reject_internal_coordinates_with_frozen_atoms(coord_type, gkw.get("freeze_atoms"))
         freeze_geom = list(gkw.get("freeze_atoms", [])) if "freeze_atoms" in gkw else []
         freeze_calc_raw = self.calc_kwargs.get("freeze_atoms") or []
         try:
@@ -4719,8 +4722,13 @@ def cli(
                 optim_all_path.unlink()
 
             coord_type = geom_cfg.get("coord_type", "cart")
-            from mlmm.core.utils import validate_geometry_config
+            from mlmm.core.utils import (
+                reject_internal_coordinates_with_frozen_atoms, validate_geometry_config,
+            )
             validate_geometry_config(geom_cfg)
+            reject_internal_coordinates_with_frozen_atoms(
+                coord_type, geom_cfg.get("freeze_atoms"), microiter=use_microiter
+            )
             coord_kwargs = dict(geom_cfg)
             coord_kwargs.pop("coord_type", None)
             geometry = geom_loader(
@@ -5383,6 +5391,15 @@ def cli(
                             main_root,
                             reference_mode=flatten_reference_mode,
                             active_atoms=rigid_projection_info.get("active_atoms"),
+                            # The optimizer chose this mode in its own coordinates; the
+                            # Cartesian overlap can point to another one.
+                            primary_index=(
+                                None if geometry.coord_type == "cart"
+                                else _matching_optimizer_mode_index(
+                                    last_optimizer, freqs_cm,
+                                    rigid_projection_info, neg_freq_thresh_cm,
+                                )
+                            ),
                             line_search=bool(simple_cfg.get(
                                 "flatten_line_search",
                                 HESSIAN_DIMER_KW["flatten_line_search"],

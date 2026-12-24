@@ -13,7 +13,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/).
 - With `--dft` and without `--thermo`, `rate_limiting_step` and `overall_reaction_energy_kcal` in `summary.json` are now ML(DFT)/MM energies, also written to the new `post_segments[].dft_mlmm`. They had been the DFT energies of the ML region alone, without the MM contribution.
 - With `--embedcharge`, the xTB correction of the MLIP backends now treats the MM charges as point charges. xTB had damped them, so distant charges did not cancel; the error for a unit charge at 10 Å was 0.34 kcal/mol.
 - With a MACE-POLAR model, `--embedcharge` now keeps the short-range ML–MM electrostatics at the force-field level. They had been left out, which weakened a hydrogen bond to a water by about 10 kcal/mol at 1.8 Å.
-- `irc`, and `opt` and `tsopt` with `--no-microiter`, now stop with an error before the calculation when YAML `calc.hess_cutoff` or `calc.hess_mm_atoms` leaves movable atoms out of the Hessian. Those atoms had stayed in place while the run was reported as converged.
+- `irc`, and `opt` and `tsopt` in Hessian mode without microiteration, now stop with an error before the calculation when `--hessian-cutoff`, `calc.hess_cutoff` or `calc.hess_mm_atoms` leaves movable atoms out of the Hessian. Those atoms had stayed in place while the run was reported as converged.
+- `--coord-type dlc`, `redund` and `tric` now stop with an error when atoms are frozen, which includes the frozen MM layer, or with microiteration. The run could report convergence at a structure that is not a minimum.
 - `all --resume` and `--resume-segment` no longer accept an output directory of an earlier version, because its energies may not be comparable.
 - `all -s` now stops when the last structure of a scan stage did not converge. It had continued to the path search.
 
@@ -31,11 +32,10 @@ Calculation:
 - Gibbs energies of `all --thermo` with three or more inputs: R and P from the second segment on used other movable atoms than the TS.
 - 12-6-4 ion parameters with `--mm-backend openmm`: C4 energy between a metal and its ligands in the ML region counted in addition to the ML energy (28 kcal/mol for one Mg2+ site).
 - GSM: wrong tangent of the climbing image, and climbing started too early, when atoms are frozen.
-- DMF: convergence reported without optimization with `--no-align` when the frozen atoms of the end structures differ; atoms swapped when the end structures list them in a different order (now an error).
+- DMF: convergence reported without optimization with `--no-align` when the frozen atoms of the end structures differ; atoms swapped when the end structures list the elements in a different order (now an error).
 - TS optimization: rotation of the whole structure followed when fewer than three atoms are frozen.
-- Internal coordinates with frozen atoms: convergence reported at a structure that is not a minimum.
 - Thermochemistry: linear molecules such as CO2 treated as nonlinear (up to 2.8 kcal/mol in the Gibbs energy). Atoms within 0.01 Å of one line now count as linear.
-- DFT: missing effective core potential with basis sets such as LANL2DZ and cc-pVTZ-PP, which gave meaningless energies.
+- DFT: missing effective core potential with basis sets such as LANL2DZ, cc-pVTZ-PP and, for Ce to Lu, def2, which gave meaningless energies. The run stops when PySCF has no potential for the basis set.
 - `path-search`: segments reported as converged when the first path or the end structures had not converged.
 - `sp` with `geom.coord_type: dlc`: forces and Hessian written in internal coordinates.
 

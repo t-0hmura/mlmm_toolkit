@@ -127,7 +127,7 @@ The options shared by every ML/MM calculation command are explained once in {ref
 | `--mm-only/--no-mm-only` | flag | `False` | Minimize the whole system on the MM force field only (`grad` only) |
 | `--thresh` | preset | `gau` | Convergence criteria (`gau_loose`, `gau`, `gau_tight`, `gau_vtight`, `baker`, `never`; see below) |
 | `--max-cycles` | integer | `100000` | Maximum number of optimization cycles, shared with the `--flatten` rounds |
-| `--coord-type` | `cart` / `redund` / `dlc` / `tric` | `cart` | Optimization coordinates; keep `cart` for ML/MM |
+| `--coord-type` | `cart` / `redund` / `dlc` / `tric` | `cart` | Optimization coordinates; with frozen atoms or microiteration, only `cart` |
 | `--dump/--no-dump` | flag | `False` | Write the trajectories `optimization_trj.xyz` and `optimization_all_trj.xyz` |
 | `--distance-restraint` | text | `None` | Harmonic distance restraints, inline (`'[(i,j,target_Å),...]'`) or as a YAML/JSON file; `(i,j)` keeps the starting distance |
 | `--restraint-k` | float | `300` | Force constant of the distance restraints (eV·Å⁻²) |

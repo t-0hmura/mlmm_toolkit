@@ -181,3 +181,33 @@ def test_the_charge_of_a_model_pdb_follows_modified_residue(tmp_path, monkeypatc
         "-c", "A:1", "--modified-residue", "MOL:-2", "--tsopt"))
     assert run.result.exit_code == 0, run.result.output
     assert {harness.option(args, "-q") for _name, args in run.calls} == {"-2"}
+
+
+def test_hessian_atoms_do_not_count_as_movable_atoms_outside_it():
+    from types import SimpleNamespace
+
+    from mlmm.core.utils import movable_atoms_outside_hessian as outside
+
+    core = SimpleNamespace(movable_mm_indices=[4, 5, 6, 7], hess_mm_indices=[4, 5])
+    assert outside(SimpleNamespace(core=core), [7]) == {6}
+    core.hess_mm_indices = [4, 5, 6, 7]
+    assert outside(SimpleNamespace(core=core), []) == set()
+    assert outside(object(), []) == set()
+
+
+@pytest.mark.parametrize("primary, moved_axis", [(None, 1), (0, 1), (1, 0)])
+def test_flatten_keeps_the_mode_that_the_optimizer_chose(monkeypatch, primary, moved_axis):
+    """Two imaginary modes, along x and y of one atom; the kept one must not move."""
+    import torch
+
+    from mlmm.workflows import tsopt
+    from pysisyphus.Geometry import Geometry
+
+    geometry = Geometry(["H"], np.zeros(3))
+    monkeypatch.setattr(tsopt, "_calc_energy", lambda geom, *_a, **_k: -float(np.sum(geom.cart_coords ** 2)))
+    modes = torch.eye(3, dtype=torch.float64)
+    moved = tsopt._flatten_once_with_modes_for_geom(
+        geometry, np.array([1.0]), {}, np.array([-100.0, -50.0, 200.0]), modes, 5.0, 0.1, 0.0, 10, 0,
+        reference_mode=np.array([1.0, 0.0, 0.0]), primary_index=primary)
+    assert moved
+    assert np.flatnonzero(np.abs(geometry.cart_coords) > 1e-6).tolist() == [moved_axis]

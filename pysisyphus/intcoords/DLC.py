@@ -126,9 +126,6 @@ class DLC(RedundantCoords):
         if self.full_set:
             use_inds = np.full_like(eigvals, False, dtype=bool)
             dof = 3 * len(self.atoms) - 6
-            if self.tric and self.freeze_atoms_exclude and self.freeze_atoms.size:
-                # The movable atoms also translate and rotate relative to the frozen ones.
-                dof = 3 * (len(self.atoms) - self.freeze_atoms.size)
             use_inds[-dof:] = True
         else:
             use_inds = np.abs(eigvals) > inv_thresh

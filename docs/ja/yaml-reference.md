@@ -128,7 +128,7 @@ max_cycles: 100000
 
 ```yaml
 geom:
- coord_type: cart # opt と tsopt では "cart"（デカルト）・"redund"（冗長内部座標）・"dlc"（非局在化内部座標）・"tric"（並進・回転を含む内部座標）、all では cart か dlc、path-opt・path-search では常に cart
+ coord_type: cart # opt と tsopt では "cart"（デカルト）・"redund"（冗長内部座標）・"dlc"（非局在化内部座標）・"tric"（並進・回転を含む内部座標）、all では cart か dlc、path-opt・path-search では常に cart。固定原子があるときとマイクロイテレーションでは cart だけ
  freeze_atoms: [] # 1 始まりの固定原子インデックス
 ```
 
@@ -718,7 +718,7 @@ dft:
  max_cycle: 100 # SCF反復上限
  grid_level: 3 # PySCF グリッドレベル
  engine: gpu # 計算エンジン: "gpu"（gpu4pyscf）または "cpu"（pyscf）。CLI --dft-engine が優先
- ecp: null # ECP 基底名。null の場合は def2-* 基底から自動導出
+ ecp: null # ECP の名前。null の場合は基底に対応する ECP を使用
  lowmem: true # 低メモリの direct JK。false で density fitting
  scf_stepwise_grid: true # 最初のSCFを粗いグリッドから（--scf-stepwise-grid）
  nprocs: auto # scheduler/affinityからPySCF thread数を決定
@@ -729,7 +729,7 @@ dft:
 
 **注記:**
 - `engine`: `gpu` は gpu4pyscf で実行し、`lowmem: true` の閉殻計算は `rks_lowmem.RKS` を使います。`cpu` は標準の PySCF RKS/UKS を使います。
-- `ecp`: 基底名が `def2-` で始まり `ecp` が `null` の場合、ECP として同名の基底が自動的に使用されます。明示的に上書きするには値を設定してください。
+- `ecp`: `null` の場合、基底に対応する ECP を対象の元素に使用します。PySCF に無いときは停止します。明示的に上書きするには値を設定してください。
 
 ---
 

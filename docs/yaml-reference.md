@@ -128,7 +128,7 @@ Geometry loading and coordinate handling.
 
 ```yaml
 geom:
- coord_type: cart # "cart" (Cartesian), "redund" (redundant internals), "dlc" (delocalized internals), or "tric" (translation-rotation internals) for opt and tsopt; all uses cart or dlc; path-opt and path-search always use cart
+ coord_type: cart # "cart" (Cartesian), "redund" (redundant internals), "dlc" (delocalized internals), or "tric" (translation-rotation internals) for opt and tsopt; all uses cart or dlc; path-opt and path-search always use cart; with frozen atoms or microiteration, only cart
  freeze_atoms: [] # 1-based frozen-atom indices
 ```
 
@@ -766,7 +766,7 @@ dft:
  max_cycle: 100 # SCF iteration cap
  grid_level: 3 # PySCF grid level
  engine: gpu # Compute engine: "gpu" (gpu4pyscf) or "cpu" (pyscf); CLI --dft-engine takes precedence
- ecp: null # ECP basis name; null auto-derives from def2-* basis sets
+ ecp: null # ECP name; null uses the ECP that belongs to the basis set
  lowmem: true # Low-memory direct JK; false enables density fitting
  scf_stepwise_grid: true # Coarse-grid first SCF stage (--scf-stepwise-grid)
  nprocs: auto # PySCF/OpenMP threads from scheduler/affinity
@@ -777,7 +777,7 @@ dft:
 
 **Notes:**
 - `engine`: `gpu` runs through gpu4pyscf, and closed-shell runs with `lowmem: true` use `rks_lowmem.RKS`; `cpu` uses standard PySCF RKS/UKS.
-- `ecp`: when the basis name starts with `def2-` and `ecp` is `null`, the same basis name is used as the ECP automatically. Set explicitly to override.
+- `ecp`: with `null`, the ECP that belongs to the basis set is used for the elements it covers, and the run stops when PySCF has none. Set explicitly to override.
 
 ---
 
