@@ -96,3 +96,19 @@ def test_resume_refuses_a_saved_parm7_that_no_longer_matches(tmp_path, monkeypat
     assert resumed.result.exit_code != 0
     assert "Saved parm7 does not match the completed MEP" in resumed.result.output
     assert len(builds) == 1
+
+
+def test_resume_refuses_an_edited_calc_file(tmp_path, monkeypatch) -> None:
+    calc_file = tmp_path / "model.py"
+    calc_file.write_text("def get_calculator(**kwargs):\n    return None\n", encoding="utf-8")
+    calculator = ("--calc-file", str(calc_file))
+    first = run_all(tmp_path, monkeypatch, extra=calculator)
+    assert first.result.exit_code == 0, first.result.output[-3000:]
+
+    unchanged = run_all(tmp_path, monkeypatch, extra=(*RESUME, *calculator))
+    assert unchanged.result.exit_code == 0, unchanged.result.output[-3000:]
+
+    calc_file.write_text(calc_file.read_text() + "# edited\n", encoding="utf-8")
+    resumed = run_all(tmp_path, monkeypatch, extra=(*RESUME, *calculator))
+    assert resumed.result.exit_code != 0
+    assert "cannot reuse the saved MEP because calculator" in resumed.result.output

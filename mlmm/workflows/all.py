@@ -6919,6 +6919,12 @@ def cli(
             "use_cmap": _resolved_calc_values.get("use_cmap"),
         }
     )
+    if _resolved_calc_values.get("calc_file"):
+        _custom_source = Path(_resolved_calc_values["calc_file"]).expanduser().resolve()
+        _resume_calculator_identity["calc_file"] = {
+            "path": str(_custom_source),
+            "sha256": file_sha256(_custom_source),
+        }
     resume_identity = build_resume_identity(
         inputs=_original_input_paths,
         ref_pdb=_original_ref_pdb_cli,

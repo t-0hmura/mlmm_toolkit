@@ -363,6 +363,71 @@ def test_calculator_with_embed_uses_its_own_embedding(tmp_path: Path, width) -> 
         plain.cleanup()
 
 
+def test_embedding_follows_the_mm_atoms_without_a_reset_method(tmp_path: Path) -> None:
+    """BaseCalculator of ASE caches results but has no reset()."""
+    text = EMBEDDING_CALC.format(width=None).replace(
+        "import Calculator, all_changes", "import BaseCalculator, all_changes"
+    ).replace("(Calculator)", "(BaseCalculator)").replace(
+        "super().calculate(atoms, properties, system_changes)", "self.atoms = atoms.copy()")
+    core, coords = _ion_pair_core(tmp_path, text, embedcharge=True)
+    try:
+        moved = coords + np.array([[0.0, 0.0, 0.0], [1.0, 0.0, 0.0]])
+        field = []
+        for x in (coords, moved, coords):
+            core.compute(x)
+            field.append(core._ml_backend._ase_calc.results["energy"])
+        assert field[0] == field[2] and abs(field[1] - field[0]) > 1.0
+    finally:
+        core.cleanup()
+
+
+def test_embedding_sets_the_positions_before_every_calculation(tmp_path: Path) -> None:
+    """TIP3P of ASE drops the positions of the point charges after a calculation."""
+    text = "from ase.calculators.tip3p import TIP3P\ndef get_calculator(**kw):\n    return TIP3P(rc=50.0)\n"
+    from test_dft_embedding_charges import _structure
+
+    from parmed.amber import AmberParm
+    from mlmm.backends.mlmm_calc import MLMMCore
+
+    water = [("O", "O", 8, 16.0, -0.834, 1.7683, 0.1521), ("H1", "H", 1, 1.008, 0.417, 0.6, 0.0),
+             ("H2", "H", 1, 1.008, 0.417, 0.6, 0.0)]
+    xyz = [(0.0, 0.0, 0.0), (0.9572, 0.0, 0.0), (-0.24, 0.9266, 0.0), (0.0, 0.0, 5.0)]
+    s = _structure([(*a, x, "WAT") for a, x in zip(water, xyz)]
+                   + [("CL", "Cl", 17, 35.45, -1.0, 2.513, 0.0356, xyz[3], "CL")])
+    AmberParm.from_structure(s).save(str(tmp_path / "w.parm7"))
+    s.save(str(tmp_path / "w.pdb"))
+    s[":WAT"].save(str(tmp_path / "ml.pdb"))
+    core = MLMMCore(
+        input_pdb=str(tmp_path / "w.pdb"), real_parm7=str(tmp_path / "w.parm7"),
+        model_pdb=str(tmp_path / "ml.pdb"), model_charge=0, backend="custom",
+        calc_file=str(_write(tmp_path / "tip.py", text)), embedcharge=True,
+        ml_device="cpu", mm_device="cpu", mm_threads=1, use_bfactor_layers=False,
+    )
+    try:
+        coords = np.array(xyz)
+        first = core.compute(coords, return_forces=True)
+        coords[0, 2] += 0.01  # only the ML region moves
+        second = core.compute(coords, return_forces=True)
+        assert np.isfinite(second["forces"]).all() and second["energy"] != first["energy"]
+    finally:
+        core.cleanup()
+
+
+def test_embedding_rejects_a_calculator_in_use_and_an_analytical_hessian(tmp_path: Path) -> None:
+    from mlmm.backends.mlmm_calc import _EmbeddedCustomBackend
+
+    core, coords = _ion_pair_core(
+        tmp_path, EMBEDDING_CALC.format(width=None), embedcharge=True,
+        hessian_calc_mode="Analytical")
+    try:
+        with pytest.raises(ValueError, match="another ML/MM calculator"):
+            _EmbeddedCustomBackend(core._ml_backend)
+        with pytest.raises(RuntimeError, match="analytical Hessian is unavailable"):
+            core.compute(coords, return_forces=True, return_hessian=True)
+    finally:
+        core.cleanup()
+
+
 def test_calculator_without_embed_keeps_the_xtb_correction(tmp_path: Path) -> None:
     core, _ = _ion_pair_core(tmp_path, TOY_CALC, embedcharge=True)
     try:

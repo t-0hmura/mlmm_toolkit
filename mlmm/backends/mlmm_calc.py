@@ -1747,6 +1747,13 @@ class _EmbeddedCustomBackend(_ASEMLBackend):
 
     def __init__(self, backend: _CustomBackend):
         self._ase_calc = backend._ase_calc
+        if getattr(self._ase_calc, "_mlmm_embedded", False):
+            raise ValueError(
+                "--calc-file returned a calculator that already holds the point charges "
+                "of another ML/MM calculator. With --embedcharge, return a new "
+                "calculator from every call."
+            )
+        self._ase_calc._mlmm_embedded = True
         self._device = backend._device
         self._model_charge = backend._model_charge
         self._model_mult = backend._model_mult
@@ -1764,14 +1771,18 @@ class _EmbeddedCustomBackend(_ASEMLBackend):
         if self._potential is None:
             self._potential = self._ase_calc.embed(np.array(charges, dtype=float))
         self._mm_indices = [int(i) for i in indices]
+        # Some calculators of ASE use the positions up in one calculation.
+        self._potential.set_positions(positions.copy())
         if self._positions is not None and np.array_equal(positions, self._positions):
             return
         self._positions = positions
-        self._potential.set_positions(positions.copy())
         # ASE compares only the atoms of the calculator with its cached result.
         reset = getattr(self._ase_calc, "reset", None)
         if callable(reset):
             reset()
+        else:
+            self._ase_calc.atoms = None
+            self._ase_calc.results = {}
 
     def eval(self, atoms: Atoms, need_grad: bool = True) -> Tuple[float, np.ndarray, Any]:
         self._mm_forces = None
@@ -3524,6 +3535,17 @@ class MLMMCore:
                 return width
         return None
 
+    def _require_supported_hessian_mode(self) -> None:
+        if (
+            getattr(self, "_ml_hessian_mode", "fd") == "analytical"
+            and not self._ml_backend.supports_analytical_hessian
+        ):
+            raise RuntimeError(
+                "The requested analytical Hessian is unavailable for "
+                f"the {self.backend_name} backend. Select "
+                "hessian_calc_mode='FiniteDifference' explicitly."
+            )
+
     def _high_level_embeds_charges(self) -> bool:
         """Whether MODEL-high itself holds the point charges (DFT, or a custom
         calculator with ``embed()``) instead of a separate correction."""
@@ -4025,12 +4047,7 @@ class MLMMCore:
         H_high = None
         if return_hessian:
             analytical = self._ml_hessian_mode == "analytical"
-            if analytical and not self._ml_backend.supports_analytical_hessian:
-                raise RuntimeError(
-                    "The requested analytical Hessian is unavailable for "
-                    f"the {self.backend_name} backend. Select "
-                    "hessian_calc_mode='FiniteDifference' explicitly."
-                )
+            self._require_supported_hessian_mode()
             t0 = time.perf_counter()
             cache = getattr(self, "_ml_high_hessian_cache", None)
             key = (
@@ -4198,6 +4215,7 @@ class MLMMCore:
         # receive the same mask semantics as the higher-level adapters.
         self._update_active_dof_mappings()
         if return_hessian and self._high_level_embeds_charges():
+            self._require_supported_hessian_mode()
             return self._compute_high_level_embedded_hessian(coord_ang)
         timing: Dict[str, float | str] = {}
         hess_total_start: Optional[float] = time.perf_counter() if return_hessian else None
