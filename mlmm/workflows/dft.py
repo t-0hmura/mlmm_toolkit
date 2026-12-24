@@ -1306,9 +1306,9 @@ def cli(
             _apply_attributes(mol, _pyscf_cfg.get("mol", {}), "pyscf.mol")
         if is_verbose():
             mol.verbose = max(mol.verbose, 4)
-        # CHEMISTRY-RULE:5 def2 family auto-ECP injection.
-        # def2 is all-electron through Kr and uses def2-ECP from Rb onward;
-        # must set mol.ecp explicitly or PySCF uses all-electron treatment.
+        # CHEMISTRY-RULE:5 automatic ECP of the basis set (def2 from Rb onward,
+        # LANL2DZ, cc-pVnZ-PP, ...). mol.ecp must be set explicitly, or PySCF
+        # uses all-electron treatment.
         _ecp = dft_kw.get("ecp", None)
         configured_mol_ecp = getattr(mol, "ecp", None)
         if (
@@ -1321,8 +1321,10 @@ def cli(
             )
         if _ecp is None and configured_mol_ecp:
             _ecp = configured_mol_ecp
-        if _ecp is None and basis.lower().startswith("def2"):
-            _ecp = basis
+        if _ecp is None:
+            from mlmm.core.dft_settings import automatic_ecp
+
+            _ecp = automatic_ecp(basis, workspace.atoms_model_lh.get_chemical_symbols())
         _build_kw: Dict[str, Any] = dict(
             atom=_atoms_to_pyscf_atoms(workspace.atoms_model_lh),
             unit="Angstrom",

@@ -6193,6 +6193,10 @@ def cli(
                     "[all] --dry-run extractor produced no total charge."
                 )
             _dry_charge = _round_charge_with_note(float(_dry_total))
+            if model_pdb_override is not None and charge_override is None:
+                _dry_charge = _derive_charge_from_ligand_charge_when_extract_skipped(
+                    model_pdb_override, ligand_charge or ""
+                )
         elif model_pdb_override is not None:
             _dry_model_source = _write_ml_region_definition(
                 model_pdb_override, _dry_root / "ml_region.pdb"
@@ -6533,6 +6537,11 @@ def cli(
             resolved_charge = _round_charge_with_note(q_total)
         except Exception as e:
             raise click.ClickException(f"[all] Could not obtain ML-region charge from extractor: {e}")
+        if model_pdb_override is not None and charge_override is None:
+            # --model-pdb replaces the extracted region, so the charge is its own.
+            resolved_charge = _derive_charge_from_ligand_charge_when_extract_skipped(
+                model_pdb_override, ligand_charge or ""
+            )
 
     if charge_override is not None:
         q_int = int(charge_override)
@@ -6631,8 +6640,13 @@ def cli(
             )  # reusable deliverable (--model-pdb input for follow-up runs)
             _echo_detail(f"[all] ML region definition → {_shown_path(ml_region_pdb)}{_ml_region_summary_suffix(ml_region_pdb)}")
 
-    # An explicit ML region also defines the one of the scan and the path stages.
-    model_pdb_args = [] if model_pdb_override is None else ["--model-pdb", str(ml_region_pdb)]
+    # An explicit ML region also defines the one of the scan and the path stages,
+    # and so does the extracted one when the stages do not read the B-factor layers.
+    _stages_read_layers = detect_layer and _resolved_calc_values.get("movable_cutoff") is None
+    model_pdb_args = (
+        [] if model_pdb_override is None and _stages_read_layers
+        else ["--model-pdb", str(ml_region_pdb)]
+    )
 
     _resolve_all_ml_region(first_full_input, ml_region_pdb, work_dir)
 
@@ -7563,6 +7577,7 @@ def cli(
                 embedcharge_explicit=embedcharge_explicit,
                 link_atom_method=link_atom_method, mm_backend=mm_backend, use_cmap=use_cmap, xyz_path=x_react,
                 scf_checkpoint=scf_checkpoints.get("R"),
+                topology_pdb=getattr(gT, "_tsopt_topology_pdb", None),  # one set of layers for G of R, TS and P
             )
             tP = _run_freq_for_state(
                 p_prod, q_int, spin, real_parm7_path, ml_region_pdb, detect_layer,
@@ -7573,6 +7588,7 @@ def cli(
                 embedcharge_explicit=embedcharge_explicit,
                 link_atom_method=link_atom_method, mm_backend=mm_backend, use_cmap=use_cmap, xyz_path=x_prod,
                 scf_checkpoint=scf_checkpoints.get("P"),
+                topology_pdb=getattr(gT, "_tsopt_topology_pdb", None),
             )
             thermo_payloads = {"R": tR, "TS": tT, "P": tP}
             GR = _thermo_gibbs_ha(tR)
@@ -8365,6 +8381,7 @@ def cli(
             "path_module_dir": "-",
             "pipeline_mode": "tsopt-only",
             "pipeline_mode_label": "TS-only",
+            "quadmac": quadmac_enabled,
             "n_images": n_irc_frames,
             "n_segments": 1,
             "refine_path": bool(refine_path),
@@ -8460,14 +8477,15 @@ def cli(
             _echo(f"[write] WARNING: failed to write summary.log: {e}", err=True)
 
         try:
-            for stem in (
-                "energy_diagram_MLIP",
-                "energy_diagram_G_MLIP",
-                "energy_diagram_DFT",
-                "energy_diagram_G_DFT_plus_MLIP",
+            for stem, level in (
+                ("energy_diagram_MLIP", "mlip"),
+                ("energy_diagram_G_MLIP", "gibbs_mlip"),
+                ("energy_diagram_DFT", "dft"),
+                ("energy_diagram_G_DFT_plus_MLIP", "gibbs_dft_mlip"),
             ):
                 src = tsroot / f"{stem}.png"
-                if src.exists():
+                # A diagram of an earlier run can remain in this directory.
+                if segment_log.get(level) and src.exists():
                     shutil.copy2(src, out_dir / f"{stem}_all.png")
         except Exception as e:
             _echo(f"[all] WARNING: failed to copy *_all diagrams: {e}", err=True)
@@ -9220,6 +9238,8 @@ def cli(
         except Exception:
             summary_loaded = {}
     summary: Dict[str, Any] = summary_loaded if isinstance(summary_loaded, dict) else {}
+    if scan_diagnostics is None and resuming:
+        scan_diagnostics = (previous_root_summary or {}).get("scan")
     if scan_diagnostics is not None:
         summary["scan"] = scan_diagnostics
     summary["resume_identity"] = resume_identity

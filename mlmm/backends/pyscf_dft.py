@@ -20,7 +20,7 @@ import torch
 
 from pysisyphus.constants import ANG2BOHR, AU2EV
 
-from mlmm.core.dft_settings import DFTSettings, resolve_dft_settings
+from mlmm.core.dft_settings import DFTSettings, automatic_ecp, resolve_dft_settings
 
 
 # First stage of --scf-stepwise-grid: XC and VV10 grid level 1 with a loose
@@ -334,12 +334,8 @@ class PySCFDFTSession:
         if self.settings.memory_mb is not None:
             mol.max_memory = int(self.settings.memory_mb)
         _apply_attributes(mol, self.settings.pyscf.get("mol", {}), "pyscf.mol")
-        if (
-            not mol.ecp
-            and self.settings.basis.casefold().startswith("def2")
-            and any(int(gto.charge(str(symbol))) >= 37 for symbol in symbols)
-        ):
-            mol.ecp = self.settings.basis
+        if not mol.ecp:
+            mol.ecp = automatic_ecp(self.settings.basis, symbols) or {}
         mol.build()
         return mol
 

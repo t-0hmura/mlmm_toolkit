@@ -8,7 +8,7 @@ import re
 from copy import deepcopy
 from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
-from typing import Any, Collection, Dict, Mapping, Optional, Tuple
+from typing import Any, Collection, Dict, Iterable, Mapping, Optional, Tuple
 
 import click
 
@@ -215,6 +215,30 @@ def _exact_int(value: Any, path: str) -> int:
     except (TypeError, ValueError) as exc:
         raise click.BadParameter(f"{path} must be an integer.") from exc
     return parsed
+
+
+def automatic_ecp(basis: str, symbols: Iterable[str]) -> Any:
+    """Effective core potentials that belong to ``basis``, or None (all-electron).
+
+    PySCF treats a valence-only basis such as LANL2DZ or cc-pVTZ-PP with all core
+    electrons unless mol.ecp is set, which gives a converged but meaningless energy.
+    """
+    from pyscf import gto
+
+    name = str(basis).strip().casefold()
+    elements = sorted({str(symbol) for symbol in symbols})
+    if name.startswith(("def2", "ma-def2")):
+        # All def2 sets share the def2 ECPs, which start at Rb; PySCF has no ECP
+        # under the names of the mTZVP and minimally augmented sets.
+        if all(int(gto.charge(symbol)) < 37 for symbol in elements):
+            return None
+        return "def2-svp" if name.startswith(("ma-def2", "def2-mtzvp")) else basis
+    from pyscf.gto.mole import bse_predefined_ecp
+
+    ecp, charges = bse_predefined_ecp(basis, elements)
+    if not charges:
+        return None
+    return {symbol: ecp for symbol in elements if int(gto.charge(symbol)) in charges}
 
 
 # (field, dft.pyscf section, attribute) that name the same setting

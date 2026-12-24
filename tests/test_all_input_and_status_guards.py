@@ -81,6 +81,21 @@ def test_movable_atoms_outside_the_hessian_stop_the_run():
         require_movable_atoms_in_hessian("RFO without microiteration", {7, 2})
 
 
+@pytest.mark.parametrize("basis, symbol, valence", [
+    ("def2-svp", "Zn", 30), ("def2-tzvpd", "I", 25), ("ma-def2-tzvp", "I", 25), ("def2-mtzvp", "Ru", 16),
+    ("lanl2dz", "Zn", 12), ("LANL2DZ", "I", 7), ("cc-pvdz-pp", "Hg", 20), ("6-31g*", "Zn", 30), ("lanl2dz", "O", 8)])
+def test_each_basis_gets_the_ecp_it_was_made_for(basis, symbol, valence) -> None:
+    gto = pytest.importorskip("pyscf.gto")
+    from mlmm.core.dft_settings import automatic_ecp
+
+    mol = gto.Mole()
+    mol.atom, mol.basis, mol.verbose = [(symbol, (0.0, 0.0, 0.0))], basis, 0
+    mol.ecp = automatic_ecp(basis, [symbol]) or {}
+    mol.spin = None
+    mol.build()
+    assert mol.nelectron == valence
+
+
 @pytest.mark.parametrize("option", ["forward", "backward"])
 def test_all_rejects_a_one_sided_irc(tmp_path, option):
     config = tmp_path / "irc.yaml"
@@ -129,3 +144,19 @@ def test_a_segment_converges_only_when_all_its_steps_do(tmp_path, monkeypatch, c
         refine_mode_kind="peak", out_dir=tmp_path, ref_pdb_path=None, depth=0, seg_counter=[0],
         branch_tag="pair_00", mep_mode_kind="gsm", calc_cfg={}, dmf_cfg={})
     assert [s.converged for s in result.segments] == [expected]
+
+
+def test_free_energies_of_every_segment_use_one_set_of_layers(tmp_path, monkeypatch):
+    import _all_stub_harness as harness
+
+    run = harness.run_all(tmp_path, monkeypatch, frames=(0.0, 2.0, 4.0), model_pdb=False,
+                          bfactors=(0.0, 10.0), extra=("--tsopt", "--thermo"))
+    assert run.result.exit_code == 0, run.result.output
+    references = {}
+    for name, args in run.calls:
+        if name == "freq":
+            state = Path(harness.option(args, "--out-dir"))
+            references.setdefault(str(state.parent), {})[state.name] = harness.option(args, "--ref-pdb")
+    assert references and all(set(states) == {"R", "TS", "P"} for states in references.values())
+    # The movable atoms come from this file, so R, TS and P must share it.
+    assert all(len(set(states.values())) == 1 for states in references.values()), references
