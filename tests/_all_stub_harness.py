@@ -208,12 +208,13 @@ def run_all(
     parm: bool = True,
     model_pdb: bool = True,
     bfactors: Sequence[float] = (0.0, 0.0),
+    charge: bool = True,
 ) -> AllRun:
     """Run ``mlmm all`` and return the output dir, CLI result and child calls.
 
     With ``parm=False`` no ``--parm`` is passed, so ``all`` builds the parm7 with
     ``_build_mm_parm7`` (the caller replaces it). With ``model_pdb=False`` no
-    ``--model-pdb`` is passed. ``bfactors`` are the B-factors (the layer encoding)
+    ``--model-pdb`` is passed, with ``charge=False`` no ``-q``. ``bfactors`` are the B-factors (the layer encoding)
     of the C and O atoms of the input PDBs.
     """
 
@@ -372,7 +373,7 @@ def run_all(
     args = ["all", *[a for path in inputs for a in ("-i", str(path))]]
     if xyz_inputs:
         args += ["--ref-pdb", str(pdbs[0])]
-    args += ["-q", "0", "-m", "1", *(["--parm", str(parm_file)] if parm else []),
+    args += [*(["-q", "0"] if charge else []), "-m", "1", *(["--parm", str(parm_file)] if parm else []),
              *(["--model-pdb", str(pdbs[0])] if model_pdb else []),
              "--out-dir", str(out), "--no-preopt", *extra]
     result = CliRunner().invoke(root_cli, args)

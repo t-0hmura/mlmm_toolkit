@@ -111,6 +111,7 @@ from pysisyphus.constants import BOHR2ANG, AU2KCALPERMOL
 # Local imports from the package
 from mlmm.workflows.extract import (
     _substrate_residues_for_structs,
+    amino_acids_with_modified_residues,
     compute_charge_summary,
     extract_api,
     load_structure,
@@ -1359,6 +1360,7 @@ def _round_charge_with_note(q: float) -> int:
 def _derive_charge_from_ligand_charge_when_extract_skipped(
     pdb_path: Path,
     ligand_charge: Optional[str],
+    modified_residue: str = "",
 ) -> Optional[int]:
     """Derive the ML-region charge from a PDB using extract-style charge summary.
 
@@ -1386,6 +1388,7 @@ def _derive_charge_from_ligand_charge_when_extract_skipped(
             ligand_charge,
             keep_ncap_ids=keep_ncap_ids,
             keep_ccap_ids=keep_ccap_ids,
+            amino_acids=amino_acids_with_modified_residues(modified_residue),
         )
         log_charge_summary("[all]", summary)
         q_total = float(summary.get("total_charge", 0.0))
@@ -6195,7 +6198,7 @@ def cli(
             _dry_charge = _round_charge_with_note(float(_dry_total))
             if model_pdb_override is not None and charge_override is None:
                 _dry_charge = _derive_charge_from_ligand_charge_when_extract_skipped(
-                    model_pdb_override, ligand_charge or ""
+                    model_pdb_override, ligand_charge or "", modified_residue or ""
                 )
         elif model_pdb_override is not None:
             _dry_model_source = _write_ml_region_definition(
@@ -6540,7 +6543,7 @@ def cli(
         if model_pdb_override is not None and charge_override is None:
             # --model-pdb replaces the extracted region, so the charge is its own.
             resolved_charge = _derive_charge_from_ligand_charge_when_extract_skipped(
-                model_pdb_override, ligand_charge or ""
+                model_pdb_override, ligand_charge or "", modified_residue or ""
             )
 
     if charge_override is not None:
@@ -8491,7 +8494,7 @@ def cli(
             ):
                 src = tsroot / f"{stem}.png"
                 # A diagram of an earlier run can remain in this directory.
-                if segment_log.get(level) and src.exists():
+                if (segment_log.get(level) or {}).get("diagram") == str(src) and src.exists():
                     shutil.copy2(src, out_dir / f"{stem}_all.png")
         except Exception as e:
             _echo(f"[all] WARNING: failed to copy *_all diagrams: {e}", err=True)

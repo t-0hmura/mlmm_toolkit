@@ -217,28 +217,49 @@ def _exact_int(value: Any, path: str) -> int:
     return parsed
 
 
+# Families of basis sets that leave out core electrons from this atomic number on.
+_ECP_FAMILIES = (
+    (("def2", "madef2", "dhf", "pob"), 37),
+    (("lanl", "stuttgart", "crenb", "sbkjc"), 11),
+    (("ccecp",), 3),
+)
+
+
 def automatic_ecp(basis: str, symbols: Iterable[str]) -> Any:
-    """Effective core potentials that belong to ``basis``, or None (all-electron).
+    """Effective core potentials that belong to ``basis``: ``{symbol: name}`` or None.
 
     PySCF treats a valence-only basis such as LANL2DZ or cc-pVTZ-PP with all core
     electrons unless mol.ecp is set, which gives a converged but meaningless energy.
     """
     from pyscf import gto
 
-    name = str(basis).strip().casefold()
-    elements = sorted({str(symbol) for symbol in symbols})
-    if name.startswith(("def2", "ma-def2")):
-        # All def2 sets share the def2 ECPs, which start at Rb; PySCF has no ECP
-        # under the names of the mTZVP and minimally augmented sets.
-        if all(int(gto.charge(symbol)) < 37 for symbol in elements):
-            return None
-        return "def2-svp" if name.startswith(("ma-def2", "def2-mtzvp")) else basis
-    from pyscf.gto.mole import bse_predefined_ecp
-
-    ecp, charges = bse_predefined_ecp(basis, elements)
-    if not charges:
-        return None
-    return {symbol: ecp for symbol in elements if int(gto.charge(symbol)) in charges}
+    # PySCF has some sets without the potentials under the same name.
+    key = "".join(c for c in str(basis).casefold() if c not in "-_ ")
+    names = [str(basis)]
+    first = next((z for heads, z in _ECP_FAMILIES if key.startswith(heads)), None)
+    if key.startswith(("def2", "madef2")):
+        names += ["def2-svp", "def2-ECP"]  # the second holds Ce to Lu
+    elif key.startswith(("cc", "augcc")) and key.endswith("pp"):
+        names, first = names + ["cc-pvtz-pp"], 19
+    elif key.startswith("ccecp"):
+        names.append("ccecp")
+    result = {}
+    for symbol in sorted({str(symbol) for symbol in symbols}):
+        for name in names:
+            try:
+                potential = gto.basis.load_ecp(name, symbol)
+            except Exception:  # no potential under this name for this element
+                continue
+            if potential:
+                result[symbol] = name
+                break
+        else:
+            if first is not None and int(gto.charge(symbol)) >= first:
+                raise click.BadParameter(
+                    f"The basis set {basis} needs an effective core potential for {symbol}, "
+                    "and PySCF has none under this name. Set dft.ecp in the YAML."
+                )
+    return result or None
 
 
 # (field, dft.pyscf section, attribute) that name the same setting

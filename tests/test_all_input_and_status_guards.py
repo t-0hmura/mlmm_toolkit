@@ -83,6 +83,8 @@ def test_movable_atoms_outside_the_hessian_stop_the_run():
 
 @pytest.mark.parametrize("basis, symbol, valence", [
     ("def2-svp", "Zn", 30), ("def2-tzvpd", "I", 25), ("ma-def2-tzvp", "I", 25), ("def2-mtzvp", "Ru", 16),
+    ("def2mtzvp", "Rb", 9), ("def2-svp", "Lu", 43), ("aug-cc-pvtz-pp", "I", 25), ("cc-pwcvtz-pp", "I", 25),
+    ("stuttgartrsc", "Zn", 20), ("ccecp-cc-pvdz", "I", 7), ("cc-pvtz", "Zn", 30),
     ("lanl2dz", "Zn", 12), ("LANL2DZ", "I", 7), ("cc-pvdz-pp", "Hg", 20), ("6-31g*", "Zn", 30), ("lanl2dz", "O", 8)])
 def test_each_basis_gets_the_ecp_it_was_made_for(basis, symbol, valence) -> None:
     gto = pytest.importorskip("pyscf.gto")
@@ -94,6 +96,15 @@ def test_each_basis_gets_the_ecp_it_was_made_for(basis, symbol, valence) -> None
     mol.spin = None
     mol.build()
     assert mol.nelectron == valence
+
+
+def test_a_valence_basis_without_a_known_ecp_stops() -> None:
+    pytest.importorskip("pyscf")
+    from mlmm.core.dft_settings import automatic_ecp
+
+    with pytest.raises(click.BadParameter, match="effective core potential for I"):
+        automatic_ecp("pob-tzvp-rev2", ["C", "I"])
+    assert automatic_ecp("pob-tzvp-rev2", ["C", "Zn"]) is None
 
 
 @pytest.mark.parametrize("option", ["forward", "backward"])
@@ -160,3 +171,13 @@ def test_free_energies_of_every_segment_use_one_set_of_layers(tmp_path, monkeypa
     assert references and all(set(states) == {"R", "TS", "P"} for states in references.values())
     # The movable atoms come from this file, so R, TS and P must share it.
     assert all(len(set(states.values())) == 1 for states in references.values()), references
+
+
+def test_the_charge_of_a_model_pdb_follows_modified_residue(tmp_path, monkeypatch):
+    """-c with --model-pdb: the total comes from the model, with the --modified-residue table."""
+    import _all_stub_harness as harness
+
+    run = harness.run_all(tmp_path, monkeypatch, bfactors=(0.0, 10.0), charge=False, extra=(
+        "-c", "A:1", "--modified-residue", "MOL:-2", "--tsopt"))
+    assert run.result.exit_code == 0, run.result.output
+    assert {harness.option(args, "-q") for _name, args in run.calls} == {"-2"}

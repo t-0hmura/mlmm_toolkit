@@ -1546,6 +1546,31 @@ def _has_n_terminal_hydrogens(resname: str, atom_names: Set[str]) -> bool:
     return count == 3
 
 
+def amino_acids_with_modified_residues(modified_residue: str = "") -> Dict[str, int]:
+    """The residue catalog plus the entries of ``--modified-residue`` ('HD1:0,SEP')."""
+    amino_acids = AMINO_ACIDS.copy()
+    for token in (modified_residue or "").replace(' ', ',').split(','):
+        token = token.strip()
+        if not token:
+            continue
+        if ':' in token:
+            name, charge_str = token.split(':', 1)
+            charge_value = float(charge_str.strip())
+            if not math.isfinite(charge_value) or not charge_value.is_integer():
+                raise ValueError(
+                    f"Modified residue {name.strip()!r} charge must be a finite integer."
+                )
+            amino_acids[name.strip().upper()] = int(charge_value)
+        else:
+            name = token.upper()
+            if name not in amino_acids:
+                raise ValueError(
+                    f"Modified residue {name!r} is not in the residue catalog; "
+                    f"specify its integer charge as {name}:charge."
+                )
+    return amino_acids
+
+
 def compute_charge_summary(structure,
                            selected_ids: Set[Tuple],
                            substrate_ids: Set[Tuple],
@@ -2370,28 +2395,9 @@ def extract(args: argparse.Namespace, api=False) -> Dict[str, Any]:
             "use the 'mlmm extract' CLI or extract_api() for keyword API."
         )
 
-    amino_acids = AMINO_ACIDS.copy()
     _mod_res = getattr(args, 'modified_residue', '') or ''
+    amino_acids = amino_acids_with_modified_residues(_mod_res)
     if _mod_res:
-        for token in _mod_res.replace(' ', ',').split(','):
-            token = token.strip()
-            if not token:
-                continue
-            if ':' in token:
-                name, charge_str = token.split(':', 1)
-                charge_value = float(charge_str.strip())
-                if not math.isfinite(charge_value) or not charge_value.is_integer():
-                    raise ValueError(
-                        f"Modified residue {name.strip()!r} charge must be a finite integer."
-                    )
-                amino_acids[name.strip().upper()] = int(charge_value)
-            else:
-                name = token.upper()
-                if name not in amino_acids:
-                    raise ValueError(
-                        f"Modified residue {name!r} is not in the residue catalog; "
-                        f"specify its integer charge as {name}:charge."
-                    )
         _echo_info("[extract] Modified residues added to amino acid list: %s", _mod_res)
 
     # Log extract options
