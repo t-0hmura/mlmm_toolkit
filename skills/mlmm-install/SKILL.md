@@ -1,6 +1,6 @@
 ---
 name: mlmm-install
-description: "Install recipes for mlmm-toolkit core, AmberTools, and the ML backends (UMA, Orb, MACE, AIMNet2), plus the optional DFT (PySCF/GPU4PySCF) and xTB pieces, the CUDA/PyTorch wheel choice, and a probe for an unknown machine (scheduler, GPU, CUDA, conda env). `backends.md` holds per-backend notes and the probe; `ambertools.md` covers tleap and antechamber. TRIGGER on install / setup / `pip install` / `conda env` / `ImportError` / CUDA mismatch / 'GPU not detected' / `huggingface` auth / e3nn conflict / `tleap` not found / a `Missing system prerequisite:` message (compiler, Chrome libraries), or when the compute environment is unknown. SKIP when mlmm imports cleanly and the user is running subcommands; the CLI skill covers usage."
+description: "Install recipes for mlmm-toolkit core, AmberTools, and the ML backends (UMA, Orb, MACE, AIMNet2), plus the optional DFT (PySCF/GPU4PySCF) and xTB pieces, the CUDA/PyTorch wheel choice, and a probe for an unknown machine (scheduler, GPU, CUDA, conda env). `backends.md` holds per-backend notes and the probe; `ambertools.md` covers tleap and antechamber. TRIGGER on install / setup / `pip install` / `conda env` / `ImportError` / CUDA mismatch / 'GPU not detected' / `huggingface` auth / e3nn conflict / `tleap` not found / a `Missing system prerequisite:` message (compiler), or when the compute environment is unknown. SKIP when mlmm imports cleanly and the user is running subcommands; the CLI skill covers usage."
 ---
 
 # Install mlmm-toolkit
@@ -26,7 +26,7 @@ and the checks in [Verify the install](#verify-the-install) pass.
    at its top right, the newest CUDA the driver supports; use `cuda130`, or
    `cuda129` when it is below 13.0. Do not add a pip `torch` to this env.
    Details are in [CUDA and PyTorch](backends.md#cuda-and-pytorch).
-4. Install mlmm-toolkit and headless Chrome for Plotly image export (PNG, JPEG, SVG, PDF).
+4. Install mlmm-toolkit.
 5. Accept the UMA license on Hugging Face and log in, or set `MLMM_MODEL_DIR` to a shared directory that holds the weights ([UMA](backends.md#uma)).
 6. Add other backends only when needed, after checking the model
    domain and a pilot on the target system. ORB and MACE need their own envs
@@ -41,18 +41,16 @@ and the checks in [Verify the install](#verify-the-install) pass.
 conda create -n <YOUR_ENV> -c conda-forge python=3.12 ambertools=24.8 "numpy>=2,<2.5" pdbfixer cyipopt xtb "pytorch=2.13.0=cuda130*" -y
 conda activate <YOUR_ENV>
 pip install mlmm-toolkit                 # UMA via fairchem-core
-plotly_get_chrome -y                     # headless Chrome; needs network
 hf auth login                            # after accepting the license on facebook/UMA
 ```
 
 ## System packages
 
-`pip install mlmm-toolkit` does not install a compiler or the libraries of Chrome;
-a bare container or cluster node often lacks both. On a GPU, UMA compiles code at run time for speed and needs a C compiler
+`pip install mlmm-toolkit` does not install a compiler;
+a bare container or cluster node often lacks one. On a GPU, UMA compiles code at run time for speed and needs a C compiler
 (`gcc`) even without `--compile`; with `--compile`, UMA and ORB need a C compiler on a
 GPU and a C++ compiler (`g++`) on a CPU; `hessian_ff` needs a C++20 compiler.
-Image export (PNG, JPEG, SVG, PDF) needs the operating-system libraries of the Chrome that
-`plotly_get_chrome -y` downloads. Use the existing compiler; check with
+Use the existing compiler; check with
 `${CC:-gcc} --version`, and check C++20 for `hessian_ff` with
 `${CXX:-g++} -std=c++20 -x c++ -fsyntax-only /dev/null`.
 If gcc is missing or too old for C++20, or CUDA is missing, load them from the system (on HPC,
@@ -64,29 +62,10 @@ conda install -c conda-forge -y cuda-nvcc
 conda activate <YOUR_ENV>
 ```
 
-Then rerun the command. On HPC, ask the administrator for missing Chrome libraries.
-The Chrome libraries are, for Ubuntu/Debian (Ubuntu 22.04 and
-Debian 12: `libasound2` instead of `libasound2t64`):
+Then rerun the command.
 
-```bash
-sudo apt-get update
-sudo apt-get install -y ca-certificates fonts-liberation libasound2t64 libatk-bridge2.0-0 \
-  libatk1.0-0 libatspi2.0-0 libcairo2 libcups2 libcurl4 libdbus-1-3 libexpat1 libgbm1 \
-  libglib2.0-0 libgtk-3-0 libnspr4 libnss3 libpango-1.0-0 libudev1 libvulkan1 libx11-6 libxcb1 \
-  libxcomposite1 libxdamage1 libxext6 libxfixes3 libxkbcommon0 libxrandr2 wget xdg-utils
-```
-
-and for Rocky/RHEL:
-
-```bash
-sudo dnf install -y alsa-lib at-spi2-atk at-spi2-core atk ca-certificates cairo cups-libs \
-  dbus-libs expat glib2 gtk3 libX11 libXcomposite libXdamage libXext libXfixes libXrandr \
-  libgcc liberation-fonts libxcb libxkbcommon mesa-libgbm nspr nss nss-util pango systemd-libs \
-  vulkan-loader wget xdg-utils
-```
-
-A missing one stops the command with `Missing system prerequisite:` and prints the same
-commands. Docs: [System prerequisites](../../docs/installation.md#system-prerequisites).
+A missing compiler or CUDA stops the command with `Missing system prerequisite:` and prints
+the same commands. Docs: [System prerequisites](../../docs/installation.md#system-prerequisites).
 
 ## Install the core
 
@@ -223,7 +202,6 @@ backend's section in [backends.md](backends.md); a CUDA error points to
 | `RuntimeError: CUDA out of memory` during `freq` | Active Hessian exceeds GPU memory | Reduce the active region, keep `return_partial_hessian: true`, and compare `Analytical` with `FiniteDifference` on a pilot ([freq](../mlmm-cli/freq.md)) |
 | `tleap: command not found` | AmberTools missing or not sourced | [ambertools.md](ambertools.md) |
 | `Missing system prerequisite: C compiler (gcc).` or `C++ compiler (g++).`; a PyTorch error `Failed to find C compiler` or `No working C++ compiler found` | No compiler on `PATH`; UMA on a GPU, and UMA and ORB with `--compile`, compile code at run time for speed | Load gcc and CUDA (`module load`) or install `cuda-nvcc`: [System packages](#system-packages) |
-| `Missing system prerequisite: Chrome for PNG export.`, or `path-search` / `all` finish without the diagram PNG | No headless Chrome for Plotly, or an operating-system library it needs is missing | `plotly_get_chrome -y`, then the libraries in [System packages](#system-packages) |
 
 ## Upgrade and clean rebuild
 

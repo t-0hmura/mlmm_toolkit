@@ -48,7 +48,7 @@ runs AmberTools). Each mode page has a complete command.
 - **Console**: `[Imaginary modes] n=1 (...)` per TS, and `Execution status:` and `Scientific status:` under the last `====== Pipeline summary ======`. When the result is not `success`, `RESULT WARNING:` lines give the reasons.
 - **`summary.json`**: `scientific_status` is `success`, `partial`, or `failed`, with `scientific_status_reasons`. With `--tsopt`, final TS and endpoint convergence supersede preliminary MEP and preoptimization convergence. Without `--tsopt`, check MEP convergence. Required results must be present. IRC convergence is diagnostic. A TS with n_imag ≥ 2 gives `partial`; n_imag = 0 stops that segment before IRC.
 - **TS**: a successful TS optimization gives one imaginary mode along the reaction coordinate. Read `post_segments[].tsopt.n_imaginary_modes` and `.imaginary_frequencies_cm`, and play `segments/seg_NN/ts/vib/imag_*_trj.xyz` to see that the mode moves the bonds that form or break. n_imag comes from the final Hessian of the ML and movable MM atoms (PHVA); only the rigid motions that leave the frozen atoms in place are projected out, so with a frozen MM layer usually none are.
-- **Endpoints**: whether they are the intended R and P is for you to check. Compare `segments/seg_NN/reactant.*` and `product.*` with the intended states, and in Endpoint and Scan-list modes read `endpoint_opt.connectivity_validated` ([summary.json](../mlmm-overview/outputs.md#summaryjson)). Even if the IRC does not converge, the result is usable when the endpoint optimizations reach the intended R and P.
+- **Endpoints**: whether they are the intended R and P is for you to check. Compare `segments/seg_NN/seg_NN_reactant.*` and `seg_NN_product.*` with the intended states, and in Endpoint and Scan-list modes read `endpoint_opt.connectivity_validated` ([summary.json](../mlmm-overview/outputs.md#summaryjson)). Even if the IRC does not converge, the result is usable when the endpoint optimizations reach the intended R and P.
 - **Barriers**: `segments[].barrier_kcal` is the barrier on the MEP before TS optimization (TS − R in TS-only mode). After `--tsopt`, read `post_segments[].mlip.barrier_kcal`; `gibbs_mlip` (`--thermo`), `dft` (`--dft`), and `gibbs_dft_mlip` (both) carry the same keys. `rate_limiting_step` is the highest local barrier at the highest level of theory available for every segment, not a microkinetic assignment.
 
 ```python
@@ -96,7 +96,7 @@ structures, or MEP do not match the command.
 
 ## Outputs
 
-Cite `segments/seg_NN/reactant.*`, `ts.*`, and `product.*` (written with
+Cite `segments/seg_NN/seg_NN_reactant.*`, `seg_NN_ts.*`, and `seg_NN_product.*` (written with
 `--tsopt`). The top of `--out-dir` has `summary.json`, `summary.log`,
 `mep_trj.xyz` (and `.pdb`), `energy_diagram_MEP.png`,
 `energy_diagram_*_all.png`, and the reusable setup: `ml_region.pdb` (for

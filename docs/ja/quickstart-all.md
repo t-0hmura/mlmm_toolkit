@@ -58,15 +58,15 @@ result_all/
         └── summary.json         # MEP 探索の結果
 ```
 
-最小コマンドは MEP 探索で終わるため、`segments/` は作られません。`--tsopt` を付けると、反応セグメントごとに `segments/seg_NN/` ができ、R/TS/P の構造（`reactant.pdb`・`ts.pdb`・`product.pdb`）、`ts/`、`irc/` が入ります。`--thermo` を付けると `freq/`、`--dft` を付けると `dft/` も加わります。mmCIF を入力したときは、`mep_trj.cif` などの `.cif` ファイルも書き出されます。
+最小コマンドは MEP 探索で終わるため、`segments/` は作られません。`--tsopt` を付けると、反応セグメントごとに `segments/seg_NN/` ができ、R/TS/P の構造（`seg_NN_reactant.pdb`・`seg_NN_ts.pdb`・`seg_NN_product.pdb`）、`ts/`、`irc/` が入ります。`--thermo` を付けると `freq/`、`--dft` を付けると `dft/` も加わります。mmCIF を入力したときは、`mep_trj.cif` などの `.cif` ファイルも書き出されます。
 
 ## 結果の確認
 
 1. **完了状況**: `scientific_status` には、指定した段がすべて収束すると `success`、そうでなければ `partial` か `failed` が入り、[理由](json-output.md#実行の完了と指定した段の完了)は `scientific_status_reasons` に出ます。`--tsopt` のとき、虚振動のモードが、できる結合と切れる結合を動かしているかと、端点が狙った R と P かの 2 点は自分で確かめてください。
-2. **TS の候補**: 最初のセグメントの HEI `_work/path_opt/hei_seg_01.pdb` を開きます。層を B-factor に持つ全系の PDB です。`--tsopt` のときは、最適化した TS の `segments/seg_01/ts.pdb` も開きます。
+2. **TS の候補**: 最初のセグメントの HEI `_work/path_opt/hei_seg_01.pdb` を開きます。層を B-factor に持つ全系の PDB です。`--tsopt` のときは、最適化した TS の `segments/seg_01/seg_01_ts.pdb` も開きます。
 3. **エネルギープロファイル**: `energy_diagram_MEP.png` で、R と P の間にはっきりした障壁があるかを確かめます。
 4. **TS（`--tsopt` のとき）**: TS 最適化が成功すると、反応モードの虚振動が 1 つ出ます。このとき端末に `[microiter] Converged!` が出て、続いて `[Imaginary modes] n=1 (...)` の括弧の中に虚振動の波数（cm⁻¹）が出ます。`segments/seg_01/ts/vib/imag_*_trj.xyz` をビューアで開き、できる結合と切れる結合に沿って原子が動くかを確認してください。
-5. **端点（`--tsopt` のとき）**: `segments/seg_01/irc/finished_irc_trj.xyz` と、最適化した端点の `segments/seg_01/reactant.pdb`・`product.pdb` を開き、狙った R と P かを確かめます。IRC が収束しなくても、端点の最適化で狙った R と P に着けば、その結果は使えます。
+5. **端点（`--tsopt` のとき）**: `segments/seg_01/irc/finished_irc_trj.xyz` と、最適化した端点の `segments/seg_01/seg_01_reactant.pdb`・`seg_01_product.pdb` を開き、狙った R と P かを確かめます。IRC が収束しなくても、端点の最適化で狙った R と P に着けば、その結果は使えます。
 
 `all` が各段をどう判定するかは [実行結果の判定](all.md#実行結果の判定) を参照してください。
 

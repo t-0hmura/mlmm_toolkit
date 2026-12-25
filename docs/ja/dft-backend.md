@@ -33,10 +33,10 @@ mlmm all -i 1.R.pdb 3.P.pdb -c 'SAM,GPP,MG' -l 'SAM:1,GPP:-3' \
 
 ### 2. TS を DFT/MM で精密化する
 
-例 1 の TS を 1 つだけ入力にすると、TS-only モードになります。`ts.pdb` は全系の構造で、`--parm7` と `--model-pdb` で例 1 のトポロジーと ML 領域を再利用するので、2 つの計算は同じ系を扱います。DFT 用の[追加パッケージ](#使用上の注意点)が要ります。
+例 1 の TS を 1 つだけ入力にすると、TS-only モードになります。`seg_01_ts.pdb` は全系の構造で、`--parm7` と `--model-pdb` で例 1 のトポロジーと ML 領域を再利用するので、2 つの計算は同じ系を扱います。DFT 用の[追加パッケージ](#使用上の注意点)が要ります。
 
 ```bash
-mlmm all -i result_all/segments/seg_01/ts.pdb \
+mlmm all -i result_all/segments/seg_01/seg_01_ts.pdb \
     --parm7 result_all/mm_parm/1.R.parm7 --model-pdb result_all/ml_region.pdb \
     -l 'SAM:1,GPP:-3' --tsopt --thermo -b dft -o ./result_dft
 ```

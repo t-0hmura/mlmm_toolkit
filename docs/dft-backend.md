@@ -33,10 +33,10 @@ mlmm all -i 1.R.pdb 3.P.pdb -c 'SAM,GPP,MG' -l 'SAM:1,GPP:-3' \
 
 ### 2. Refine the TS with DFT/MM
 
-Pass the TS from example 1 as the only input, which selects TS-only mode. `ts.pdb` holds the full system, and `--parm7` and `--model-pdb` reuse the topology and ML region of example 1, so both runs describe the same system. This needs the [DFT extra](#notes).
+Pass the TS from example 1 as the only input, which selects TS-only mode. `seg_01_ts.pdb` holds the full system, and `--parm7` and `--model-pdb` reuse the topology and ML region of example 1, so both runs describe the same system. This needs the [DFT extra](#notes).
 
 ```bash
-mlmm all -i result_all/segments/seg_01/ts.pdb \
+mlmm all -i result_all/segments/seg_01/seg_01_ts.pdb \
     --parm7 result_all/mm_parm/1.R.parm7 --model-pdb result_all/ml_region.pdb \
     -l 'SAM:1,GPP:-3' --tsopt --thermo -b dft -o ./result_dft
 ```

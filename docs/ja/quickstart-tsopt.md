@@ -60,9 +60,9 @@ result_ts_only/
 ├── layered/                        # hei_seg_01_layered.pdb：3 つの層を B-factor に書いた候補（-c のとき）
 └── segments/
     └── seg_01/
-        ├── reactant.pdb            # R/TS/P の構造（入力と同じ形式）
-        ├── ts.pdb
-        ├── product.pdb
+        ├── seg_01_reactant.pdb     # R/TS/P の構造（入力と同じ形式）
+        ├── seg_01_ts.pdb
+        ├── seg_01_product.pdb
         ├── energy_diagram_MLIP.png # R–TS–P の ML/MM エネルギー図（--thermo で energy_diagram_G_MLIP.png も）
         ├── ts/
         │   ├── final_geometry.{xyz,pdb}
@@ -80,7 +80,7 @@ result_ts_only/
 
 1. **完了状況**: `scientific_status` には、指定した段がすべて収束すると `success`、そうでなければ `partial` か `failed` が入り、[理由](json-output.md#実行の完了と指定した段の完了)は `scientific_status_reasons` に出ます。虚振動のモードが、できる結合と切れる結合を動かしているかと、端点が狙った R と P かの 2 点は自分で確かめてください。
 2. **TS のモード**: TS 最適化が成功すると、反応モードの虚振動が 1 つ出ます。このとき端末に `[microiter] Converged!` が出て、続いて `[Imaginary modes] n=1 ([-593.1])` のように虚振動の波数（cm⁻¹）が出ます。`segments/seg_01/ts/vib/imag_*_trj.xyz` をビューアで開き、できる結合と切れる結合に沿って原子が動くかを確認してください。
-3. **端点**: `segments/seg_01/irc/finished_irc_trj.xyz` と R/TS/P の構造（`reactant.pdb`・`ts.pdb`・`product.pdb`）を開き、`segments[0].bond_changes` を読みます。端点は狙った R と P のはずです。IRC が収束しなくても、端点の最適化で狙った R と P に着けば、その結果は使えます。
+3. **端点**: `segments/seg_01/irc/finished_irc_trj.xyz` と R/TS/P の構造（`seg_01_reactant.pdb`・`seg_01_ts.pdb`・`seg_01_product.pdb`）を開き、`segments[0].bond_changes` を読みます。端点は狙った R と P のはずです。IRC が収束しなくても、端点の最適化で狙った R と P に着けば、その結果は使えます。
 4. **端点の振動数**: `--thermo` のとき、`segments/seg_01/freq/{R,TS,P}/frequencies_cm-1.txt` に符号つきの全振動数が出ます。R と P には虚振動（−5.00 cm⁻¹ より小さい値）が無いはずです。
 5. **エネルギー**: `post_segments[0].mlip.barrier_kcal` が ΔE‡（TS − R）、`.delta_kcal` が ΔE（P − R）で、単位は kcal/mol です。どちらも最適化した TS と端点の ML/MM エネルギーから求めます。MEP が無いので、`segments[0].barrier_kcal` と `.delta_kcal` にも同じ値が入ります。`--thermo` のときは `post_segments[0].gibbs_mlip.barrier_kcal` と `.delta_kcal` が ΔG‡ と ΔG、`--dft` のときは `post_segments[0].dft.barrier_kcal` と `.delta_kcal` が DFT の値です。
 

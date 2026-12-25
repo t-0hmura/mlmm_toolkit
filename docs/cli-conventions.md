@@ -327,7 +327,7 @@ built-in defaults  <  --config (YAML)  <  CLI options
 
 ## Plot output
 
-`all`, `scan`, `scan2d`, `scan3d`, `path-opt`, `path-search`, and `irc` write plots by default (`--plot`). Add `--no-plot` when figures are not needed. It skips figures such as PNG and HTML, including Chrome rendering, while retaining CSV, structures, JSON, and other numerical outputs. The setting in `all` also applies to its child commands. The plotting-only commands `trj2fig` and `energy-diagram` do not have this flag.
+`all`, `scan`, `scan2d`, `scan3d`, `path-opt`, `path-search`, and `irc` write plots by default (`--plot`). Add `--no-plot` when figures are not needed. It skips figures such as PNG and HTML, while retaining CSV, structures, JSON, and other numerical outputs. The setting in `all` also applies to its child commands. The plotting-only commands `trj2fig` and `energy-diagram` do not have this flag.
 
 ## See Also
 

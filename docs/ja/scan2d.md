@@ -161,7 +161,7 @@ ML/MM の計算コマンドに共通のオプションは {ref}`ML/MM の共通�
 * **計算せずに指定を確かめる**: `--dry-run` は入力・電荷とスピン・`-s` を読み、計画を表示して、最適化をせずに終わります。
 * **サイクル数の上限**: `--relax-max-cycles`（デフォルト `100000`）が各緩和のサイクル数を制限します。指定すると YAML の `opt.max_cycles` より優先されます。
 * **使える点が少ないとき**: 使える点が 3 つ未満か、すべて 1 本の直線上にあるときは、図だけを省きます。`[plot] NOTE: Plots skipped: …` を表示し、`surface.csv`（`--out-json` 指定時は `result.json` も）を書いて、終了コード 0 で終わります。使える点が 1 つも無いときは `[plot] No finite data for plotting.` を表示し、終了コード 1 で終わります。
-* **PNG の書き出し**: PNG は Plotly と Kaleido で書き出します。書き出しに失敗したときは `[plot] NOTE: PNG export skipped: …` を表示します。HTML の曲面は書き出しますが、`result.json` には PNG を載せません。
+* **PNG の書き出し**: 書き出しに失敗したときは `[plot] NOTE: PNG export skipped: …` を表示します。HTML の曲面は書き出しますが、`result.json` には PNG を載せません。
 
 ---
 

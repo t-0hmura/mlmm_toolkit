@@ -121,7 +121,7 @@ IRC が収束しなくても、端点の最適化で狙った R と P に着け�
 * **`summary.json`**: `scientific_status` には、指定した段がすべて収束すると `success`、そうでなければ `partial` か `failed` が入り、理由は `scientific_status_reasons` に出ます。各 TS の n_imag は `post_segments[].tsopt.n_imaginary_modes` です。ステータスの欄の説明は [実行の完了と指定した段の完了](json-output.md#実行の完了と指定した段の完了) にあります。
   * **障壁**: `--tsopt` のとき、各セグメントの障壁は、最適化した TS と R の ML/MM のエネルギーの差で、`post_segments[].mlip.barrier_kcal` に入ります。`--thermo` と `--dft` のときは、ほかの手法の障壁が同じ形で `gibbs_mlip`・`dft`（ML 領域だけ）・`dft_mlmm`（ML(DFT)/MM）・`gibbs_dft_mlip` に入ります。`segments[].barrier_kcal` は TS 最適化の前の MEP 上の局所ピークと、その直前の局所極小（basin）のエネルギー差です。TS-only モードでは TS − R です。
 
-端点が狙った R と P かは自分で確かめてください。`summary.log` の [2] の結合の変化と、`segments/seg_NN/reactant.*`・`product.*` の構造を、狙った R と P と比べます。n_imag が 1 でないときや、IRC の端点が狙いと違うときは {ref}`TS が得られないとき <ja-ts-search-fails>` を参照してください。
+端点が狙った R と P かは自分で確かめてください。`summary.log` の [2] の結合の変化と、`segments/seg_NN/seg_NN_reactant.*`・`seg_NN_product.*` の構造を、狙った R と P と比べます。n_imag が 1 でないときや、IRC の端点が狙いと違うときは {ref}`TS が得られないとき <ja-ts-search-fails>` を参照してください。
 
 2 つの入力間の MEP に内部の局所ピークがない場合、`all` はその区間を作らず（障壁も TS 最適化も出しません）、`HEI is at an endpoint` と表示します。結果は `partial` か `failed` で、理由は `endpoint_hei` です。入力を見直すか中間体を加えてください。
 
@@ -163,7 +163,7 @@ result_all/
    └─ path_opt/                 # MEP 探索と hei_seg_NN.*（--refine-path のときは path_search/）
 ```
 
-* **報告に使う構造**: `segments/seg_NN/reactant.*`・`ts.*`・`product.*` を使ってください。`seg_NN/` の下の各ディレクトリには、各段の計算のファイルが入っています。
+* **報告に使う構造**: `segments/seg_NN/seg_NN_reactant.*`・`seg_NN_ts.*`・`seg_NN_product.*` を使ってください。`seg_NN/` の下の各ディレクトリには、各段の計算のファイルが入っています。
 * **`.cif` ファイル**: {ref}`mmCIF の入力 <ja-mmcif-input>` と、PDB の欄に入りきらない大きな PDB の入力では、元の識別子を保った `.cif` も書きます。
 * **TS-only モード**: MEP 探索が無いので、MEP のファイルと `_work/path_opt/` はありません。R・TS・P は `segments/seg_01/` に入ります。
 

@@ -17,7 +17,7 @@ is `energy.converged: true` in `result.yaml` and the console line
   `path-opt`, `path-search`, and `all`; iterative runs start each SCF from the
   last converged density. Keep the ML region to roughly 300 atoms, counting
   the link H. To refine an MLIP/MM TS, run [TS-only mode](all-ts-only.md)
-  with `-b dft` on `segments/seg_NN/ts.pdb`, reusing the `--parm7` and
+  with `-b dft` on `segments/seg_NN/seg_NN_ts.pdb`, reusing the `--parm7` and
   `--model-pdb` of the first run; its frequencies and thermochemistry come from a
   PHVA of the ML and movable MM atoms, as in the MLIP/MM run. If you take the
   structure to another QM code instead (for example with
@@ -31,7 +31,7 @@ is `energy.converged: true` in `result.yaml` and the console line
 ## Minimal run
 
 ```bash
-mlmm dft -i seg_01/ts.pdb --parm7 real.parm7 -l 'SAM:1,GPP:-3' \
+mlmm dft -i seg_01/seg_01_ts.pdb --parm7 real.parm7 -l 'SAM:1,GPP:-3' \
     --func-basis 'wb97m-v/def2-svp' --dft-engine gpu -o result_dft_svp
 ```
 
@@ -121,7 +121,7 @@ mlmm dft -i result_tsopt/final_geometry.pdb --parm7 real.parm7 \
 Repeat for both endpoints, then combine their `energy_hartree` (the ML-region
 DFT energy, the value `all --dft` uses) with
 [energy-diagram](utilities.md#energy-diagram). After `all --tsopt`, the
-structures are `segments/seg_NN/reactant.*`, `ts.*`, and `product.*` (in the
+structures are `segments/seg_NN/seg_NN_reactant.*`, `seg_NN_ts.*`, and `seg_NN_product.*` (in the
 input format).
 
 ## Next step

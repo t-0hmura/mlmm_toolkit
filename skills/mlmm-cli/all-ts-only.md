@@ -58,7 +58,7 @@ n_imag unknown, so the run stops before IRC.
 - **TS**: a successful TS optimization gives one imaginary mode along the reaction coordinate. `post_segments[0].tsopt.n_imaginary_modes` should be 1 and `.imaginary_frequencies_cm` gives its wavenumber; `segments/seg_01/ts/result.json` has the same `n_imaginary_modes`. Play `segments/seg_01/ts/vib/imag_*_trj.xyz` to see that the mode moves the bonds that form or break.
 - **Stopped before IRC**: `summary.json` has `pipeline_stop` with `stage` `before_irc` and the reason; the TS files stay in `segments/seg_01/ts/` with a copy in `structures/ts.*`. n_imag is computed after a `--stop-plateau` stop but not at the cycle limit.
 - **Status**: `success` requires a converged TS and endpoint optimizations, one imaginary mode, and the requested outputs. IRC convergence is diagnostic. For `partial` or `failed`, read `scientific_status_reasons`.
-- **Endpoints**: open `segments/seg_01/irc/finished_irc_trj.xyz` and `segments/seg_01/reactant.*` and `product.*`, and read `segments[0].bond_changes`. Even if the IRC does not converge, the result is usable when the endpoint optimizations reach the intended R and P.
+- **Endpoints**: open `segments/seg_01/irc/finished_irc_trj.xyz` and `segments/seg_01/seg_01_reactant.*` and `seg_01_product.*`, and read `segments[0].bond_changes`. Even if the IRC does not converge, the result is usable when the endpoint optimizations reach the intended R and P.
 - **R and P names**: with no MEP, the higher-energy IRC end is named the reactant (on an exact tie, the left end). The names and the barrier follow this energy order, not a known chemical direction; `post_segments[0].endpoint_assignment` records the rule as `policy` `higher_energy_endpoint_as_reactant` with `chemical_direction_known: false`. The barrier from P is `barrier_kcal − delta_kcal`. Compare both ends with the intended states before reporting a forward barrier.
 - **Energies**: `post_segments[0].mlip.barrier_kcal` and `.delta_kcal` (same values in `segments[0]`); `gibbs_mlip` (`--thermo`) and `dft` (`--dft`) carry the same keys. `irc/result.json` gives the raw IRC energies.
 
@@ -83,7 +83,7 @@ print(irc["energy_first_hartree"], irc["energy_ts_hartree"], irc["energy_last_ha
 - **`bond_changes` is `(no covalent changes detected)`, or an end is not the intended state.** The TS may connect two nearly identical wells or other minima. Watch the imaginary mode and the IRC before trusting the TS.
 - **`--no-tsopt` with one input.** It stops with `BadParameter`; TS-only mode needs `--tsopt`.
 - **XYZ candidate.** Give `--ref-pdb` for the topology and the B-factor layers, and `-q` and `-m`, because XYZ carries no charge or multiplicity.
-- **R and P labels.** See R and P names above; inspect `reactant.*` and `product.*` to tell which chemical states the IRC reached.
+- **R and P labels.** See R and P names above; inspect `seg_01_reactant.*` and `seg_01_product.*` to tell which chemical states the IRC reached.
 - **TS still not found.** See [When the TS does not come out](../mlmm-overview/ts-strategy.md#7-when-the-ts-does-not-come-out).
 
 ## Run the stages yourself
@@ -111,7 +111,7 @@ ts_candidate (PDB, mmCIF, or XYZ with --ref-pdb)
 
 `summary.json` and `summary.log` sit at the top of `--out-dir` with
 `ml_region.pdb`, `mm_parm/` (without `--parm7`), and `layered/`. Cite
-`segments/seg_01/reactant.*`, `ts.*`, and `product.*` (in the input format).
+`segments/seg_01/seg_01_reactant.*`, `seg_01_ts.*`, and `seg_01_product.*` (in the input format).
 `seg_01/` also has `ts/` (`final_geometry.*`, `vib/imag_*_trj.xyz`,
 `result.json`), `irc/` (`{forward,backward,finished}_irc_trj.xyz`,
 `result.json`), `structures/` (the raw IRC ends `reactant_irc.*` and

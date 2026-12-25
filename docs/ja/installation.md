@@ -11,8 +11,6 @@
 ```bash
 # 1) AmberTools・PDBFixer・cyipopt・xTB・CUDA 対応の PyTorch を入れた conda 環境を作成
 # 2) mlmm-toolkit をインストール
-# 3) Plotly の静的画像の書き出し（PNG・JPEG・SVG・PDF）用のヘッドレス Chrome をインストール
-#    Chromium のバイナリをダウンロード（インターネット接続が必要）
 
 conda create -n mlmm -c conda-forge python=3.12 \
   ambertools=24.8 "numpy>=2,<2.5" pdbfixer \
@@ -20,11 +18,9 @@ conda create -n mlmm -c conda-forge python=3.12 \
 conda activate mlmm
 
 pip install mlmm-toolkit
-
-plotly_get_chrome -y
 ```
 
-画像（PNG・JPEG・SVG・PDF）の出力には、pip と conda が入れない OS のライブラリが要ります。足りないときは先に入れてください: {ref}`システムの前提パッケージ <ja-system-prerequisites>`。
+`hessian_ff`、GPU での UMA、モデルのコンパイルにはコンパイラが要ります。無いときは先に入れてください: {ref}`システムの前提パッケージ <ja-system-prerequisites>`。
 
 最後に、UMA モデルをダウンロードできるように **Hugging Face Hub** にログインします。無料の HF アカウントと読み取り専用トークンが必要で、先に <https://huggingface.co/facebook/UMA> で FAIR Chemistry License v1 に同意します:
 
@@ -45,31 +41,11 @@ ORB・AIMNet2・MACE・DFT の導入は {ref}`詳細なインストール手順 
 (ja-system-prerequisites)=
 ## システムの前提パッケージ
 
-`pip install mlmm-toolkit` では、コンパイラも、Chrome が使うライブラリも入りません。ワークステーションには通常ありますが、最小構成のコンテナや素のクラスターノードにはないことが多いです。
+`pip install mlmm-toolkit` では、コンパイラは入りません。ワークステーションには通常ありますが、最小構成のコンテナや素のクラスターノードにはないことが多いです。
 
 - **コンパイラ:** `hessian_ff` には C++20 対応のコンパイラ（`g++`）が要ります。GPU で UMA を使うときと、GPU でモデルをコンパイルするときは、`gcc` も必要です。
-- **Chrome 用のライブラリ:** PNG・JPEG・SVG・PDF の図（`energy-diagram`、`trj2fig`、`all` の図）はヘッドレス Chrome で描きます。Chrome は `plotly_get_chrome -y` でダウンロードし、下の OS のライブラリを読み込みます。
 
-Ubuntu/Debian（Ubuntu 22.04 と Debian 12 では `libasound2t64` の代わりに `libasound2` と書きます。root なら `sudo` は不要）:
-
-```bash
-sudo apt-get update
-sudo apt-get install -y ca-certificates fonts-liberation libasound2t64 libatk-bridge2.0-0 \
-  libatk1.0-0 libatspi2.0-0 libcairo2 libcups2 libcurl4 libdbus-1-3 libexpat1 libgbm1 \
-  libglib2.0-0 libgtk-3-0 libnspr4 libnss3 libpango-1.0-0 libudev1 libvulkan1 libx11-6 libxcb1 \
-  libxcomposite1 libxdamage1 libxext6 libxfixes3 libxkbcommon0 libxrandr2 wget xdg-utils
-```
-
-Rocky/RHEL:
-
-```bash
-sudo dnf install -y alsa-lib at-spi2-atk at-spi2-core atk ca-certificates cairo cups-libs \
-  dbus-libs expat glib2 gtk3 libX11 libXcomposite libXdamage libXext libXfixes libXrandr \
-  libgcc liberation-fonts libxcb libxkbcommon mesa-libgbm nspr nss nss-util pango systemd-libs \
-  vulkan-loader wget xdg-utils
-```
-
-既存のコンパイラが C++20 に対応していれば（`c++ -std=c++20 -x c++ -fsyntax-only /dev/null` が通れば）、それを使います。gcc が無いか古くて C++20 に対応していない場合や、CUDA が無い場合は、システムのものを読み込んでください（HPC では `module load` など）。システムに C コンパイラや CUDA が無い場合や使わない場合は、`conda install -c conda-forge cuda-nvcc` で両方を環境に入れられます（入れた後に環境を再度 activate してください）。HPC で Chrome のライブラリが足りない場合は管理者に依頼してください。
+既存のコンパイラが C++20 に対応していれば（`c++ -std=c++20 -x c++ -fsyntax-only /dev/null` が通れば）、それを使います。gcc が無いか古くて C++20 に対応していない場合や、CUDA が無い場合は、システムのものを読み込んでください（HPC では `module load` など）。システムに C コンパイラや CUDA が無い場合や使わない場合は、`conda install -c conda-forge cuda-nvcc` で両方を環境に入れられます（入れた後に環境を再度 activate してください）。
 
 コンパイラや CUDA が足りないときや、コンパイラが C++20 に対応していないときは、`mlmm` が止まり、この 2 つの方法を表示します。
 
@@ -104,14 +80,13 @@ sudo dnf install -y alsa-lib at-spi2-atk at-spi2-core atk ca-certificates cairo 
 
     手順 2 では CUDA 13.0 用の PyTorch（`cuda130`）が入ります。`nvidia-smi` の `CUDA Version` が 13.0 より小さいときは、手順 2 で代わりに `"pytorch=2.13.0=cuda129*"` と書いてください。手順 8 で GPU が使えるかを確認してください。
 
-5. **`mlmm-toolkit` 本体と可視化用 Chrome をインストール**
+5. **`mlmm-toolkit` 本体をインストール**
 
     ```bash
     pip install mlmm-toolkit
-    plotly_get_chrome -y
     ```
 
-    Chrome が使うライブラリはシステムのパッケージです: {ref}`システムの前提パッケージ <ja-system-prerequisites>` を参照してください。
+    コンパイラはシステムのパッケージです: {ref}`システムの前提パッケージ <ja-system-prerequisites>` を参照してください。
 
     `hessian_ff` のカーネルは初回の使用時に自動でビルドされます。ビルドが失敗したときの手動の再ビルドは、{ref}`hessian_ff ビルドの問題 <ja-hessian_ff-build--import>` を参照してください。
 

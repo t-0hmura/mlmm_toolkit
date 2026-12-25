@@ -42,7 +42,6 @@ Starting from the reactant (R) and product (P) structures of the full system, th
 - **GPU:** an NVIDIA GPU.
 - **AmberTools (`tleap`):** builds the topology in `mm-parm` and `all`; not needed when you reuse a matching `--parm7`.
 - **C++20 compiler:** for the default `hessian_ff` MM backend. UMA and model compilation on a GPU also need a C compiler (`gcc`). Model compilation on a CPU needs `g++`. If `gcc` is missing or too old for C++20, load a newer one or install one with conda: [System prerequisites](docs/installation.md#system-prerequisites).
-- **Chrome libraries:** image export (PNG, JPEG, SVG, PDF) needs operating-system libraries that pip and conda do not install: [System prerequisites](docs/installation.md#system-prerequisites).
 - **pdbfixer:** needed only for `mm-parm --add-h`.
 
 Full requirements and step-by-step setup: [docs/installation.md](docs/installation.md).
@@ -55,9 +54,8 @@ conda create -n mlmm -c conda-forge python=3.12 \
   cyipopt xtb "pytorch=2.13.0=cuda130*"
 conda activate mlmm
 
-# 2. Install mlmm-toolkit and headless Chrome for image export of plots (PNG, JPEG, SVG, PDF)
+# 2. Install mlmm-toolkit
 pip install mlmm-toolkit
-plotly_get_chrome -y
 
 # 3. Authenticate Hugging Face once (only required for the default UMA backend)
 #    Accept the FAIR Chemistry License v1 at https://huggingface.co/facebook/UMA, then:
@@ -78,7 +76,7 @@ hf auth login                               # interactive
 
 The ORB (`-b orb`) and MACE (`-b mace`) backends do not install into the same environment as UMA; create a dedicated environment as described in [docs/installation.md](docs/installation.md).
 
-CUDA module loads, alternative-backend recipes, DMF/`cyipopt` setup, Plotly Chromium, and HPC job-script templates: [docs/installation.md](docs/installation.md) and [docs/device-hpc.md](docs/device-hpc.md).
+CUDA module loads, alternative-backend recipes, DMF/`cyipopt` setup, and HPC job-script templates: [docs/installation.md](docs/installation.md) and [docs/device-hpc.md](docs/device-hpc.md).
 
 ## Preparing an Enzyme-Substrate System
 
@@ -126,7 +124,7 @@ Each calculation command writes to its own directory, `./result_<command>/` by d
 
 An `all` run writes the main outputs of the stages it runs to `./result_all/`:
 
-- `segments/seg_NN/{reactant,ts,product}.*` — the canonical R / TS / P structures to cite
+- `segments/seg_NN/seg_NN_{reactant,ts,product}.*` — the canonical R / TS / P structures to cite
 - `mep_trj.pdb` / `mep_trj.xyz` — the merged reaction path; `energy_diagram_MEP.png` — barrier diagram
 - `summary.log` / `summary.json`
 - Reusable inputs for follow-up runs: `ml_region.pdb` (`--model-pdb`), `mm_parm/*.parm7` (`--parm7`), `layered/` (B-factor-annotated full-system PDBs)

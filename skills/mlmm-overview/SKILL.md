@@ -24,7 +24,7 @@ mlmm all -i 1.R.pdb -c 'SAM,GPP,MG' -l 'SAM:1,GPP:-3' \
 mlmm all -i TS_candidate.pdb -c 'SAM,GPP,MG' -l 'SAM:1,GPP:-3' --tsopt --thermo -o result_ts
 ```
 
-A run has finished every requested stage when each TS prints `[Imaginary modes] n=1 (...)` and the console ends with `Scientific status: success` under `====== Pipeline summary ======`. Then check that `segments/seg_NN/reactant.*` and `product.*` are the R and P you intended ([outputs.md](outputs.md)).
+A run has finished every requested stage when each TS prints `[Imaginary modes] n=1 (...)` and the console ends with `Scientific status: success` under `====== Pipeline summary ======`. Then check that `segments/seg_NN/seg_NN_reactant.*` and `seg_NN_product.*` are the R and P you intended ([outputs.md](outputs.md)).
 
 - **Endpoint mode**: `path-opt` finds one MEP per neighboring pair of inputs. `--refine-path` runs the recursive `path-search` instead, which splits a multistep reaction where bonds change, so `n_segments` can exceed the number of pairs. Either way, a segment is a candidate step until its TS and IRC are checked.
 - **Scan-list mode**: each literal after `-s` is one stage; the stage ends become the inputs of the MEP search.
@@ -101,7 +101,7 @@ mlmm opt -i seg_NN/irc/backward_last.xyz --ref-pdb R_layered.pdb --parm7 real.pa
     --model-pdb ml_region.pdb -l 'SAM:1,GPP:-3' --out-json -o seg_NN/end_backward
 ```
 
-Both optimizations must converge. Even if the IRC did not converge, the result is usable when the optimized ends are the intended R and P; forward and backward do not tell which is which, so compare the bonds and the moving H atoms. Use each `final_geometry.xyz` downstream; standalone commands do not write the `segments/seg_NN/reactant.*` and `product.*` that `all` writes. A TS with n_imag = 1 does not by itself establish the elementary step.
+Both optimizations must converge. Even if the IRC did not converge, the result is usable when the optimized ends are the intended R and P; forward and backward do not tell which is which, so compare the bonds and the moving H atoms. Use each `final_geometry.xyz` downstream; standalone commands do not write the `segments/seg_NN/seg_NN_reactant.*` and `seg_NN_product.*` that `all` writes. A TS with n_imag = 1 does not by itself establish the elementary step.
 
 **Stage 3, thermochemistry** (optional, as `all --thermo`): run `freq` on R, TS, and P for the Gibbs profile.
 

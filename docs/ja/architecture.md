@@ -86,7 +86,7 @@ mlmm_toolkit/ [GH: t-0hmura/mlmm_toolkit]
 │ │
 │ ├── io/ # === L4b Infra (I/O) ===
 │ │ ├── summary.py summary.log writer
-│ │ ├── energy_diagram.py Plotly diagram
+│ │ ├── energy_diagram.py energy diagram
 │ │ ├── trj2fig.py trajectory → PNG / HTML / SVG / PDF
 │ │ ├── pdb_fix.py altloc resolution
 │ │ ├── pdb_indexing.py parm7 atom indexing (CHEMISTRY-RULE:9)
@@ -100,7 +100,7 @@ mlmm_toolkit/ [GH: t-0hmura/mlmm_toolkit]
 │   ├── logging.py -v/--verbose LEVEL（0–3）ロギング配線
 │   ├── calc_eval.py per-stage calc evaluation
 │   ├── output.py / result_commit.py output/result commit helpers
-│   ├── prerequisites.py コンパイラや Chrome のライブラリが無いときの案内
+│   ├── prerequisites.py コンパイラが無いときの案内
 │   ├── compile_policy.py UMA と ORB の --compile の解決
 │   ├── pes_composition.py energy-component composition
 │   └── residue_data.py residue tables
@@ -240,7 +240,7 @@ mlmm myaction ─────────────────► mlmm/cli/ap
 | 関心事 | ファイル |
 |---|---|
 | `summary.log` ライター | `mlmm/io/summary.py` |
-| Plotly エネルギー図 | `mlmm/io/energy_diagram.py` |
+| エネルギー図 | `mlmm/io/energy_diagram.py` |
 | Trajectory → PNG / HTML / SVG / PDF | `mlmm/io/trj2fig.py` |
 | PDB altloc 解決 | `mlmm/io/pdb_fix.py` |
 | parm7 の原子 index（CHEMISTRY-RULE:9） | `mlmm/io/pdb_indexing.py` |
@@ -258,7 +258,7 @@ mlmm myaction ─────────────────► mlmm/cli/ap
 | `-v/--verbose LEVEL`（0–3）ロギング配線 | `mlmm/core/logging.py` |
 | ステージごとの calc 評価 | `mlmm/core/calc_eval.py` |
 | 出力・結果確定ヘルパー | `mlmm/core/output.py`、`mlmm/core/result_commit.py` |
-| コンパイラや Chrome のライブラリが無いときの案内 | `mlmm/core/prerequisites.py` |
+| コンパイラが無いときの案内 | `mlmm/core/prerequisites.py` |
 | UMA と ORB の `--compile` の解決 | `mlmm/core/compile_policy.py` |
 | エネルギー成分の合成 | `mlmm/core/pes_composition.py` |
 | 残基テーブル | `mlmm/core/residue_data.py` |

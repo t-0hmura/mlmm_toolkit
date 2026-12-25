@@ -11,8 +11,6 @@
 ```bash
 # 1) Create a conda environment with AmberTools, PDBFixer, cyipopt, xTB, and CUDA-enabled PyTorch
 # 2) Install mlmm-toolkit
-# 3) Install headless Chrome for Plotly static image export (PNG, JPEG, SVG, PDF)
-#    Downloads a Chromium binary; requires internet access.
 
 conda create -n mlmm -c conda-forge python=3.12 \
   ambertools=24.8 "numpy>=2,<2.5" pdbfixer \
@@ -20,11 +18,9 @@ conda create -n mlmm -c conda-forge python=3.12 \
 conda activate mlmm
 
 pip install mlmm-toolkit
-
-plotly_get_chrome -y
 ```
 
-Image export (PNG, JPEG, SVG, PDF) needs operating-system libraries that pip and conda do not install; install them first if they are missing: {ref}`System prerequisites <system-prerequisites>`.
+`hessian_ff`, UMA on a GPU and model compilation need a compiler. Install it first if it is missing: {ref}`System prerequisites <system-prerequisites>`.
 
 Finally, log in to **Hugging Face Hub** so that UMA models can be downloaded. Logging in needs a free HF account with a read-only token. Accept the FAIR Chemistry License v1 at <https://huggingface.co/facebook/UMA> first:
 
@@ -45,31 +41,11 @@ ORB, AIMNet2, MACE, and DFT are installed in step 7 of {ref}`Step-by-step instal
 (system-prerequisites)=
 ## System prerequisites
 
-`pip install mlmm-toolkit` does not install a compiler or the libraries Chrome needs. A workstation usually has them; a minimal container or a bare cluster node often does not.
+`pip install mlmm-toolkit` does not install a compiler. A workstation usually has one; a minimal container or a bare cluster node often does not.
 
 - **A compiler.** `hessian_ff` needs a C++20 compiler (`g++`), and UMA on a GPU and model compilation on a GPU also need `gcc`.
-- **Libraries for Chrome.** PNG, JPEG, SVG and PDF figures (`energy-diagram`, `trj2fig`, and the diagrams of `all`) are drawn by headless Chrome, which `plotly_get_chrome -y` downloads. Chrome loads the operating-system libraries below.
 
-Ubuntu/Debian (on Ubuntu 22.04 and Debian 12, write `libasound2` instead of `libasound2t64`; drop `sudo` if you are root):
-
-```bash
-sudo apt-get update
-sudo apt-get install -y ca-certificates fonts-liberation libasound2t64 libatk-bridge2.0-0 \
-  libatk1.0-0 libatspi2.0-0 libcairo2 libcups2 libcurl4 libdbus-1-3 libexpat1 libgbm1 \
-  libglib2.0-0 libgtk-3-0 libnspr4 libnss3 libpango-1.0-0 libudev1 libvulkan1 libx11-6 libxcb1 \
-  libxcomposite1 libxdamage1 libxext6 libxfixes3 libxkbcommon0 libxrandr2 wget xdg-utils
-```
-
-Rocky/RHEL:
-
-```bash
-sudo dnf install -y alsa-lib at-spi2-atk at-spi2-core atk ca-certificates cairo cups-libs \
-  dbus-libs expat glib2 gtk3 libX11 libXcomposite libXdamage libXext libXfixes libXrandr \
-  libgcc liberation-fonts libxcb libxkbcommon mesa-libgbm nspr nss nss-util pango systemd-libs \
-  vulkan-loader wget xdg-utils
-```
-
-Use the existing compiler if it supports C++20 (`c++ -std=c++20 -x c++ -fsyntax-only /dev/null` succeeds). If gcc is missing or too old for C++20, or CUDA is missing, load them from the system (on HPC, for example with `module load`). If the system has no C compiler or CUDA, or you do not want to use them, `conda install -c conda-forge cuda-nvcc` installs both into the environment; reactivate the environment afterwards. On HPC, ask the administrator for any missing Chrome libraries.
+Use the existing compiler if it supports C++20 (`c++ -std=c++20 -x c++ -fsyntax-only /dev/null` succeeds). If gcc is missing or too old for C++20, or CUDA is missing, load them from the system (on HPC, for example with `module load`). If the system has no C compiler or CUDA, or you do not want to use them, `conda install -c conda-forge cuda-nvcc` installs both into the environment; reactivate the environment afterwards.
 
 If a compiler or CUDA is missing, or the compiler is too old for C++20, `mlmm` stops and prints these two options.
 
@@ -106,14 +82,13 @@ If you prefer to build the environment piece by piece:
 
     Step 2 installs PyTorch built for CUDA 13.0 (`cuda130`). If the `CUDA Version` of `nvidia-smi` is below 13.0, write `"pytorch=2.13.0=cuda129*"` in step 2 instead. Check GPU access in step 8.
 
-5. **Install `mlmm-toolkit` itself and Chrome for visualization**
+5. **Install `mlmm-toolkit` itself**
 
     ```bash
     pip install mlmm-toolkit
-    plotly_get_chrome -y
     ```
 
-    The libraries Chrome needs are system packages: see {ref}`System prerequisites <system-prerequisites>`.
+    The compilers are system packages: see {ref}`System prerequisites <system-prerequisites>`.
 
     The `hessian_ff` kernels are built automatically on first use. If the build fails, see {ref}`hessian_ff build / import <hessian_ff-build--import>` for a manual rebuild.
 

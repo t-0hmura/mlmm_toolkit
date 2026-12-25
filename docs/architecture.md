@@ -93,7 +93,7 @@ mlmm_toolkit/ [GH: t-0hmura/mlmm_toolkit]
 │ │
 │ ├── io/ # === L4b Infra (I/O) ===
 │ │ ├── summary.py summary.log writer
-│ │ ├── energy_diagram.py Plotly diagram
+│ │ ├── energy_diagram.py energy diagram
 │ │ ├── trj2fig.py trajectory → PNG / HTML / SVG / PDF
 │ │ ├── pdb_fix.py altloc resolution
 │ │ ├── pdb_indexing.py parm7 atom indexing (CHEMISTRY-RULE:9)
@@ -107,7 +107,7 @@ mlmm_toolkit/ [GH: t-0hmura/mlmm_toolkit]
 │   ├── logging.py -v/--verbose LEVEL (0–3) logging wiring
 │   ├── calc_eval.py per-stage calc evaluation
 │   ├── output.py / result_commit.py output/result commit helpers
-│   ├── prerequisites.py guidance for a missing compiler or Chrome library
+│   ├── prerequisites.py guidance for a missing compiler
 │   ├── compile_policy.py --compile resolution for UMA and ORB
 │   ├── pes_composition.py energy-component composition
 │   └── residue_data.py residue tables
@@ -247,7 +247,7 @@ implementation changes currently touch `mlmm_calc.py` and the dispatcher.
 | concern | file |
 |---|---|
 | `summary.log` writer | `mlmm/io/summary.py` |
-| Plotly energy diagram | `mlmm/io/energy_diagram.py` |
+| Energy diagram | `mlmm/io/energy_diagram.py` |
 | Trajectory → PNG / HTML / SVG / PDF | `mlmm/io/trj2fig.py` |
 | PDB altloc resolution | `mlmm/io/pdb_fix.py` |
 | parm7 atom indexing (CHEMISTRY-RULE:9) | `mlmm/io/pdb_indexing.py` |
@@ -265,7 +265,7 @@ implementation changes currently touch `mlmm_calc.py` and the dispatcher.
 | `-v/--verbose LEVEL` (0–3) logging wiring | `mlmm/core/logging.py` |
 | Per-stage calc evaluation | `mlmm/core/calc_eval.py` |
 | Output/result commit helpers | `mlmm/core/output.py`, `mlmm/core/result_commit.py` |
-| Guidance for a missing compiler or Chrome library | `mlmm/core/prerequisites.py` |
+| Guidance for a missing compiler | `mlmm/core/prerequisites.py` |
 | `--compile` resolution for UMA and ORB | `mlmm/core/compile_policy.py` |
 | Energy-component composition | `mlmm/core/pes_composition.py` |
 | Residue tables | `mlmm/core/residue_data.py` |

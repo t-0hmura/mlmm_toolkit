@@ -33,7 +33,7 @@ result_all/
    └─ path_opt/                  # MEP search and hei_seg_NN.* (path_search/ with --refine-path)
 ```
 
-Report `segments/seg_NN/reactant.*`, `ts.*`, and `product.*`. They follow the input format: `.pdb` for PDB and mmCIF input, with a `.cif` that keeps the original identifiers for mmCIF input and for PDB input too large for the PDB columns, and `.xyz` for XYZ input. TS-only mode has no MEP files and no `_work/path_opt/`; R, TS, and P go to `segments/seg_01/`.
+Report `segments/seg_NN/seg_NN_reactant.*`, `seg_NN_ts.*`, and `seg_NN_product.*`. They follow the input format: `.pdb` for PDB and mmCIF input, with a `.cif` that keeps the original identifiers for mmCIF input and for PDB input too large for the PDB columns, and `.xyz` for XYZ input. TS-only mode has no MEP files and no `_work/path_opt/`; R, TS, and P go to `segments/seg_01/`.
 
 ## ML-region files
 
@@ -63,7 +63,7 @@ Segments:
 - `n_segments` counts the MEP segments and `n_segments_reactive` those with kind `seg`. Check the chemistry before treating a segment as an elementary step.
 - Each `segments[]` record has `index`, `tag`, `kind` (`seg`, `kink` for a conformational interval without a covalent bond change, `bridge` for a short connecting path, or `tsopt` in TS-only mode), `converged`, `barrier_kcal` (`null` for a kink), `delta_kcal`, and `bond_changes`. It holds no structures and no stage records: the structures are files under `segments/seg_NN/`, and the stage results are in `post_segments[]`.
 - Each `post_segments[]` record covers one post-processed segment: `tag` and `post_dir`; `tsopt`, with `n_imaginary_modes`, `imaginary_frequencies_cm`, `optimization_status`, and `n_opt_cycles` against `max_cycles`; `irc`, the stop diagnostics of each direction, and `irc_plot` and `irc_traj`; `endpoint_assignment`, how the IRC ends were named R and P; `endpoint_opt`, with `optimization_status`, `n_opt_cycles`, `max_cycles`, and any `stop_reason` for `reactant` and `product`; `thermo_symmetry`, the point group and symmetry number of R, TS, and P when found; and `mep_barrier_kcal` and `mep_delta_kcal`, the MEP values of the segment.
-- In Endpoint and Scan-list modes, `endpoint_opt.connectivity_validated` (with `endpoint_opt.connectivity.match_matrix`) tells whether the optimized R and P kept the bond topology of the MEP ends. `scientific_status` `success` does not check this, and `bond_changes` ([Bond changes](#bond-changes)) cannot show what the TS connects. When `false`, run `bond-summary` between the MEP end and `segments/seg_NN/reactant.*` or `product.*`, and read which bonds differ. The MEP ends that the check compares are the first and last frames of `_work/path_opt/mep_seg_NN.pdb` (`_work/path_search/mep_seg_NN.pdb` with `--refine-path`). If only H atoms moved, report the TS as the same reaction seen from another protonation state, and name that state.
+- In Endpoint and Scan-list modes, `endpoint_opt.connectivity_validated` (with `endpoint_opt.connectivity.match_matrix`) tells whether the optimized R and P kept the bond topology of the MEP ends. `scientific_status` `success` does not check this, and `bond_changes` ([Bond changes](#bond-changes)) cannot show what the TS connects. When `false`, run `bond-summary` between the MEP end and `segments/seg_NN/seg_NN_reactant.*` or `seg_NN_product.*`, and read which bonds differ. The MEP ends that the check compares are the first and last frames of `_work/path_opt/mep_seg_NN.pdb` (`_work/path_search/mep_seg_NN.pdb` with `--refine-path`). If only H atoms moved, report the TS as the same reaction seen from another protonation state, and name that state.
 - `mlip`, `gibbs_mlip`, `dft`, `dft_mlmm`, and `gibbs_dft_mlip` in `post_segments[]` give R, TS, and P at one level each, with `energies_kcal`, `barrier_kcal`, `delta_kcal`, and a `structures` map keyed R/TS/P: ML/MM energies (`--tsopt`), ML/MM Gibbs energies (`--thermo`), DFT energies of the ML region and ML(DFT)/MM energies (`--dft`), and DFT//ML/MM Gibbs energies (`--dft` with `--thermo`).
 
 Barriers:
@@ -154,7 +154,7 @@ Bond broken (2):
 ```
 
 - An empty list prints as `Bond formed: None` or `Bond broken: None`. A segment with no change gives `(no covalent changes detected)`, a bridge segment gives `""`, and a failed analysis gives `(bond-change analysis unavailable)`.
-- In Endpoint and Scan-list modes the changes are between the first and last images of the MEP segment; in TS-only mode they are between the optimized R and P. Outside TS-only mode, compare the optimized `reactant.*` and `product.*` with the intended R and P yourself.
+- In Endpoint and Scan-list modes the changes are between the first and last images of the MEP segment; in TS-only mode they are between the optimized R and P. Outside TS-only mode, compare the optimized `seg_NN_reactant.*` and `seg_NN_product.*` with the intended R and P yourself.
 - A pair counts as bonded within 1.20 times the sum of the covalent radii, less a 5% margin.
 - One elementary step usually has 1 to 4 entries in all. More than 8 in one segment suggests that the segmentation failed; inspect the geometries before trusting the barrier.
 - The `result.json` of the `irc` command uses another shape, an object `{formed: [...], broken: [...]}` from the first to the last frame; do not confuse the two.

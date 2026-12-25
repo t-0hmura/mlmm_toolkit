@@ -121,7 +121,7 @@ Read the outcome in three places:
 * **`summary.json`**: `scientific_status` is `success` when every requested stage converged, otherwise `partial` or `failed` with the reasons in `scientific_status_reasons`. n_imag of each TS is `post_segments[].tsopt.n_imaginary_modes`. The status fields are described in [Execution and requested-stage completion](json-output.md#execution-and-requested-stage-completion).
   * **Barriers**: with `--tsopt`, the barrier of each segment is `post_segments[].mlip.barrier_kcal`, the ML/MM energy of the optimized TS minus R. With `--thermo` and `--dft`, the barriers of the other methods are in the same form under `gibbs_mlip`, `dft` (ML region only), `dft_mlmm` (ML(DFT)/MM), and `gibbs_dft_mlip`. `segments[].barrier_kcal` is the local peak energy minus its nearest preceding basin energy on the MEP before TS optimization; in TS-only mode it is TS − R.
 
-Whether the endpoints are the intended R and P is for you to check: compare the bond changes in section [2] of `summary.log` and the structures `segments/seg_NN/reactant.*` and `product.*` with the R and P you intended. If n_imag is not 1 or the IRC ends are not the intended ones, see {ref}`When the TS search fails <ts-search-fails>`.
+Whether the endpoints are the intended R and P is for you to check: compare the bond changes in section [2] of `summary.log` and the structures `segments/seg_NN/seg_NN_reactant.*` and `seg_NN_product.*` with the R and P you intended. If n_imag is not 1 or the IRC ends are not the intended ones, see {ref}`When the TS search fails <ts-search-fails>`.
 
 If the MEP between two inputs has no internal local peak, `all` builds no segment for that pair (no barrier, no TS optimization), prints "HEI is at an endpoint", and the result is `partial` or `failed` with reason `endpoint_hei`. Check the inputs or add an intermediate.
 
@@ -163,7 +163,7 @@ result_all/
    └─ path_opt/                 # MEP search and hei_seg_NN.* (path_search/ with --refine-path)
 ```
 
-* **Structures to report**: use `segments/seg_NN/reactant.*`, `ts.*`, and `product.*`. The subdirectories of `seg_NN/` hold the files of each stage.
+* **Structures to report**: use `segments/seg_NN/seg_NN_reactant.*`, `seg_NN_ts.*`, and `seg_NN_product.*`. The subdirectories of `seg_NN/` hold the files of each stage.
 * **`.cif` files**: for {ref}`mmCIF input <mmcif-input>` and for PDB input too large for the PDB columns, `all` also writes `.cif` files that keep the original identifiers.
 * **TS-only mode**: there is no MEP search, so the MEP files and `_work/path_opt/` are absent; R, TS, and P go to `segments/seg_01/`.
 
