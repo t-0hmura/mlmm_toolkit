@@ -479,15 +479,16 @@ from mlmm.core.flatten_line_search import extend_along_mode as _extend_along_mod
 
 
 def _set_cartesian_flatten_coords(geom, cart_coords: np.ndarray) -> None:
-    """Install a Cartesian trial while accepting an internal-basis rebuild."""
+    """Install Cartesian coordinates while accepting an internal-basis rebuild."""
 
     try:
         geom.cart_coords = np.asarray(cart_coords, dtype=float).reshape(-1)
     except RebuiltInternalsException:
         # Geometry has already installed the Cartesian coordinates and rebuilt
         # its primitive set before signalling this control-flow exception.
-        # Flatten probes evaluate directly through the active calculator, so a
-        # state clear is sufficient; no optimizer reset is involved here.
+        # Flatten probes evaluate directly through the active calculator, and the
+        # MM relaxation before the first macro step precedes the macro optimizer,
+        # so a state clear is sufficient; no optimizer reset is involved here.
         geom.clear()
 
 
@@ -857,7 +858,7 @@ def _run_microiter_opt(
                     raise
         _micro_steps = max(int(_micro_opt.cur_cycle) + 1, 1)
         if macro_coord_type != "cart":
-            geometry.coords3d = micro_geom.coords3d.flatten()
+            _set_cartesian_flatten_coords(geometry, micro_geom.coords3d)
             micro_geom.set_calculator(None)
             del micro_geom
         outcome = OptimizerOutcome.from_optimizer(_micro_opt, max_cycles=micro_max_cycles)

@@ -8,6 +8,7 @@ import numpy as np
 import pytest
 
 from pysisyphus.cos.ChainOfStates import ChainOfStates
+from pysisyphus.cos.GrowingString import GrowingString
 from pysisyphus.Geometry import Geometry
 from pysisyphus.intcoords.exceptions import RebuiltInternalsException
 from pysisyphus.optimizers.LBFGS import LBFGS
@@ -293,3 +294,35 @@ def test_reaction_mode_uses_the_macro_coordinates_after_microiteration(tmp_path)
         optimizer._reference_mode_for_eigenspace(np.eye(3))
     optimizer.macro_jacobian = jacobian
     assert np.allclose(optimizer._reference_mode_for_eigenspace(np.eye(3)), before)
+
+
+def test_images_of_a_path_share_coordinates_that_describe_a_bond_change(tmp_path):
+    """H moves from one O to the other; each end structure has only its own O-H bond."""
+    atoms = ["O", "C", "O", "H", "H"]
+    heavy = [[-2.1, 0.0, 0.0], [0.0, 1.3, 0.0], [2.1, 0.0, 0.0]]
+    ends = [Geometry(atoms, np.ravel(heavy + [[x, -0.8, 0.3], [0.0, 3.4, 0.2]]).astype(float), coord_type="dlc")
+            for x in (-0.6, 0.6)]
+    sets = [set(end.internal.typed_prims) for end in ends]
+    assert sets[0] != sets[1]
+    for end in ends:
+        end.set_calculator(Potential(_spring_energy([(0, 1, 2.5, 0.1)])))
+    string = GrowingString(ends, lambda: Potential(_spring_energy([(0, 1, 2.5, 0.1)])), max_nodes=3)
+    assert len({tuple(image.internal.typed_prims) for image in string.images}) == 1
+    assert set(string.images[0].internal.typed_prims) >= sets[0] | sets[1]
+    for image in string.images:
+        assert np.linalg.matrix_rank(image.internal.B, tol=1e-3) == 3 * len(atoms) - 6
+
+
+@pytest.mark.parametrize("module", ["opt", "tsopt"])
+def test_relaxed_mm_coordinates_are_kept_when_the_coordinates_are_rebuilt(module):
+    """The MM relaxation before the first macro step can turn a group by 120 degrees."""
+    from importlib import import_module
+
+    geometry = _movable_pair(coord_type="dlc")
+    turned = geometry.coords3d.copy()
+    turned[1] = [-0.9, 0.9 * math.sqrt(3), 0.0]
+    with pytest.raises(RebuiltInternalsException):
+        _movable_pair(coord_type="dlc").coords3d = turned
+    import_module(f"mlmm.workflows.{module}")._set_cartesian_flatten_coords(geometry, turned)
+    assert np.allclose(geometry.coords3d, turned)
+    assert np.linalg.svd(geometry.internal.B[:, :6], compute_uv=False)[-1] > 0.9

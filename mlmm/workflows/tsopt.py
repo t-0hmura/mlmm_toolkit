@@ -3079,7 +3079,7 @@ def _run_microiter_tsopt(
             _micro_opt.run()
         _micro_steps = max(int(_micro_opt.cur_cycle) + 1, 1)
         if macro_coord_type != "cart":
-            geometry.coords3d = micro_geom.coords3d.flatten()
+            _set_cartesian_flatten_coords(geometry, micro_geom.coords3d)
             micro_geom.set_calculator(None)
             del micro_geom
         outcome = OptimizerOutcome.from_optimizer(_micro_opt, max_cycles=micro_max_cycles)

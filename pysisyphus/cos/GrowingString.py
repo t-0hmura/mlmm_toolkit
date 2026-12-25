@@ -7,6 +7,7 @@ from pysisyphus.intcoords.exceptions import (
     DifferentPrimitivesException,
     RebuiltInternalsException,
 )
+from pysisyphus.intcoords.helpers import form_coordinate_union
 from pysisyphus.cos.ChainOfStates import ChainOfStates, _safe_normalize
 from pysisyphus.cos.GrowingChainOfStates import GrowingChainOfStates
 
@@ -48,6 +49,14 @@ class GrowingString(GrowingChainOfStates):
         if len(images) > 2:
             images = [images[0], images[-1]]
             print("More than 2 images given. Will only use first and last image!")
+        # End structures with other bonds have other primitives. All images need one
+        # set, and it has to describe the atoms that move between the bonds.
+        if images[0].coord_type == "dlc" and (
+            images[0].internal.typed_prims != images[1].internal.typed_prims
+        ):
+            typed_prims = form_coordinate_union(*images)
+            for image in images:
+                image.reset_coords(typed_prims)
         if climb:
             climb = "one"
         super().__init__(images, calc_getter, climb=climb, **kwargs)
