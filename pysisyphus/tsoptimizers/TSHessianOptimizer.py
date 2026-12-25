@@ -571,8 +571,7 @@ class TSHessianOptimizer(HessianOptimizer):
                     cart_mode[inds] = mode
                     break
 
-        internal = getattr(self.geometry, "internal", None)
-        B = getattr(internal, "B", None) if internal is not None else None
+        B = self._mode_jacobian()
         if cart_mode is not None and B is not None:
             B = np.asarray(B, dtype=float)
             if B.ndim == 2 and B.shape == (n_eig, full_size):
@@ -716,14 +715,24 @@ class TSHessianOptimizer(HessianOptimizer):
             return None
         return mode / norm
 
+    def _mode_jacobian(self):
+        """B-matrix from Cartesian to optimizer coordinates; None for Cartesian ones.
+
+        Microiteration stores that of the last macro step in macro_jacobian, because it
+        restores the frozen atoms, and with them other coordinates, afterwards.
+        """
+        jacobian = getattr(self, "macro_jacobian", None)
+        if jacobian is None:
+            jacobian = getattr(getattr(self.geometry, "internal", None), "B", None)
+        return None if jacobian is None else np.asarray(jacobian, dtype=float)
+
     def record_plateau_target_mode(self, freqs_cm, modes, projection_info, *, hessian_size=None):
         """Identify the reaction mode in the workflow's exact terminal PHVA."""
         from pysisyphus.normal_modes import resolved_imaginary_mask
 
         neg_mask = resolved_imaginary_mask(freqs_cm, self.saddle_imaginary_threshold_cm)
         # Terminal PHVA supplies Cartesian modes, even for an internal-coordinate optimizer.
-        internal = self.geometry.internal
-        jacobian = None if internal is None else np.asarray(internal.B)
+        jacobian = self._mode_jacobian()
         if hessian_size is None and self.cur_H is not None:
             hessian_size = int(self.cur_H.shape[0])
         self._last_exact_physical_mode = None
@@ -1687,15 +1696,20 @@ class TSHessianOptimizer(HessianOptimizer):
         quasi-Newton update. Without free rigid motions H itself is returned.
         """
         geometry = self.geometry
-        if geometry.internal or geometry.coord_type not in ("cart", "cartesian"):
+        internal = geometry.internal
+        if internal:
+            # Internal coordinates hold rigid motions only relative to frozen atoms.
+            if not internal.hybrid_for_frozen:
+                return H
+        elif geometry.coord_type not in ("cart", "cartesian"):
             return H
         n_atoms = len(geometry.atoms)
         dofs = np.arange(3 * n_atoms)
-        if self.using_active_dofs:
+        if self.using_active_dofs and not internal:
             dofs = np.asarray(self.active_dof_indices, dtype=int).reshape(-1)
         if (
             dofs.size == 0
-            or dofs.size != H.shape[0]
+            or (dofs.size != H.shape[0] and not internal)
             or np.unique(dofs).size != dofs.size
             or dofs.min() < 0
             or dofs.max() >= 3 * n_atoms
@@ -1712,7 +1726,13 @@ class TSHessianOptimizer(HessianOptimizer):
         )
         if basis.shape[1] == 0:
             return H
-        basis = basis[torch.as_tensor(dofs)]
+        if internal:
+            columns = np.asarray(internal.B).dot(np.asarray(basis))
+            if columns.shape[0] != H.shape[0]:
+                return H
+            basis = torch.from_numpy(np.linalg.qr(columns)[0])
+        else:
+            basis = basis[torch.as_tensor(dofs)]
         if isinstance(H, torch.Tensor):
             return project_hessian_inplace(H.clone(), basis)
         projected = np.array(H, copy=True)

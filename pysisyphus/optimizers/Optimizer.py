@@ -656,20 +656,20 @@ class Optimizer(metaclass=abc.ABCMeta):
     def _movable_cartesian_forces(self):
         """Cartesian forces that the convergence test adds to those in internal
         coordinates when atoms are frozen; None when it does not need them."""
-        geometry = self.geometry
+        geometry = self.geometry.images[0] if self.is_cos else self.geometry
         freeze_atoms = np.asarray(getattr(geometry, "freeze_atoms", ()), dtype=int)
-        if (
-            self.is_cos
-            or getattr(geometry, "internal", None) is None
-            or freeze_atoms.size == 0
-            or len(self.modified_forces) == len(self.forces)
-        ):
+        if getattr(geometry, "internal", None) is None or freeze_atoms.size == 0:
             return None
-        forces = geometry.cart_forces
+        if self.is_cos:
+            forces = self.geometry.perpendicular_cartesian_forces()
+        elif len(self.modified_forces) == len(self.forces):
+            return None
+        else:
+            forces = geometry.cart_forces
         if isinstance(forces, torch.Tensor):
             forces = forces.detach().cpu().numpy()
-        forces = np.asarray(forces, dtype=float).reshape(-1, 3)
-        movable = np.delete(forces, freeze_atoms, axis=0)
+        forces = np.asarray(forces, dtype=float).reshape(-1, len(geometry.atoms), 3)
+        movable = np.delete(forces, freeze_atoms, axis=1)
         return movable if movable.size else None
 
     def check_convergence(
@@ -1055,6 +1055,14 @@ class Optimizer(metaclass=abc.ABCMeta):
             active_forces = self._active_convergence_vector(self.geometry.forces)
             self.final_max_force = float(np.abs(active_forces).max())
             self.final_rms_force = float(np.sqrt(np.mean(np.square(active_forces))))
+            cartesian = None if self.is_cos else self._movable_cartesian_forces()
+            if cartesian is not None:
+                self.final_max_force = max(
+                    self.final_max_force, float(np.abs(cartesian).max())
+                )
+                self.final_rms_force = max(
+                    self.final_rms_force, float(np.sqrt(np.mean(np.square(cartesian))))
+                )
         cart_forces = self.geometry.cart_forces
         max_cart_forces = np.abs(cart_forces).max()
         rms_cart_forces = np.sqrt(np.mean(cart_forces**2))

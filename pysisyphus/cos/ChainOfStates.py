@@ -380,6 +380,13 @@ class ChainOfStates:
         perp_forces = forces - forces.dot(tangent) * tangent
         return perp_forces
 
+    def perpendicular_cartesian_forces(self):
+        """Perpendicular forces of the moving images as Cartesian forces."""
+        return np.array([
+            self.images[i].internal.B.T.dot(self.get_perpendicular_forces(i))
+            for i in self.moving_indices
+        ])
+
     @property
     def gradient(self):
         return -self.forces

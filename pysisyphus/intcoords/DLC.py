@@ -7,6 +7,7 @@ import numpy as np
 import torch
 
 from pysisyphus.intcoords import RedundantCoords
+from pysisyphus.intcoords.exceptions import NeedNewInternalsException
 from pysisyphus.linalg import gram_schmidt
 
 
@@ -60,6 +61,21 @@ class DLC(RedundantCoords):
         """Wilson B-Matrix in the non-redundant subspace."""
         return self.U.T.dot(self.B_prim)
 
+    # The active set is that of the geometry where it was built. After a step the
+    # pseudo-inverse of the primitive B-matrix, projected on it, is no longer the
+    # inverse of the DLC B-matrix.
+    @property
+    def Bt_inv_prim(self):
+        if self.hybrid_for_frozen:
+            return self.U.dot(self.Bt_inv)
+        return super().Bt_inv_prim
+
+    @property
+    def B_inv_prim(self):
+        if self.hybrid_for_frozen:
+            return self.B_inv.dot(self.U.T)
+        return super().B_inv_prim
+
     def project_hessian(self, H):
         """As we already work in the non-redundant subspace we don't have
         to project/shift the hessian as we do it for simple redundant
@@ -92,7 +108,16 @@ class DLC(RedundantCoords):
         """As the transformation is done in primitive internal coordinates
         we convert the DLC back to primitive coordinates."""
         prim_step = (step * self.U).sum(axis=1)
-        return super().transform_int_step(prim_step, *args, **kwargs)
+        cart_step = super().transform_int_step(prim_step, *args, **kwargs)
+        if self.hybrid_for_frozen and not kwargs.get("pure", False):
+            # All singular values are at least 1 where the active set is built.
+            movable = np.delete(
+                self.B.reshape(len(self.B), -1, 3), self.freeze_atoms, axis=1
+            )
+            singular = np.linalg.svd(movable.reshape(len(movable), -1), compute_uv=False)
+            if singular[-1] < 0.1:
+                raise NeedNewInternalsException(self.coords3d)
+        return cart_step
 
     def get_active_set(self, B, inv_thresh=None):
         """See [5] between Eq. (7) and Eq. (8) for advice regarding
@@ -126,7 +151,7 @@ class DLC(RedundantCoords):
         if self.full_set:
             use_inds = np.full_like(eigvals, False, dtype=bool)
             dof = 3 * len(self.atoms) - 6
-            if self.hybrid and self.freeze_atoms_exclude and self.freeze_atoms.size:
+            if self.hybrid_for_frozen:
                 # The movable atoms also move as a whole relative to the frozen ones.
                 dof = 3 * (len(self.atoms) - self.freeze_atoms.size)
             use_inds[-dof:] = True

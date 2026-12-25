@@ -112,7 +112,13 @@ class RedundantCoords:
         self.svd_inv_thresh = svd_inv_thresh
         self.recalc_B = recalc_B
         self.tric = tric
-        self.hybrid = hybrid
+        # Primitives that touch a frozen atom are left out. The Cartesian coordinates of
+        # the movable atoms hold the motion relative to the frozen ones (HDLC, Billeter,
+        # Turner and Thiel 2000, 10.1039/a909486e).
+        self.hybrid_for_frozen = bool(
+            self.freeze_atoms.size and freeze_atoms_exclude and not internals_with_frozen
+        )
+        self.hybrid = hybrid or self.hybrid_for_frozen
         self.hbond_angles = hbond_angles
         self.rm_for_frag = rm_for_frag
 

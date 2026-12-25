@@ -9,8 +9,12 @@ import pytest
 
 from pysisyphus.cos.ChainOfStates import ChainOfStates
 from pysisyphus.Geometry import Geometry
+from pysisyphus.intcoords.exceptions import RebuiltInternalsException
 from pysisyphus.optimizers.LBFGS import LBFGS
 from pysisyphus.optimizers.RFOptimizer import RFOptimizer
+from pysisyphus.tsoptimizers.RSIRFOptimizer import RSIRFOptimizer
+from pysisyphus.tsoptimizers.RSPRFOptimizer import RSPRFOptimizer
+from pysisyphus.tsoptimizers.TRIM import TRIM
 
 WATER = np.array([0.0, 0.0, 0.0, 1.8, 0.0, 0.0, -0.5, 1.7, 0.0])
 
@@ -163,3 +167,129 @@ def test_convergence_test_reads_the_cartesian_forces_with_frozen_atoms(tmp_path)
         assert (forces is not None) is expected
         if expected:
             assert np.allclose(forces, geometry.cart_forces.reshape(-1, 3)[:3])
+
+
+def _movable_pair(**kwargs):
+    """O and H next to the three frozen atoms."""
+    atoms, coords = _FRAGMENTS["two atoms"]
+    X = np.ravel(coords + _ANCHORS).astype(float)
+    return Geometry(atoms + ["Ar"] * 3, X, freeze_atoms=[2, 3, 4], **kwargs)
+
+
+def test_releasing_the_frozen_atoms_restores_the_coordinates():
+    atoms, coords = _FRAGMENTS["planar"]
+    geometry = Geometry(atoms, np.ravel(coords).astype(float), coord_type="dlc", freeze_atoms=[0, 1])
+    assert geometry.coords.size == 6
+    geometry.freeze_atoms = []
+    assert not geometry.internal.hybrid
+    fresh = Geometry(atoms, np.ravel(coords).astype(float), coord_type="dlc")
+    assert np.allclose(geometry.coords, fresh.coords)
+
+
+def test_dlc_hessian_and_step_after_a_rotation():
+    """The active set is kept while a fragment turns by 45 degrees."""
+    geometry = _movable_pair(coord_type="dlc")
+    turned = geometry.coords3d.copy()
+    turned[1] = 1.8 * np.array([math.cos(math.pi / 4), math.sin(math.pi / 4), 0.0])
+    U = geometry.internal.U.copy()
+    geometry.coords3d = turned
+    internal = geometry.internal
+    assert np.array_equal(internal.U, U)
+    rng = np.random.default_rng(1)
+    movable = slice(0, 6)
+    hessian = np.zeros((15, 15))
+    hessian[movable, movable] = (lambda a: a + a.T)(rng.normal(size=(6, 6)))
+    gradient = np.zeros(15)
+    gradient[movable] = rng.normal(size=6)
+    internal_gradient = internal.transform_forces(gradient)
+    transformed = internal.transform_hessian(hessian, internal_gradient)
+    K = internal.get_K_matrix(internal.U @ internal_gradient)
+    jacobian = internal.B
+    assert np.allclose((jacobian.T @ transformed @ jacobian + K)[movable, movable], hessian[movable, movable])
+    step = 1e-6 * rng.normal(size=6)
+    moved = geometry.get_temporary_coords(geometry.coords + step) - geometry.cart_coords
+    assert np.allclose(moved, np.linalg.pinv(jacobian) @ step, atol=1e-10)
+
+
+def test_coordinates_are_rebuilt_before_they_lose_a_direction():
+    geometry = _movable_pair(coord_type="dlc")
+    for degrees in range(5, 181, 5):
+        angle = math.radians(degrees)
+        target = geometry.coords3d.copy()
+        target[1] = 1.8 * np.array([math.cos(angle), math.sin(angle), 0.0])
+        step = geometry.internal.B @ (target.ravel() - geometry.cart_coords)
+        try:
+            geometry.coords = geometry.coords + step
+        except RebuiltInternalsException:
+            pass
+        else:
+            geometry.coords3d = target
+        assert np.linalg.svd(geometry.internal.B[:, :6], compute_uv=False)[-1] > 0.05
+
+
+@pytest.mark.parametrize("coord_type", ["cart", "dlc", "redund", "tric"])
+@pytest.mark.parametrize("optimizer_class", [RSPRFOptimizer, RSIRFOptimizer, TRIM])
+def test_ts_search_does_not_follow_the_rotation_that_two_frozen_atoms_leave(tmp_path, coord_type, optimizer_class):
+    """Double well along the O-C axis; the rotation of H about that axis starts with the lower curvature."""
+    def energy(x):
+        A, C, H = x.reshape(3, 3)
+        axis = (C - A) / np.linalg.norm(C - A)
+        z = (H - A) @ axis
+        radius = np.linalg.norm(H - A - z * axis)
+        return 0.1 * (radius - 1.92) ** 2 - 0.002 * z**2 + 0.025 * z**4
+
+    start = np.array([0.0, 0.0, 0.0, 0.0, 0.0, 2.7, 1.8, 0.0, 0.02])
+    geometry = Geometry(["O", "C", "H"], start, coord_type=coord_type, freeze_atoms=[0, 1])
+    geometry.set_calculator(Potential(energy))
+    optimizer = optimizer_class(geometry, hessian_init="calc", thresh="gau", trust_radius=0.1, trust_max=0.1,
+                                max_cycles=35, dump=False, out_dir=tmp_path)
+    optimizer.run()
+    x, y, z = geometry.coords3d[2]
+    assert optimizer.is_converged
+    assert np.hypot(x, y) == pytest.approx(1.92, abs=5e-3) and abs(z) < 0.02
+
+
+def test_path_convergence_reads_the_cartesian_forces_with_frozen_atoms(tmp_path):
+    images = []
+    for shift in (-0.4, 0.0, 0.4):
+        image = _movable_pair(coord_type="dlc")
+        coords = image.coords3d.copy()
+        coords[:2, 1] += shift
+        image = Geometry(image.atoms, coords.ravel(), coord_type="dlc", freeze_atoms=[2, 3, 4])
+        image.set_calculator(Potential(_spring_energy([(0, 1, 1.7, 0.2), (0, 2, 5.0, 0.1)])))
+        images.append(image)
+    path = ChainOfStates(images)
+    optimizer = LBFGS(path, out_dir=tmp_path)
+    _ = path.forces
+    perpendicular = path.get_perpendicular_forces(1)
+    expected = (images[1].internal.B.T @ perpendicular).reshape(-1, 3)[:2]
+    forces = optimizer._movable_cartesian_forces()
+    assert forces.shape == (len(path.moving_indices), 2, 3)
+    assert any(np.allclose(block, expected) for block in forces)
+
+
+def test_final_forces_after_the_last_cycle_are_the_tested_ones(tmp_path):
+    geometry = _movable_pair(coord_type="dlc")
+    geometry.set_calculator(Potential(_spring_energy([(0, 1, 1.9, 0.2), (0, 2, 5.5, 0.1), (1, 3, 6.0, 0.1)])))
+    optimizer = LBFGS(geometry, thresh="gau", max_cycles=1, out_dir=tmp_path)
+    optimizer.run()
+    forces = geometry.cart_forces[:6]
+    assert optimizer.final_max_force == pytest.approx(max(np.abs(forces).max(), np.abs(geometry.forces).max()))
+    assert optimizer.final_rms_force >= np.sqrt(np.mean(forces**2)) - 1e-12
+
+
+def test_reaction_mode_uses_the_macro_coordinates_after_microiteration(tmp_path):
+    """Microiteration restores fewer frozen atoms, and so other coordinates, after the last macro step."""
+    reference = np.zeros(15)
+    reference[0] = 1.0
+    atoms, coords = _FRAGMENTS["two atoms"]
+    X = np.ravel(coords + _ANCHORS).astype(float)
+    geometry = Geometry(atoms + ["Ar"] * 3, X, coord_type="dlc", freeze_atoms=[1, 2, 3, 4])
+    optimizer = RSPRFOptimizer(geometry, reference_mode=reference, out_dir=tmp_path)
+    jacobian = np.array(geometry.internal.B)
+    before = optimizer._reference_mode_for_eigenspace(np.eye(3))
+    geometry.freeze_atoms = [2, 3, 4]
+    with pytest.raises(ValueError, match="cannot be mapped"):
+        optimizer._reference_mode_for_eigenspace(np.eye(3))
+    optimizer.macro_jacobian = jacobian
+    assert np.allclose(optimizer._reference_mode_for_eigenspace(np.eye(3)), before)

@@ -352,15 +352,6 @@ class Geometry:
             coord_kwargs["freeze_atoms"] = self.freeze_atoms.copy()
             if getattr(self, "coord_type", "cart") != "cart":
                 coord_kwargs.setdefault("freeze_atoms_exclude", True)
-                if (
-                    coord_kwargs["freeze_atoms_exclude"]
-                    and not coord_kwargs.get("internals_with_frozen", False)
-                ):
-                    # Primitives that touch a frozen atom are left out. The Cartesian
-                    # coordinates of the movable atoms hold the motion relative to the
-                    # frozen ones (HDLC, Billeter, Turner and Thiel 2000,
-                    # 10.1039/a909486e).
-                    coord_kwargs.setdefault("hybrid", True)
         elif "freeze_atoms" in coord_kwargs:
             coord_kwargs["freeze_atoms"] = self.freeze_atoms.copy()
         return coord_kwargs

@@ -3485,6 +3485,11 @@ def _run_microiter_tsopt(
 
         emit(f"[microiter] Total macro steps: {total_macro_steps}", detail=True)
 
+        # The terminal analysis compares modes in the macro coordinates, which
+        # restoring the frozen atoms below replaces.
+        if getattr(geometry, "internal", None) is not None:
+            macro_optimizer.macro_jacobian = np.array(geometry.internal.B)
+
         # Restore the full-constraint calculator for downstream use.
         base_calc = mlmm(**calc_cfg)
         return outcome
