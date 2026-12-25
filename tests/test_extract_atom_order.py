@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+from pathlib import Path
+
 import pytest
 
 from mlmm.workflows.extract import extract_api, load_structure
-from test_selection_rule import ASP_SITE, BACKBONE_SITE, PRO_SITE, _peptide_rows
+from test_selection_rule import ASP_SITE, BACKBONE_SITE, PRO_SITE, _peptide_rows, _write_rows
 
 _LIGAND = [("HETATM", f"C{i}", "LIG", 200, xyz) for i, xyz in enumerate((ASP_SITE, BACKBONE_SITE, PRO_SITE), 1)]
 _COLUMNS = ("group_PDB id type_symbol label_atom_id label_alt_id label_comp_id label_asym_id label_entity_id "
@@ -60,3 +62,31 @@ def test_inputs_with_one_row_order_are_read_in_one_order(tmp_path):
         paths.append(_cif(tmp_path / f"{tag}.cif", rows))
     result = extract_api(paths, "A:1,A:2,A:3", [str(tmp_path / "m.pdb")], radius=0.0, add_linkh=False)
     assert len(result["counts"]) == 2
+
+
+@pytest.mark.parametrize("suffix", ["pdb", "cif"])
+@pytest.mark.parametrize("options", [{"radius": 3.5}, {"selection": "rule"}], ids=["radius", "rule"])
+def test_atoms_listed_after_their_residue_stay_with_it(tmp_path, options, suffix):
+    # Heavy atoms of the peptide, the ligand, then all hydrogens of the peptide.
+    rows = _peptide_rows()
+    heavy, hydrogens = ([row for row in rows if row[1].startswith("H") is flag] for flag in (False, True))
+    write = _cif if suffix == "cif" else lambda path, atoms: str(_write_rows(path, atoms))
+    models = [_model(write(tmp_path / f"{i}.{suffix}", atoms), tmp_path / f"model{i}.pdb", **options)
+              for i, atoms in enumerate((rows + _LIGAND, heavy + _LIGAND + hydrogens))]
+    assert models[0][2] == []
+    assert (sorted(models[1][0]), *models[1][1:]) == (sorted(models[0][0]), *models[0][1:])
+
+
+def test_charge_of_a_file_with_atoms_after_their_residue(tmp_path):
+    # ASP 3 counts once, although its hydrogens follow the other residues.
+    from mlmm.core.utils import prepare_input_structure
+    from mlmm.workflows.all import _derive_charge_from_ligand_charge_when_extract_skipped
+
+    rows = [row for row in _peptide_rows() if row[3] in (2, 3, 4)]
+    heavy, hydrogens = ([row for row in rows if row[1].startswith("H") is flag] for flag in (False, True))
+    for name, atoms in (("plain.cif", rows + _LIGAND), ("last.cif", heavy + _LIGAND + hydrogens)):
+        prepared = prepare_input_structure(Path(_cif(tmp_path / name, atoms)))
+        try:
+            assert _derive_charge_from_ligand_charge_when_extract_skipped(prepared.source_path, "LIG:0") == -1
+        finally:
+            prepared.cleanup()

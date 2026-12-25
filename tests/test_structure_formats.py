@@ -2800,3 +2800,57 @@ def test_prepare_pdb_replaces_invalid_utf8_without_changing_coordinates(tmp_path
         assert [line + "\n" for line in result.splitlines() if line.startswith("ATOM  ")] == [atom]
     assert source.read_bytes() == original
     assert not copy.exists()
+
+
+def _waters_with_one_number(tmp_path, layout):
+    """A ligand O at the origin and three waters numbered 1: 2 Å, 50 Å and 90 Å away."""
+    distances = (2.0, 50.0, 90.0)
+    if layout == "mmcif":
+        source = tmp_path / "waters.cif"
+        _audit_cif(source, [("HETATM", "O", "O1", "LIG", "L", 1, 0, 0, 0, 0)] + [
+            ("HETATM", name[0], name, "HOH", "W", 1, distance, y, 0, 0)
+            for distance in distances for name, y in (("O", 0), ("H1", .9), ("H2", -.9))])
+        return source
+    atoms = {"O only": [["O"]] * 3, "O H1 H2": [["O", "H1", "H2"]] * 3, "mixed": [["O", "H1", "H2"], ["O"], ["O", "H1", "H2"]]}
+    rows = [_audit_pdb_atom(1, " O1 ", "LIG", "A", 200, (0, 0, 0), "O")]
+    for distance, names in zip(distances, atoms[layout]):
+        for name, y in zip(names, (0, .9, -.9)):
+            rows.append(_audit_pdb_atom(len(rows) + 1, f" {name:<3}", "HOH", "W", 1, (distance, y, 0), name[0]))
+        rows.append("TER\n")
+    source = tmp_path / "waters.pdb"
+    source.write_text("".join(rows) + "END\n")
+    return source
+
+
+@pytest.mark.parametrize("options", [{"radius": 2.6}, {"selection": "rule"}], ids=["radius", "rule"])
+@pytest.mark.parametrize("layout", ["O only", "O H1 H2", "mixed", "mmcif"])
+@pytest.mark.parametrize("input_count", [1, 2])
+def test_extract_keeps_waters_with_one_number_apart(tmp_path, layout, options, input_count):
+    from mlmm.workflows.extract import extract_api
+
+    source = _waters_with_one_number(tmp_path, layout)
+    outputs = [tmp_path / f"model{i}.pdb" for i in range(input_count)]
+    extract_api([str(source)] * input_count, "LIG", [str(output) for output in outputs], **options)
+    for output in outputs:
+        waters = [(line[12:16].strip(), float(line[30:38])) for line in output.read_text().splitlines()
+                  if line.startswith(("ATOM  ", "HETATM")) and line[17:20] == "HOH"]
+        names = ["O"] if layout == "O only" else ["O", "H1", "H2"]
+        assert waters == [(name, 2.0) for name in names]
+
+
+def test_waters_with_one_number_keep_the_atom_order_of_the_file(tmp_path):
+    from mlmm.core.utils import prepare_input_structure
+
+    # Chain A appears again after chain B.
+    source = tmp_path / "chains.pdb"
+    source.write_text("".join([
+        _audit_pdb_atom(1, " N  ", "ALA", "A", 1, (1, 0, 0), "N", record="ATOM"),
+        _audit_pdb_atom(2, " N  ", "GLY", "B", 1, (2, 0, 0), "N", record="ATOM"),
+        *(_audit_pdb_atom(i, " O  ", "HOH", "A", 101, (i, 0, 0), "O") for i in (3, 4, 5)),
+    ]) + "END\n")
+    prepared = prepare_input_structure(source)
+    try:
+        assert [float(line[30:38]) for line in prepared.geom_path.read_text().splitlines()
+                if line.startswith(("ATOM  ", "HETATM"))] == [1.0, 2.0, 3.0, 4.0, 5.0]
+    finally:
+        prepared.cleanup()

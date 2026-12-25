@@ -731,14 +731,11 @@ def pdb_requires_normalization(
         if "No ATOM/HETATM records" in str(exc):
             return False
         raise
-    residue_keys = set()
-    seen_residues = set()
-    for key, residue in groupby(records, key=lambda record: record.residue_key):
-        residue_keys.add(key)
-        bio_ids = {_biopython_pdb_residue_id(record) for record in residue}
-        if not seen_residues.isdisjoint(bio_ids):
+    residue_keys = {record.residue_key for record in records}
+    residue_of_id: dict[tuple[str, str, str, str], int] = {}
+    for record, residue in zip(records, _residue_occurrence_indices(records)):
+        if residue_of_id.setdefault(_biopython_pdb_residue_id(record), residue) != residue:
             return True
-        seen_residues.update(bio_ids)
     if preserve_duplicate_names:
         atom_keys = {(record.residue_key, record.atom_name.strip()) for record in records}
         if len(atom_keys) < len(records):
@@ -829,15 +826,45 @@ def restore_pdb_atom_identifiers(
     return "".join(lines)
 
 
+def _water_molecules(block: list[AtomSiteRecord]) -> list[list[AtomSiteRecord]]:
+    """Split consecutive waters that share one residue number, at each repeat of the first atom name.
+
+    Other residues, and waters whose atoms are not listed molecule by molecule, stay one block.
+    """
+    names = [(record.atom_name, record.altloc) for record in block]
+    starts = [index for index, name in enumerate(names) if name == names[0]]
+    pieces = [slice(start, end) for start, end in zip(starts, [*starts[1:], len(block)])]
+    if block[0].resname.upper() not in WATER_RES or any(
+        len(set(names[piece])) < len(names[piece]) for piece in pieces
+    ):
+        return [block]
+    return [block[piece] for piece in pieces]
+
+
 def _residue_occurrence_indices(records: Sequence[AtomSiteRecord]) -> list[int]:
+    """Number the residues in file order and return the number for each record.
+
+    Consecutive waters that share one residue number are separate residues. A later block
+    of a residue that only adds atom names (hydrogens at the end of the file) belongs to it.
+    """
     indices: list[int] = []
-    previous_key: Optional[tuple[str, str, str, str]] = None
-    index = -1
-    for record in records:
-        if record.residue_key != previous_key:
-            index += 1
-            previous_key = record.residue_key
-        indices.append(index)
+    seen: dict[tuple, tuple[int, set[tuple[str, str]]]] = {}
+    count = 0
+    blocks = (
+        block
+        for _, group in groupby(records, key=lambda r: (r.residue_key, r.resname.upper() in WATER_RES))
+        for block in _water_molecules(list(group))
+    )
+    for block in blocks:
+        first = block[0]
+        ident = (first.residue_key, first.group_pdb, first.resname, first.label_asym_id)
+        names = {(record.atom_name, record.altloc) for record in block}
+        index, earlier = seen.get(ident, (count, names))
+        if names & earlier:
+            index, earlier = count, set()
+            count += 1
+        seen[ident] = index, earlier | names
+        indices.extend([index] * len(block))
     return indices
 
 
@@ -948,17 +975,16 @@ def write_internal_pdb(
 
     path = Path(path)
     occurrence_indices = _residue_occurrence_indices(records)
-    residue_count = occurrence_indices[-1] + 1 if occurrence_indices else 0
+    residue_count = max(occurrence_indices, default=-1) + 1
     if residue_count > _MAX_RESIDUES:
         raise ValueError(
             f"Structure has {residue_count} residues; internal PDB bridge supports "
             f"at most {_MAX_RESIDUES:,}."
         )
-    residues = [
-        record
-        for index, (record, occurrence) in enumerate(zip(records, occurrence_indices))
-        if index == 0 or occurrence != occurrence_indices[index - 1]
-    ]
+    residues: list[AtomSiteRecord] = []
+    for record, occurrence in zip(records, occurrence_indices):
+        if occurrence == len(residues):
+            residues.append(record)
     residue_keys = [record.residue_key for record in residues]
     residue_ids = []
     if keep_wrapped_ids and len(set(residue_keys)) < len(residue_keys):
@@ -1062,9 +1088,15 @@ def attach_template_metadata(structure: Any, template: CoordinateTemplate) -> No
             f"Internal PDB atom count ({len(atoms)}) does not match retained template "
             f"({template.natoms}) from {template.source_path}."
         )
-    expected_names = _internal_atom_names(template.records, _residue_occurrence_indices(template.records))
+    residue_indices = _residue_occurrence_indices(template.records)
+    expected_names = _internal_atom_names(template.records, residue_indices)
+    # Bio.PDB lists the atoms residue by residue, also when the file gives some of them
+    # after other residues.
+    order = sorted(range(len(atoms)), key=residue_indices.__getitem__)
+    records = [template.records[index] for index in order]
+    expected_names = [expected_names[index] for index in order]
     for index, (atom, record, expected_name) in enumerate(
-        zip(atoms, template.records, expected_names), start=1
+        zip(atoms, records, expected_names), start=1
     ):
         if atom.get_name().strip() != expected_name:
             raise ValueError(
@@ -1082,7 +1114,7 @@ def attach_template_metadata(structure: Any, template: CoordinateTemplate) -> No
                 f"template at atom {index} from {template.source_path}."
             )
     setattr(structure, "_mlmm_coordinate_template", template)
-    for atom, record in zip(atoms, template.records):
+    for atom, record in zip(atoms, records):
         atom.xtra["mlmm_atom_site"] = record
         residue = atom.get_parent()
         residue.xtra.setdefault("mlmm_auth_chain", record.chain_id)
