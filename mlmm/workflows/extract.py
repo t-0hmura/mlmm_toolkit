@@ -46,6 +46,7 @@ from mlmm.io.structure_formats import (
     template_from_selected_structure,
 )
 from mlmm.workflows.selection import (
+    PEPTIDE_BOND_MAX,
     TIER_NAMES,
     PeptideUnit,
     Unit,
@@ -440,6 +441,44 @@ class _ExtractStructureBuilder(PDB.StructureBuilder.StructureBuilder):
         super().init_atom(name, coord, b_factor, occupancy, altloc, fullname, serial_number, element)
 
 
+def _order_residues_by_sequence(structure: PDB.Structure.Structure) -> None:
+    """Put the polymer residues of an mmCIF input in label_seq_id order when the row order
+    joins fewer peptide bonds.
+
+    The order of atom_site rows has no meaning in mmCIF, while the peptide neighbor of a
+    residue is looked up as the one before or after it.
+    """
+    for chain in structure.get_chains():
+        residues = chain.child_list
+        ranks: Dict[int, Tuple[int, int]] = {}
+        chains: Dict[Tuple[str, str], int] = {}
+        slots: List[int] = []
+        for index, residue in enumerate(residues):
+            site = atom_site_from_biopython_atom(residue.child_list[0])
+            if site is None or not re.fullmatch(r"-?\d+", site.label_seq_id):
+                continue
+            slots.append(index)
+            ranks[id(residue)] = (
+                chains.setdefault((site.chain_id, site.label_asym_id), len(chains)), int(site.label_seq_id),
+            )
+        rows = [residues[index] for index in slots]
+        by_sequence = sorted(rows, key=lambda residue: ranks[id(residue)])
+        if all(a is b for a, b in zip(rows, by_sequence)):
+            continue
+
+        def n_peptide_bonds(order) -> int:
+            return sum(1 for a, b in zip(order, order[1:])
+                       if "C" in a and "N" in b and a["C"] - b["N"] <= PEPTIDE_BOND_MAX)
+
+        # The count keeps the row order of files that repeat or restart label_seq_id along a chain.
+        # Unique numbers win a tie, so that a frame with a broken peptide bond gets the same order.
+        gain = n_peptide_bonds(by_sequence) - n_peptide_bonds(rows)
+        if gain < 0 or (gain == 0 and len(set(ranks.values())) < len(rows)):
+            continue
+        for index, residue in zip(slots, by_sequence):
+            residues[index] = residue
+
+
 def load_structure(path: str, name: str) -> PDB.Structure.Structure:
     """
     Load PDB/mmCIF through the common internal-PDB bridge.
@@ -455,6 +494,8 @@ def load_structure(path: str, name: str) -> PDB.Structure.Structure:
         template = prepared.structure_template or coordinate_template_for(prepared.geom_path)
         if template is not None:
             attach_template_metadata(structure, template)
+            if template.source_format == "mmcif":
+                _order_residues_by_sequence(structure)
         else:
             restore_pdb_terminal_resnames(structure, prepared.geom_path)
     finally:

@@ -1,0 +1,62 @@
+"""``extract`` gives the same model whatever the order of the atom_site rows of an mmCIF file."""
+
+from __future__ import annotations
+
+import pytest
+
+from mlmm.workflows.extract import extract_api, load_structure
+from test_selection_rule import ASP_SITE, BACKBONE_SITE, PRO_SITE, _peptide_rows
+
+_LIGAND = [("HETATM", f"C{i}", "LIG", 200, xyz) for i, xyz in enumerate((ASP_SITE, BACKBONE_SITE, PRO_SITE), 1)]
+_COLUMNS = ("group_PDB id type_symbol label_atom_id label_alt_id label_comp_id label_asym_id label_entity_id "
+            "label_seq_id pdbx_PDB_ins_code Cartn_x Cartn_y Cartn_z auth_seq_id auth_comp_id auth_asym_id "
+            "auth_atom_id").split()
+
+
+def _cif(path, rows):
+    lines = ["data_test\n", "loop_\n", *(f"_atom_site.{column}\n" for column in _COLUMNS)]
+    for i, (record, name, resname, resseq, (x, y, z)) in enumerate(rows, start=1):
+        seq = resseq if record == "ATOM" else "."
+        lines.append(f"{record} {i} {name[0]} {name} . {resname} A 1 {seq} ? {x:.3f} {y:.3f} {z:.3f} "
+                     f"{resseq} {resname} A {name}\n")
+    path.write_text("".join(lines) + "#\n", encoding="utf-8")
+    return str(path)
+
+
+def _model(source, output, **options):
+    result = extract_api([source], "LIG", [str(output)], add_linkh=True, ligand_charge="LIG:0", **options)
+    lines = [line for line in output.read_text(encoding="utf-8").splitlines() if line.startswith(("ATOM", "HETATM"))]
+    atoms = [(line[12:20], line[30:54]) for line in lines]
+    return atoms, result["charge_summary"]["total_charge"], result["uncapped_boundaries"]
+
+
+@pytest.mark.parametrize("options", [{"radius": 3.5}, {"selection": "rule"}], ids=["radius", "rule"])
+def test_residues_out_of_sequence_order_give_the_same_model(tmp_path, options):
+    rows = _peptide_rows()
+    blocks = [[row for row in rows if row[3] == n] for n in range(1, 15)]
+    expected = _model(_cif(tmp_path / "0.cif", rows + _LIGAND), tmp_path / "model0.pdb", **options)
+    assert len(expected[0]) > 30 and expected[2] == []
+    for i, order in enumerate((blocks[::-1], blocks[7:] + blocks[:7], blocks[::2] + blocks[1::2]), start=1):
+        source = _cif(tmp_path / f"{i}.cif", [row for block in order for row in block] + _LIGAND)
+        assert _model(source, tmp_path / f"model{i}.pdb", **options) == expected
+
+
+def test_residues_keep_their_row_order_when_the_numbers_restart(tmp_path):
+    # A tag numbered 901-903 before residue 1, and two chains under one label_asym_id.
+    tagged = [row[:3] + (900 + row[3] if row[3] < 4 else row[3] - 3, row[4]) for row in _peptide_rows()]
+    far = [row[:4] + (tuple(c + 50.0 for c in row[4]),) for row in _peptide_rows()]
+    for name, rows in (("tag", tagged), ("two", _peptide_rows() + far)):
+        structure = load_structure(_cif(tmp_path / f"{name}.cif", rows), name)
+        assert [atom.coord[0] for atom in structure.get_atoms()] == pytest.approx([row[4][0] for row in rows], abs=1e-3)
+
+
+def test_inputs_with_one_row_order_are_read_in_one_order(tmp_path):
+    # Residues 2, 1, 3 in both files; the C-N distance is a peptide bond only in the first.
+    paths = []
+    for tag, shift in (("a", 0.0), ("b", 1.07)):
+        rows = [("ATOM", "N", "ALA", 2, (1.33 + shift, 0.0, 0.0)), ("ATOM", "CA", "ALA", 2, (2.1 + shift, 1.2, 0.0)),
+                ("ATOM", "CA", "ALA", 1, (-0.8, 1.2, 0.0)), ("ATOM", "C", "ALA", 1, (0.0, 0.0, 0.0)),
+                ("ATOM", "CA", "ALA", 3, (9.0, 9.0, 9.0))]
+        paths.append(_cif(tmp_path / f"{tag}.cif", rows))
+    result = extract_api(paths, "A:1,A:2,A:3", [str(tmp_path / "m.pdb")], radius=0.0, add_linkh=False)
+    assert len(result["counts"]) == 2
