@@ -791,11 +791,10 @@ class IRC:
         # the mass-weighted and un-mass-weighted gradients. This takes into account
         # which atoms are actually moving, so it should be a good guess.
         norm_mw_grad = np.linalg.norm(mw_grad)
-        if mw_grad.shape[0] == self._m_sqrt.shape[0]:
-            norm_grad = np.linalg.norm(self.unweight_vec(mw_grad))
-        else:
-            m_sqrt_vec = self._m_sqrt[self._act_dofs]
-            norm_grad = np.linalg.norm(mw_grad * m_sqrt_vec)
+        m_sqrt_vec = self._m_sqrt
+        if mw_grad.shape[0] != m_sqrt_vec.shape[0]:
+            m_sqrt_vec = m_sqrt_vec[self._act_dofs]
+        norm_grad = np.linalg.norm(mw_grad * m_sqrt_vec)
 
         if not np.isfinite(norm_mw_grad) or norm_mw_grad == 0.0:
             conv_fact = min_fact
@@ -808,7 +807,12 @@ class IRC:
                 if conv_fact > max_fact:
                     self.log(f"Clamping conversion factor {conv_fact:.4f} -> {max_fact:.1f}.")
                     conv_fact = max_fact
-            conv_fact = max(min_fact, conv_fact)
+            # A straight path of unweighted length Δs is this many times longer
+            # in mass-weighted coordinates. For moving atoms of similar mass
+            # conv_fact is no larger, so max_steps would only just cover a
+            # straight path. Keep the factor of two of [3] for curved ones.
+            length_ratio = norm_mw_grad / np.linalg.norm(mw_grad / m_sqrt_vec)
+            conv_fact = max(min_fact, conv_fact, 2.0 * length_ratio)
         self.log(f"Un-weighted / mass-weighted conversion factor {conv_fact:.4f}")
         return conv_fact
 

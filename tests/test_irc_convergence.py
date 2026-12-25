@@ -159,3 +159,86 @@ def test_three_atom_path_keeps_its_end(tmp_path, atoms, frames, drop) -> None:
     assert branch.converged
     assert branch.frames == frames
     assert branch.drop == pytest.approx(drop, abs=0.01)
+
+
+# ---- predictor length ----
+
+
+def _conv_fact(mw_gradient, masses):
+    irc = IRC.__new__(IRC)
+    irc.log = lambda *_: None
+    irc._m_sqrt = np.sqrt(np.repeat(np.asarray(masses, dtype=float), 3))
+    irc._act_dofs = np.arange(len(irc._m_sqrt))
+    return irc.get_conv_fact(np.asarray(mw_gradient, dtype=float))
+
+
+def test_predictor_microsteps_cover_twice_the_step_for_equal_masses() -> None:
+    mw_gradient = [0.3, -0.1, 0.2, 0.0, 0.4, -0.5]
+    assert _conv_fact(mw_gradient, [16.0, 16.0]) == pytest.approx(2 * 4.0)
+
+
+def test_predictor_microsteps_keep_their_size_when_they_already_suffice() -> None:
+    # Mostly hydrogen motion: the former factor |g|/|g_mw| is the larger one.
+    mw_gradient, masses = [1.0, 0, 0, 1.0, 0, 0], [1.0, 100.0]
+    former = np.linalg.norm([1.0, 10.0]) / np.linalg.norm([1.0, 1.0])
+    assert _conv_fact(mw_gradient, masses) == pytest.approx(former)
+    # The lower bound of two.
+    assert _conv_fact([1.0, 0, 0, 0, 0, 0], masses) == pytest.approx(2.0)
+
+
+@pytest.mark.parametrize(
+    "atoms, drop",
+    [
+        ("CCC", -30.69),  # equal masses
+        ("HCO", -31.07),  # the predicted path bends within a step
+    ],
+)
+def test_predictor_does_not_end_a_falling_branch(tmp_path, atoms, drop) -> None:
+    irc = _run(tmp_path, atoms)
+    branch = _downhill(irc)
+    assert branch.converged
+    assert branch.stop_reason == ""
+    assert branch.drop == pytest.approx(drop, abs=0.05)
+
+
+def test_predictor_follows_a_flat_valley_for_equal_masses(tmp_path) -> None:
+    branch = _valley(_run(tmp_path, "CCC"))
+    assert branch.drop < -0.55
+    assert np.abs(branch.gradient).max() <= 3.0e-3
+
+
+class _DoubleWell:
+    """One atom with a saddle point at x = 0 and minima of -0.25 at x = -1 and 1."""
+
+    analytical_2d = True
+
+    def get_forces(self, atoms, coords):
+        x, y, z = coords
+        bend = y - 0.2 * x**2
+        energy = -0.5 * x**2 + 0.25 * x**4 + 0.5 * bend**2 + z**2
+        return {"energy": energy, "forces": np.array([x - x**3 + 0.4 * x * bend, -bend, -2 * z])}
+
+    get_energy = get_forces
+
+    def get_hessian(self, atoms, coords):
+        x, y, _ = coords
+        xx = -1 + 3 * x**2 - 0.4 * (y - 0.2 * x**2) + (0.4 * x) ** 2
+        hessian = torch.tensor([[xx, -0.4 * x, 0], [-0.4 * x, 1, 0], [0, 0, 2]], dtype=torch.float64)
+        return {**self.get_forces(atoms, coords), "hessian": hessian}
+
+
+@pytest.mark.parametrize("rms_grad_thresh", [1.0e-3, 0.0])
+def test_short_predictor_ends_the_branch_at_the_minimum(tmp_path, rms_grad_thresh) -> None:
+    """A quadratic model that ends within the step is no stop on the slope."""
+    geometry = Geometry(("O",), np.zeros(3), coord_type="cart")
+    geometry.set_calculator(_DoubleWell())
+    irc = EulerPC(
+        geometry, out_dir=tmp_path, displ="length", never_stop=True, rms_grad_thresh=rms_grad_thresh
+    )
+    irc.run()
+    for direction in ("forward", "backward"):
+        branch = _branch(irc, direction)
+        assert branch.drop / KCAL == pytest.approx(-0.25, abs=1e-6)
+        assert branch.stop_reason.startswith("Predictor integration exhausted")
+        assert branch.frames < 20
+        assert not branch.converged

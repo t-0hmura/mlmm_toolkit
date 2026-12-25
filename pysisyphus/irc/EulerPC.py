@@ -253,6 +253,14 @@ class EulerPC(IRC):
                         f"did not succeed.\n{self.loose_cycles - self.cur_cycle - 1} loose "
                         "cycles remaining."
                     )
+                elif (
+                    abs(energy - self.energy) > self.energy_thresh
+                    and not self._gradient_below_thresh(self.active_rms_gradient())
+                ):
+                    # The local quadratic model ends within the step, but the
+                    # surface is not flat here. The corrector uses the energy
+                    # and gradient of this point and integrates the full step.
+                    self.log("Gradient above the thresholds; continuing with the corrector.")
                 else:
                     self.integration_stop_requested = True
                     self.integration_stop_reason = (
