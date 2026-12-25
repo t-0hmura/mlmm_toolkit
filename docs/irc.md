@@ -70,7 +70,7 @@ mlmm irc -i ts.pdb --parm7 real.parm7 --model-pdb ml_region.pdb \
 
 1. **Building the ML/MM system**: `irc` reads the TS structure from `-i`, the Amber topology from `--parm7`, and the {ref}`ML region <mlmm-options>` from `--model-pdb`. `-q` and `-m` are the charge and the spin multiplicity of the ML region.
 2. **Starting direction**: `irc` computes the Hessian at the TS (or reads it with `--read-hess`), removes rigid motions as [`freq`](freq.md#rigid-modes-with-frozen-boundaries) does, and takes the eigenvector `--root` (default `0`, the lowest eigenvalue) as the reaction mode. If that mode is not imaginary, the run stops with an error.
-3. **EulerPC integration**: each branch (forward, then backward) starts from the TS. Every step is an Euler predictor along the mass-weighted steepest-descent direction, with the gradient estimated from a second-order Taylor expansion with the current Hessian (Bofill update), followed by a modified Bulirsch–Stoer corrector on a DWI (distance-weighted interpolation) surface. A branch stops when the RMS gradient falls below 1 × 10⁻³ hartree/bohr after leaving the TS region, when the energy rises, when the energy changes by 1 × 10⁻⁶ hartree or less in one step, or at `--max-cycles` (default 125 steps per branch).
+3. **EulerPC integration**: each branch (forward, then backward) starts from the TS. Every step is an Euler predictor along the mass-weighted steepest-descent direction, with the gradient estimated from a second-order Taylor expansion with the current Hessian (Bofill update), followed by a modified Bulirsch–Stoer corrector on a DWI (distance-weighted interpolation) surface. A branch stops when, after leaving the TS region, the RMS gradient falls below 1 × 10⁻³ hartree/bohr and the largest gradient component below 3 × 10⁻³ hartree/bohr, when the energy rises, when the energy changes by 1 × 10⁻⁶ hartree or less in one step, or at `--max-cycles` (default 125 steps per branch).
 4. **Writing the path**: `irc` writes each branch, the whole path through the TS, and the end structures. For PDB/mmCIF input or with `--ref-pdb`, the trajectories and the two endpoint candidates are also converted to PDB.
 
 ---
@@ -82,7 +82,7 @@ Even if the IRC does not converge, the result is usable when the endpoints, opti
 | What to check | Where to look |
 | --- | --- |
 | The start was a TS | The console line `Transition vector is mode 0 with wavenumber … cm⁻¹.` shows a negative wavenumber |
-| How each branch stopped | `forward_integration_converged` / `backward_integration_converged` in `result.json`: `true` when the RMS gradient fell below the threshold, `false` for an energy stop or the cycle limit |
+| How each branch stopped | `forward_integration_converged` / `backward_integration_converged` in `result.json`: `true` when the gradient fell below both thresholds, `false` for an energy stop or the cycle limit |
 | Bonds that change along the path | `bond_changes` in `result.json` (`formed` and `broken`, from `finished_first` to `finished_last`) |
 | Which end is R and which is P | Optimize `forward_first.xyz` and `backward_last.xyz` with [`opt`](opt.md) and compare them with the intended R and P. The forward / backward label does not decide it |
 

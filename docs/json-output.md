@@ -231,7 +231,7 @@ IRC reports `execution_status` and `scientific_status` and keeps the stop reason
 | `energy_last_hartree` | float | Energy of the last frame of the stitched path |
 | `endpoint_energy_orientation` | string | `"finished_first_to_finished_last"` |
 | `forward_requested` / `backward_requested` | bool | Whether each direction was requested |
-| `forward_integration_converged` / `backward_integration_converged` | bool\|null | Whether the direction stopped because the RMS-gradient stationarity criterion was met; diagnostic only, and always `false` under `--never-stop`, which bypasses that criterion. Combine it with `*_downhill_departure_valid` to check that the branch both left the TS downhill and met that criterion. |
+| `forward_integration_converged` / `backward_integration_converged` | bool\|null | Whether the direction stopped because the gradient stationarity criterion was met; diagnostic only, and always `false` under `--never-stop`, which bypasses that criterion. Combine it with `*_downhill_departure_valid` to check that the branch both left the TS downhill and met that criterion. |
 | `forward_downhill_departure_valid` / `backward_downhill_departure_valid` | bool\|null | Whether the branch established a downhill departure from the TS |
 | `forward_integration_stop_reason` / `backward_integration_stop_reason` | string\|null | Non-empty only for a numerical propagation failure |
 | `never_stop` | bool | Whether `--never-stop` (bypass of the physical endpoint stops) was enabled |

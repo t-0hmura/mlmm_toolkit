@@ -114,16 +114,16 @@ def add_irc_pos_def_option() -> Callable[[Callable], Callable]:
     """Attach `--irc-pos-def/--no-irc-pos-def`.
 
     When enabled, IRC convergence additionally requires `eigvalsh(mw_hessian)[0] > 0`
-    on top of rms(grad) <= threshold. Blocks the "shoulder" false-convergence
+    on top of the gradient thresholds. Blocks the "shoulder" false-convergence
     where the IRC walker calls success on a downhill descent before reaching
-    the local minimum. Default ``None`` falls through to the rms-only criterion.
+    the local minimum. Default ``None`` falls through to the gradient-only criterion.
     """
     def decorator(func: Callable) -> Callable:
         return click.option(
             "--irc-pos-def/--no-irc-pos-def",
             "irc_pos_def",
             default=None,
-            show_default="no-irc-pos-def (rms-only criterion)",
+            show_default="no-irc-pos-def (gradient-only criterion)",
             help="Require pos-def Hessian at IRC convergence (blocks shoulder false-convergence).",
         )(func)
     return decorator

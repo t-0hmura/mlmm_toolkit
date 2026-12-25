@@ -70,7 +70,7 @@ mlmm irc -i ts.pdb --parm7 real.parm7 --model-pdb ml_region.pdb \
 
 1. **ML/MM の系の組み立て**: `-i` から TS の構造を、`--parm7` から Amber のトポロジーを、`--model-pdb` から {ref}`ML 領域 <ja-mlmm-options>` を読みます。`-q` と `-m` は ML 領域の電荷とスピン多重度です。
 2. **出発の方向**: TS で Hessian を計算するか `--read-hess` のファイルから読み、剛体運動を [`freq`](freq.md#固定境界での剛体モード) と同じように除いてから、`--root` 番目（デフォルト `0`）の固有ベクトルを反応モードとします。そのモードが虚振動でなければ、エラーで止まります。
-3. **EulerPC による積分**: 各分岐（順方向、次に逆方向）は TS から始まります。各ステップでは、質量加重の最急降下方向に沿って Euler 予測子で進み、続いて DWI（距離加重補間）面の上で修正 Bulirsch–Stoer 修正子をかけます。予測子の勾配は、Bofill 式で更新する現在の Hessian を使った 2 次の Taylor 展開で見積もります。分岐は、TS の近くを出た後に RMS 勾配が 1 × 10⁻³ hartree/bohr を下回ったとき、エネルギーが上がったとき、1 ステップのエネルギー変化が 1 × 10⁻⁶ hartree 以下になったとき、または `--max-cycles`（デフォルト 125）に達したときに止まります。
+3. **EulerPC による積分**: 各分岐（順方向、次に逆方向）は TS から始まります。各ステップでは、質量加重の最急降下方向に沿って Euler 予測子で進み、続いて DWI（距離加重補間）面の上で修正 Bulirsch–Stoer 修正子をかけます。予測子の勾配は、Bofill 式で更新する現在の Hessian を使った 2 次の Taylor 展開で見積もります。分岐は、TS の近くを出た後に RMS 勾配が 1 × 10⁻³ hartree/bohr を、勾配の最大成分が 3 × 10⁻³ hartree/bohr を下回ったとき、エネルギーが上がったとき、1 ステップのエネルギー変化が 1 × 10⁻⁶ hartree 以下になったとき、または `--max-cycles`（デフォルト 125）に達したときに止まります。
 4. **経路の書き出し**: 各分岐、TS を通る経路全体、端の構造を書き出します。PDB/mmCIF の入力か `--ref-pdb` があるときは、軌跡と 2 つの端点の候補を PDB にも変換します。
 
 ---
@@ -82,7 +82,7 @@ IRC が収束しなくても、端点の最適化で狙った R と P に着け�
 | 確かめること | 見る場所 |
 | --- | --- |
 | 出発点が TS か | 端末の `Transition vector is mode 0 with wavenumber … cm⁻¹.` の行の波数が負 |
-| 各分岐の止まり方 | `result.json` の `forward_integration_converged` / `backward_integration_converged`。RMS 勾配が閾値を下回ったときは `true`、エネルギーで止まったときやサイクルの上限では `false` |
+| 各分岐の止まり方 | `result.json` の `forward_integration_converged` / `backward_integration_converged`。勾配が 2 つの閾値を下回ったときは `true`、エネルギーで止まったときやサイクルの上限では `false` |
 | 経路に沿って変わる結合 | `result.json` の `bond_changes`（`finished_first` から `finished_last` への `formed` と `broken`） |
 | どちらの端が R でどちらが P か | `forward_first.xyz` と `backward_last.xyz` を [`opt`](opt.md) で最適化し、意図した R と P と比べる。順方向 / 逆方向の別では決まらない |
 

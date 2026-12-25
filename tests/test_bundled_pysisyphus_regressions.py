@@ -1742,6 +1742,7 @@ def test_irc_integration_failure_outranks_a_small_gradient() -> None:
     irc.converged = False
     irc.energy_increased = False
     irc.energy_converged = False
+    irc.active_gradient = lambda: np.zeros(3)
     assert irc._gradient_converged(0.0) is True
     # The numerical failure has unconditional priority, so this direction is
     # never published as converged.

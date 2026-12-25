@@ -213,7 +213,7 @@ IRC は `execution_status` と `scientific_status` を出し、方向ごとの�
 | `energy_last_hartree` | float | 連結経路の最後のフレームのエネルギー |
 | `endpoint_energy_orientation` | string | `"finished_first_to_finished_last"` |
 | `forward_requested` / `backward_requested` | bool | 各方向を要求したか |
-| `forward_integration_converged` / `backward_integration_converged` | bool\|null | RMS 勾配の停留判定が働いて止まったか。診断専用で、`--never-stop` はこの判定を迂回するため常に `false`。分岐が TS から下り方向に離れ、かつこの判定を満たしたかは、`*_downhill_departure_valid` と合わせて確かめます |
+| `forward_integration_converged` / `backward_integration_converged` | bool\|null | 勾配の停留判定が働いて止まったか。診断専用で、`--never-stop` はこの判定を迂回するため常に `false`。分岐が TS から下り方向に離れ、かつこの判定を満たしたかは、`*_downhill_departure_valid` と合わせて確かめます |
 | `forward_downhill_departure_valid` / `backward_downhill_departure_valid` | bool\|null | TS から下り方向に離れたことを確認できたか |
 | `forward_integration_stop_reason` / `backward_integration_stop_reason` | string\|null | 数値的な積分が失敗した場合だけ入る理由 |
 | `never_stop` | bool | `--never-stop`（物理的な端点での停止を迂回する）を有効にしたか |
