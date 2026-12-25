@@ -3,19 +3,16 @@ import pytest
 from mlmm.workflows import all as workflow
 
 
-@pytest.mark.parametrize("failure", [None, "build", "layout", "write"])
+@pytest.mark.parametrize("failure", [None, "build", "write"])
 def test_rendering_failure_retains_numeric_results(tmp_path, monkeypatch, failure):
     def check(stage):
         if failure == stage:
             raise RuntimeError(f"{stage} unavailable")
 
-    class Figure:
-        def update_layout(self, **kwargs):
-            check("layout")
-
     def build(**kwargs):
         check("build")
-        return Figure()
+        assert kwargs["title"] == "test"
+        return object()
 
     def write(fig, path, **kwargs):
         check("write")
@@ -23,7 +20,7 @@ def test_rendering_failure_retains_numeric_results(tmp_path, monkeypatch, failur
         return path
 
     monkeypatch.setattr(workflow, "build_energy_diagram", build)
-    monkeypatch.setattr(workflow, "write_plotly_image", write)
+    monkeypatch.setattr(workflow, "write_figure", write)
     energies = [-1.0, -0.9, -1.1]
     (tmp_path / "energy.png").write_bytes(b"stale prior image")
     payload = workflow._write_segment_energy_diagram(

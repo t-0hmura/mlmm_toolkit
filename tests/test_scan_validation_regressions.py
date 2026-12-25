@@ -69,7 +69,7 @@ def _run_grid_scan(tmp_path: Path, monkeypatch, command: str, scan_lists: str, *
 
     module = scan2d if command == "scan2d" else scan3d
     monkeypatch.setattr(module, "mlmm", lambda **kwargs: _ConstantScanCalculator())
-    monkeypatch.setattr(scan2d, "write_plotly_image", lambda *args, **kwargs: None)
+    monkeypatch.setattr(scan2d, "write_figure", lambda *args, **kwargs: None)
     structure = tmp_path / "system.pdb"
     _write_scan_structure(structure)
     parm = tmp_path / "system.parm7"

@@ -20,7 +20,6 @@ from typing import Any, Callable, Collection, Dict, Iterable, Optional, Sequence
 import click
 import numpy as np
 import yaml
-import plotly.graph_objs as go
 
 from pysisyphus.helpers import geom_loader
 from pysisyphus.constants import ANG2BOHR
@@ -2243,16 +2242,17 @@ def load_yaml_dict(path: Optional[Path]) -> Dict[str, Any]:
     return data
 
 
-# Plotly: Energy diagram builder
+# Energy diagram builder
 def build_energy_diagram(
     energies: Sequence[float],
     labels: Sequence[str],
     ylabel: str = "ΔE",
     baseline: bool = False,
     showgrid: bool = False,
-) -> go.Figure:
+    title: str = "",
+):
     """
-    Plot an energy diagram using Plotly.
+    Plot an energy diagram.
 
     Parameters
     ----------
@@ -2267,10 +2267,12 @@ def build_energy_diagram(
         If ``True``, draw a dotted baseline at the energy of the first state across the plot.
     showgrid : bool, optional
         If ``True``, show grid lines on both axes. Defaults to ``False``.
+    title : str, optional
+        Title above the diagram.
 
     Returns
     -------
-    plotly.graph_objs.Figure
+    matplotlib.figure.Figure
         Figure containing the energy diagram.
 
     Notes
@@ -2280,23 +2282,23 @@ def build_energy_diagram(
       the left state to the left end of the right state.
     - Segment length automatically shrinks with additional states so that gaps remain
       between neighbors.
-    - X-axis ticks are centered on each state and labeled using ``labels``.
+    - X-axis ticks are centered on each state and labeled using ``labels``. Labels that
+      would touch their neighbors are drawn at an angle.
     """
     if len(energies) == 0:
         raise ValueError("`energies` must contain at least one value.")
     if len(energies) != len(labels):
         raise ValueError("`energies` and `labels` must have the same length.")
 
+    from mlmm.io.static_figure import (
+        AXIS_TITLE_SIZE, GRID_COLOR, INK, figure_text, new_figure, points,
+    )
+
     n = len(energies)
     energies = [float(e) for e in energies]
 
-    AXIS_WIDTH = 3
-    FONT_SIZE = 18
-    AXIS_TITLE_SIZE = 20
-    HLINE_WIDTH = 6           # Width of the horizontal state segments
-    CONNECTOR_WIDTH = 2       # Width of the dotted connectors
-    LINE_COLOR = "#1C1C1C"
-    GRID_COLOR = "lightgrey"
+    HLINE_WIDTH = 6           # Width of the horizontal state segments, in pixels
+    CONNECTOR_WIDTH = 2       # Width of the dotted connectors, in pixels
 
     # Geometry along the X axis (centers and segment lengths)
     # Place segment centers at 0.5, 1.5, 2.5, ... (equally spaced)
@@ -2310,46 +2312,22 @@ def build_energy_diagram(
     lefts = [c - half for c in centers]
     rights = [c + half for c in centers]
 
-    fig = go.Figure()
+    fig, ax = new_figure()
 
     # Baseline (dotted line at the first energy level)
     if baseline:
-        fig.add_trace(
-            go.Scatter(
-                x=[lefts[0], rights[-1]],
-                y=[energies[0], energies[0]],
-                mode="lines",
-                line=dict(color=GRID_COLOR, dash="dot", width=2),
-                hoverinfo="skip",
-                showlegend=False,
-            )
-        )
-
-    # Horizontal segments for each state
-    for i, (e, lab) in enumerate(zip(energies, labels)):
-        fig.add_trace(
-            go.Scatter(
-                x=[lefts[i], rights[i]],
-                y=[e, e],
-                mode="lines",
-                line=dict(color=LINE_COLOR, width=HLINE_WIDTH),
-                hovertemplate=f"{lab}: %{{y:.6f}}<extra></extra>",
-                showlegend=False,
-            )
-        )
+        ax.plot([lefts[0], rights[-1]], [energies[0]] * 2, color=GRID_COLOR, linestyle=":",
+                linewidth=points(2), zorder=1)
 
     # Dotted diagonals between adjacent states (right end -> left end)
     for i in range(n - 1):
-        fig.add_trace(
-            go.Scatter(
-                x=[rights[i], lefts[i + 1]],
-                y=[energies[i], energies[i + 1]],
-                mode="lines",
-                line=dict(color=LINE_COLOR, width=CONNECTOR_WIDTH, dash="dot"),
-                hoverinfo="skip",
-                showlegend=False,
-            )
-        )
+        ax.plot([rights[i], lefts[i + 1]], [energies[i], energies[i + 1]], color=INK, linestyle=":",
+                linewidth=points(CONNECTOR_WIDTH), zorder=2)
+
+    # Horizontal segments for each state
+    for i, e in enumerate(energies):
+        ax.plot([lefts[i], rights[i]], [e, e], color=INK, linewidth=points(HLINE_WIDTH),
+                solid_capstyle="butt", zorder=3)
 
     # Add a small margin beyond the first/last segments on X
     xpad = max(0.08, 0.15 * (1.0 - seg_width))
@@ -2362,52 +2340,23 @@ def build_energy_diagram(
     span = max(1e-6, y_max - y_min)  # Avoid zero span even if all values match
     ypad_low = 0.10 * span
     ypad_high = 0.20 * span
-    y_range = [y_min - ypad_low, y_max + ypad_high]
+    ax.set_xlim(x_min, x_max)
+    ax.set_ylim(y_min - ypad_low, y_max + ypad_high)
+    ax.set_xticks(centers, [figure_text(label) for label in labels])
+    ax.set_ylabel(figure_text(ylabel), fontsize=points(AXIS_TITLE_SIZE), color=INK)
+    if showgrid:
+        ax.grid(color=GRID_COLOR, linewidth=points(0.5))
+    if title:
+        ax.set_title(figure_text(title), loc="left", fontsize=points(17), color=INK, pad=points(12))
 
-    xaxis_config = dict(
-        range=[x_min, x_max],
-        showline=True,
-        linewidth=AXIS_WIDTH,
-        linecolor=LINE_COLOR,
-        mirror=True,
-        ticks="inside",
-        tickwidth=AXIS_WIDTH,
-        tickcolor=LINE_COLOR,
-        tickfont=dict(size=FONT_SIZE, color=LINE_COLOR),
-        showgrid=showgrid,
-        gridcolor=GRID_COLOR,
-        gridwidth=0.5,
-        zeroline=False,
-        tickmode="array",
-        tickvals=centers,
-        ticktext=list(labels),
-        title=dict(text="", font=dict(size=AXIS_TITLE_SIZE, color=LINE_COLOR)),
-    )
-
-    yaxis_config = dict(
-        range=y_range,
-        showline=True,
-        linewidth=AXIS_WIDTH,
-        linecolor=LINE_COLOR,
-        mirror=True,
-        ticks="inside",
-        tickwidth=AXIS_WIDTH,
-        tickcolor=LINE_COLOR,
-        tickfont=dict(size=FONT_SIZE, color=LINE_COLOR),
-        showgrid=showgrid,
-        gridcolor=GRID_COLOR,
-        gridwidth=0.5,
-        zeroline=False,
-        title=dict(text=ylabel, font=dict(size=AXIS_TITLE_SIZE, color=LINE_COLOR)),
-    )
-
-    fig.update_layout(
-        xaxis=xaxis_config,
-        yaxis=yaxis_config,
-        plot_bgcolor="white",
-        paper_bgcolor="white",
-        margin=dict(l=80, r=40, t=40, b=80),
-    )
+    # Turn the state labels when the widest one does not fit its share of the axis.
+    renderer = fig.canvas.get_renderer()
+    fig.draw_without_rendering()
+    slot = ax.get_window_extent(renderer).width / (x_max - x_min)
+    if max(text.get_window_extent(renderer).width for text in ax.get_xticklabels()) > 0.95 * slot:
+        ax.tick_params(axis="x", labelrotation=45)
+        for text in ax.get_xticklabels():
+            text.set(ha="right", rotation_mode="anchor")
 
     return fig
 

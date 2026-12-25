@@ -91,7 +91,7 @@ def _run_grid_scan(tmp_path, monkeypatch, command, scan_lists, *, converged=True
     n_atoms = 4 if command == "scan2d" else 6
     monkeypatch.setattr(module, "mlmm", lambda **kwargs: _ConstantScanCalculator())
     monkeypatch.setattr(module, "_make_lbfgs", _restraint_reaching_lbfgs(converged))
-    monkeypatch.setattr(scan2d, "write_plotly_image", lambda *args, **kwargs: None)
+    monkeypatch.setattr(scan2d, "write_figure", lambda *args, **kwargs: None)
     structure = tmp_path / "system.pdb"
     _write_structure(structure, n_atoms)
     parm = tmp_path / "system.parm7"

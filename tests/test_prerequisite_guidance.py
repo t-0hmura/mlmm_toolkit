@@ -1,4 +1,4 @@
-"""A missing compiler or Chrome library ends with a message that says what to install."""
+"""A missing compiler ends with a message that says what to install."""
 
 from __future__ import annotations
 
@@ -10,17 +10,15 @@ import pytest
 from click.testing import CliRunner
 
 from mlmm.core import prerequisites as pre
-from mlmm.io import plotly_image
 
 # The patterns a gate or a user can search for; one per kind.
 HEADERS = {
     pre.KIND_C_COMPILER: r"Missing system prerequisite: C compiler \(gcc\)\.",
     pre.KIND_CXX_COMPILER: r"Missing system prerequisite: C\+\+ compiler \(g\+\+\)\.",
     pre.KIND_CUDA: r"Missing system prerequisite: CUDA build tools\.",
-    pre.KIND_CHROME: r"Missing system prerequisite: Chrome for PNG export\.",
 }
 
-# Errors exactly as the container run printed them (torch 2.13.0, Triton 3.7.1, Kaleido 1.5.0).
+# Errors exactly as the container run printed them (torch 2.13.0, Triton 3.7.1).
 TRITON_C = (
     "Failed to find C compiler. Please specify via CC environment variable "
     "or set triton.knobs.build.impl."
@@ -29,16 +27,6 @@ INDUCTOR_C = f"RuntimeError: {TRITON_C}"
 INDUCTOR_CXX = (
     "InvalidCxxCompiler: No working C++ compiler found in "
     "torch._inductor.config.cpp.cxx: (None, 'g++')"
-)
-BROWSER = (
-    "BrowserFailedError: ('The browser seemed to close immediately after starting.', "
-    "'You can set the `logging.Logger` level lower to see more output.')"
-)
-# Plotly turns Kaleido's ChromeNotFoundError into a RuntimeError with this text (plotly.io._kaleido, Plotly 7.1.0).
-PLOTLY_NO_CHROME = (
-    "\n\nKaleido requires Google Chrome to be installed.\n\n"
-    "Either download and install Chrome yourself following Google's instructions for your operating system,\n"
-    "or install it from your terminal by running:\n\n    $ plotly_get_chrome\n\n"
 )
 
 
@@ -102,17 +90,6 @@ def test_compiler_messages_give_the_install_commands():
         assert "reactivate the environment" in text
 
 
-def test_chrome_message_gives_both_steps_and_both_package_lists():
-    text = pre.guidance(pre.KIND_CHROME)
-    assert "plotly_get_chrome -y" in text
-    assert text.index("sudo apt-get update") < text.index("sudo apt-get install -y ca-certificates")
-    assert "libnss3" in text and "libgbm1" in text and "xdg-utils" in text
-    assert "sudo dnf install -y alsa-lib" in text
-    assert "nss" in text and "mesa-libgbm" in text and "vulkan-loader" in text
-    # RHEL 9 images carry libcurl-minimal, which provides libcurl.so.4 and conflicts with the libcurl package.
-    assert "libcurl" not in text.split("Rocky/RHEL:", 1)[1].split()
-
-
 def test_original_error_is_one_bounded_line():
     long = "RuntimeError: " + "x" * 500 + "\nsecond line"
     line = pre.guidance(pre.KIND_C_COMPILER, long).splitlines()[-1]
@@ -137,8 +114,7 @@ def test_original_error_is_one_bounded_line():
         # Triton's launcher build without cuda.h (the conda env of 2026-10-25 without cuda-nvcc).
         (_wrapped("CalledProcessError: Command '['/env/bin/gcc', '/tmp/tmp9c2eap4f/cuda_utils.c', '-O3', "
                   "'-shared']' returned non-zero exit status 1."), pre.KIND_CUDA),
-        (RuntimeError(BROWSER), pre.KIND_CHROME),
-        (pre.MissingPrerequisiteError(pre.KIND_CHROME, "Plotly image export failed"), pre.KIND_CHROME),
+        (pre.MissingPrerequisiteError(pre.KIND_CUDA, "Cannot find ptxas"), pre.KIND_CUDA),
     ],
 )
 def test_known_failures_get_their_message(error, kind):
@@ -146,27 +122,15 @@ def test_known_failures_get_their_message(error, kind):
     assert text is not None and re.search(HEADERS[kind], text)
 
 
-def test_chrome_error_class_names_are_recognized():
-    class BrowserFailedError(RuntimeError): ...
-
-    class ChromeNotFoundError(RuntimeError): ...
-
-    assert pre.is_chrome_failure(BROWSER)
-    assert pre.prerequisite_message(BrowserFailedError("closed")) is not None
-    assert pre.prerequisite_message(ChromeNotFoundError("Browser not found")) is not None
-
-
 @pytest.mark.parametrize(
     "error",
     [
         ValueError("bad value"),
-        RuntimeError("Plotly image export failed: TimeoutError: browser configuration lock is held"),
         RuntimeError("compiler flags are invalid"),
         RuntimeError("CUDA out of memory"),
         RuntimeError("ptxas fatal: invalid value for --gpu-name"),
         click.UsageError("missing option"),
         click.ClickException("Path pre-alignment failed: shapes differ"),
-        plotly_image.PlotlyImageTimeoutError("Plotly image export timed out after 600 s"),
     ],
 )
 def test_other_errors_are_left_alone(error):
@@ -201,11 +165,11 @@ def test_the_original_error_line_quotes_the_innermost_match():
         last = pre.prerequisite_message(wrapper).splitlines()[-1]
     assert last.startswith("  Original error: InductorError: RuntimeError: Failed to find C compiler")
 
-    figure = pre.MissingPrerequisiteError(pre.KIND_CHROME, "Plotly image export failed: BrowserFailedError: x")
-    wrapped = click.ClickException(str(figure))
-    wrapped.__cause__ = figure
+    missing = pre.MissingPrerequisiteError(pre.KIND_CUDA, "RuntimeError: Cannot find ptxas")
+    wrapped = click.ClickException(str(missing))
+    wrapped.__cause__ = missing
     last = pre.prerequisite_message(wrapped).splitlines()[-1]
-    assert last == "  Original error: Plotly image export failed: BrowserFailedError: x"
+    assert last == "  Original error: RuntimeError: Cannot find ptxas"
 
 
 def test_a_suppressed_context_is_not_searched():
@@ -221,9 +185,9 @@ def test_a_suppressed_context_is_not_searched():
 def test_the_prerequisite_error_survives_pickling():
     import pickle
 
-    original = pre.MissingPrerequisiteError(pre.KIND_CHROME, "Plotly image export failed")
+    original = pre.MissingPrerequisiteError(pre.KIND_CUDA, "Cannot find ptxas")
     restored = pickle.loads(pickle.dumps(original))
-    assert restored.kind == pre.KIND_CHROME and str(restored) == str(original)
+    assert restored.kind == pre.KIND_CUDA and str(restored) == str(original)
 
 
 def test_exit_if_missing_prerequisite_exits_one_and_prints_to_stderr(capsys):
@@ -253,94 +217,6 @@ def test_inductor_without_a_cxx_compiler_raises_the_matched_error():
     assert re.search(HEADERS[pre.KIND_CXX_COMPILER], pre.prerequisite_message(error))
 
 
-def test_kaleido_errors_are_the_matched_errors():
-    errors = pytest.importorskip("choreographer.errors")
-    for error in (
-        errors.BrowserFailedError("The browser seemed to close immediately after starting."),
-        errors.ChromeNotFoundError("Browser not found. You can use get_chrome()."),
-    ):
-        assert re.search(HEADERS[pre.KIND_CHROME], pre.prerequisite_message(error))
-
-
-# ---------------------------------------------------------------------------
-# PNG export (the one place that writes figures)
-# ---------------------------------------------------------------------------
-
-
-class _Figure:
-    def to_json(self) -> str:
-        return "{}"
-
-
-class _Connection:
-    def __init__(self, result=None) -> None:
-        self.result = result
-
-    def poll(self) -> bool:
-        return self.result is not None
-
-    def recv(self):
-        return self.result
-
-    def close(self) -> None:
-        pass
-
-
-class _Process:
-    exitcode = 0
-
-    def __init__(self, **kwargs) -> None:
-        pass
-
-    def start(self) -> None:
-        pass
-
-    def join(self, timeout=None) -> None:
-        pass
-
-    def is_alive(self) -> bool:
-        return False
-
-
-def _render_returns(monkeypatch, result) -> None:
-    class Context:
-        def Pipe(self, duplex=False):
-            return _Connection(result), _Connection()
-
-        Process = _Process
-
-    monkeypatch.setattr(plotly_image.mp, "get_context", lambda method: Context())
-
-
-def test_png_export_that_cannot_start_chrome_raises_the_prerequisite_error(monkeypatch, tmp_path):
-    _render_returns(monkeypatch, ("error", BROWSER))
-    with pytest.raises(pre.MissingPrerequisiteError) as caught:
-        plotly_image.write_plotly_image(_Figure(), tmp_path / "plot.png")
-    assert isinstance(caught.value, RuntimeError)
-    assert caught.value.kind == pre.KIND_CHROME
-    text = str(caught.value)  # one line: all and path-search print a skipped figure's error inline
-    assert "\n" not in text and pre.DOCS_URL in text
-    assert re.search(HEADERS[pre.KIND_CHROME], text)
-    assert "Plotly image export failed: BrowserFailedError" in text
-    assert not (tmp_path / "plot.png").exists()
-
-
-def test_png_export_without_chrome_raises_the_prerequisite_error(monkeypatch, tmp_path):
-    error = RuntimeError(PLOTLY_NO_CHROME)
-    _render_returns(monkeypatch, ("error", f"{type(error).__name__}: {error}"))  # what the worker sends
-    with pytest.raises(pre.MissingPrerequisiteError) as caught:
-        plotly_image.write_plotly_image(_Figure(), tmp_path / "plot.png")
-    assert caught.value.kind == pre.KIND_CHROME
-    assert "Kaleido requires Google Chrome to be installed" in str(caught.value)
-
-
-def test_png_export_failing_for_another_reason_keeps_its_plain_error(monkeypatch, tmp_path):
-    _render_returns(monkeypatch, ("error", "ValueError: render failed"))
-    with pytest.raises(RuntimeError, match="Plotly image export failed: ValueError: render failed") as caught:
-        plotly_image.write_plotly_image(_Figure(), tmp_path / "plot.png")
-    assert not isinstance(caught.value, pre.MissingPrerequisiteError)
-
-
 # ---------------------------------------------------------------------------
 # What the commands print: the guidance, exit status 1, no traceback
 # ---------------------------------------------------------------------------
@@ -349,24 +225,6 @@ def test_png_export_failing_for_another_reason_keeps_its_plain_error(monkeypatch
 def _assert_guidance_only(output: str, kind: str) -> None:
     assert re.search(HEADERS[kind], output), output
     assert "Traceback" not in output and "Unhandled" not in output, output
-
-
-def test_energy_diagram_without_chrome_libraries_prints_the_guidance(monkeypatch, tmp_path):
-    from mlmm.cli import cli as root_cli
-    from mlmm.io import energy_diagram
-
-    def no_chrome(fig, path, **kwargs):
-        raise pre.MissingPrerequisiteError(pre.KIND_CHROME, f"Plotly image export failed: {BROWSER}")
-
-    monkeypatch.setattr(energy_diagram, "write_plotly_image", no_chrome)
-    out = tmp_path / "energy.png"
-    result = CliRunner().invoke(root_cli, ["energy-diagram", "-i", "0", "-i", "5", "-o", str(out)])
-    assert result.exit_code == 1
-    # CliRunner turns an escaping exception into exit 1 without a traceback.
-    assert isinstance(result.exception, SystemExit)
-    _assert_guidance_only(result.output, pre.KIND_CHROME)
-    assert "sudo apt-get install -y" in result.output and "Original error: Plotly image export failed" in result.output
-    assert not out.exists()
 
 
 def test_an_error_that_escapes_a_command_reaches_the_guidance(monkeypatch, tmp_path):

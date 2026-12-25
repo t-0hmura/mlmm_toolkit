@@ -213,7 +213,7 @@ def render_cli_exception(
 
     User-input errors (Click UsageError/BadParameter/ClickException, a
     malformed --config YAML) print a clean one-line ``Error:`` and exit with the conventional
-    code (2). A known missing system prerequisite (a compiler, Chrome's libraries) prints its
+    code (2). A known missing system prerequisite (a compiler, the CUDA build tools) prints its
     install guidance (exit 1). Everything else falls through to the full traceback (exit 1)
     so genuine internal bugs stay visible — no exception masking. Always
     calls sys.exit (never returns).

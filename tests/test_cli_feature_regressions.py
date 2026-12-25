@@ -816,7 +816,7 @@ def test_energy_diagram_preserves_equals_attached_and_grouped_values(
     monkeypatch.setattr(energy_diagram, "build_energy_diagram", _build)
     monkeypatch.setattr(
         energy_diagram,
-        "write_plotly_image",
+        "write_figure",
         lambda figure, path, **kwargs: figure.write_image(path, **kwargs),
     )
     output = tmp_path / "mixed.png"
@@ -835,22 +835,23 @@ def test_energy_diagram_preserves_equals_attached_and_grouped_values(
     assert output.exists()
 
 
-def test_trj2fig_static_export_uses_current_plotly_api(
+def test_trj2fig_writes_a_static_figure(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     from mlmm.io import trj2fig
 
     captured: dict[str, object] = {}
 
-    def _capture(_figure, path, **kwargs):
+    def _capture(figure, path, **kwargs):
+        captured["figure"] = figure
         captured["path"] = path
         captured["kwargs"] = kwargs
 
-    monkeypatch.setattr(trj2fig, "write_plotly_image", _capture)
+    monkeypatch.setattr(trj2fig, "write_figure", _capture)
     output = tmp_path / "profile.png"
-    trj2fig.save_outputs([output], object(), [0.0], [0.0], "kcal", True)
+    trj2fig.save_outputs([output], lambda kind: kind, [0.0], [0.0], "kcal", True)
 
-    assert captured == {"path": output, "kwargs": {"scale": 2}}
+    assert captured == {"figure": "image", "path": output, "kwargs": {}}
 
 
 @pytest.mark.parametrize(

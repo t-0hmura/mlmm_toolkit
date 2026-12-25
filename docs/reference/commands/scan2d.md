@@ -204,6 +204,6 @@ Options:
   --dft-memory, --dft-mem TEXT    PySCF host RAM limit (for example 64GB or
                                   120000MB).  [default: (auto)]
   --plot / --no-plot              Write workflow plots. Use --no-plot to skip
-                                  figures and Chrome rendering.  [default: plot]
+                                  figures.  [default: plot]
   -h, --help                      Show this message and exit.
 ```

@@ -97,7 +97,7 @@ from mlmm.core.utils import (
     verbose_level,
 )
 from mlmm.core.result_commit import commit_json_exact, with_current_run_id
-from mlmm.io.plotly_image import write_plotly_image
+from mlmm.io.static_figure import write_figure
 from mlmm.cli.common_options import add_ml_layer_detection_options, add_precision_option, add_compile_option, add_workers_options, add_backend_model_option, add_calc_file_option, add_deterministic_option, add_allow_charge_mult_mismatch_option
 from mlmm.cli.common_options import add_dft_calculator_options
 from mlmm.cli.decorators import load_merged_yaml_cfg, make_is_param_explicit, _write_error_json, render_cli_exception
@@ -3015,7 +3015,7 @@ def cli(
 
             try:
                 png_path = out_dir_path / "energy_diagram_MEP.png"
-                if write_plotly_image(fig, png_path, scale=2) is not None:
+                if write_figure(fig, png_path) is not None:
                     diagram_payload["image"] = str(png_path)
                     emit(f"[diagram] Wrote energy diagram (PNG) → '{png_path}'", detail=True)
             except Exception as e:

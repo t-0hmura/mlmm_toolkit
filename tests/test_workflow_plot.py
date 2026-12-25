@@ -3,7 +3,7 @@ import click
 from click.testing import CliRunner
 
 from mlmm.core.plotting import add_plot_option, plot_enabled
-from mlmm.io.plotly_image import write_plotly_image
+from mlmm.io.static_figure import write_figure
 from mlmm.io.trj2fig import save_outputs
 
 
@@ -31,15 +31,15 @@ def test_no_plot_keeps_csv_without_rendering(tmp_path):
     class ForbiddenFigure:
         def write_html(self,*args,**kwargs):
             raise AssertionError("HTML rendering should be skipped")
-        def to_json(self,*args,**kwargs):
-            raise AssertionError("Chrome export should be skipped before serialization")
+        def savefig(self,*args,**kwargs):
+            raise AssertionError("Image rendering should be skipped")
     csv = tmp_path/"energies.csv"
     html,png = tmp_path/"plot.html",tmp_path/"plot.png"
     @click.command()
     @add_plot_option()
     def command():
-        assert write_plotly_image(ForbiddenFigure(),png) is None
-        save_outputs([csv,html,png],ForbiddenFigure(),[1.,2.],[0.,1.],"hartree",True)
+        assert write_figure(ForbiddenFigure(),png) is None
+        save_outputs([csv,html,png],lambda kind: ForbiddenFigure(),[1.,2.],[0.,1.],"hartree",True)
     result = CliRunner().invoke(command,["--no-plot"])
     assert result.exit_code == 0, result.exception
     assert len(csv.read_text().splitlines()) == 3

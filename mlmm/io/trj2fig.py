@@ -1,5 +1,5 @@
 """
-Energy-profile utility: extract energies from XYZ trajectories and export Plotly figures / CSV.
+Energy-profile utility: extract energies from XYZ trajectories and export figures / CSV.
 
 Example:
     mlmm trj2fig -i traj.xyz -o energy.png energy.csv --unit kcal
@@ -13,26 +13,25 @@ from mlmm.cli.completion import completion_guard
 from mlmm.cli.common_options import add_compile_option, add_precision_option
 
 import csv
+import math
 import os
 import time
 from pathlib import Path
-from typing import List, Optional, Sequence, Tuple
+from typing import Any, Callable, List, Optional, Sequence, Tuple
 
 import click
+import numpy as np
 from mlmm.core.output import emit
-import plotly.graph_objs as go
 from ase import Atoms
 from ase.io import read
 from pysisyphus.constants import AU2EV, AU2KCALPERMOL
 from mlmm.io.xyz_trajectory import read_xyz_trajectory
 from mlmm.core.plotting import plot_enabled
-from mlmm.io.plotly_image import write_plotly_image
+from mlmm.io.static_figure import AXIS_TITLE_SIZE, AXIS_WIDTH, FONT_SIZE, GRID_COLOR, INK, figure_text, new_figure, points, write_figure
 
-AXIS_WIDTH = 3         # axis and tick thickness
-FONT_SIZE = 18         # tick-label font size
-AXIS_TITLE_SIZE = 20   # axis-title font size
 LINE_WIDTH = 2         # curve width
 MARKER_SIZE = 6        # marker size
+CURVE_COLOR = "#636EFA"
 
 
 def recompute_energies(
@@ -222,10 +221,38 @@ def _axis_template() -> dict:
     )
 
 
-def build_figure(delta_or_abs: Sequence[float], ylabel: str, reverse_x: bool) -> go.Figure:
+def build_figure(delta_or_abs: Sequence[float], ylabel: str, reverse_x: bool):
     """
-    Build a Plotly figure without a title.
+    Build the energy profile as a matplotlib figure without a title.
     """
+    values = [float(value) for value in delta_or_abs]
+    frames = list(range(len(values)))
+    fig, ax = new_figure()
+    if len(values) > 2 and all(math.isfinite(value) for value in values):
+        # A curve through every point that does not overshoot between them.
+        from scipy.interpolate import PchipInterpolator
+
+        fine = np.linspace(0, len(values) - 1, 20 * (len(values) - 1) + 1)
+        ax.plot(fine, PchipInterpolator(frames, values)(fine), color=CURVE_COLOR, linewidth=points(LINE_WIDTH))
+        ax.plot(frames, values, "o", color=CURVE_COLOR, markersize=points(MARKER_SIZE), markeredgewidth=0)
+    else:
+        ax.plot(frames, values, "o-", color=CURVE_COLOR, linewidth=points(LINE_WIDTH),
+                markersize=points(MARKER_SIZE), markeredgewidth=0)
+    ax.xaxis.get_major_locator().set_params(integer=True)
+    ax.grid(color=GRID_COLOR, linewidth=points(0.5))
+    ax.set_xlabel("Frame", fontsize=points(AXIS_TITLE_SIZE), color=INK)
+    ax.set_ylabel(figure_text(ylabel), fontsize=points(AXIS_TITLE_SIZE), color=INK)
+    if reverse_x:
+        ax.invert_xaxis()
+    return fig
+
+
+def build_html_figure(delta_or_abs: Sequence[float], ylabel: str, reverse_x: bool):
+    """
+    Build the interactive energy profile written as HTML.
+    """
+    import plotly.graph_objects as go
+
     fig = go.Figure(
         go.Scatter(
             x=list(range(len(delta_or_abs)))),
@@ -238,7 +265,7 @@ def build_figure(delta_or_abs: Sequence[float], ylabel: str, reverse_x: bool) ->
     )
 
     xaxis_conf = _axis_template() | {
-        "title": dict(text="Frame", font=dict(size=AXIS_TITLE_SIZE, color="#1C1C1C"))
+        "title": dict(text="Frame", font=dict(size=AXIS_TITLE_SIZE, color=INK))
     }
     if reverse_x:
         xaxis_conf["autorange"] = "reversed"
@@ -246,7 +273,7 @@ def build_figure(delta_or_abs: Sequence[float], ylabel: str, reverse_x: bool) ->
     fig.update_layout(
         xaxis=xaxis_conf,
         yaxis=_axis_template() | {
-            "title": dict(text=ylabel, font=dict(size=AXIS_TITLE_SIZE, color="#1C1C1C"))
+            "title": dict(text=ylabel, font=dict(size=AXIS_TITLE_SIZE, color=INK))
         },
         plot_bgcolor="white",
         paper_bgcolor="white",
@@ -257,7 +284,7 @@ def build_figure(delta_or_abs: Sequence[float], ylabel: str, reverse_x: bool) ->
 
 def save_outputs(
     outs: Sequence[Path],
-    fig: Optional[go.Figure],
+    build: Callable[[str], Any],
     energies: Sequence[float],
     values: Sequence[float],
     unit: str,
@@ -273,15 +300,10 @@ def save_outputs(
         if ext == ".csv":
             write_csv(out, energies, values, unit, is_delta)
         elif ext == ".html":
-            assert fig is not None
-            fig.write_html(out)
+            build("html").write_html(out)
             emit(f"[trj2fig] Saved figure -> {out}", detail=True)
         elif ext in {".png", ".jpg", ".jpeg", ".pdf", ".svg"}:
-            assert fig is not None
-            kw = {}
-            if ext == ".png":
-                kw["scale"] = 2  # high-resolution PNG
-            write_plotly_image(fig, out, **kw)
+            write_figure(build("image"), out)
             emit(f"[trj2fig] Saved figure -> {out}", detail=True)
         else:
             raise ValueError(f"Unsupported format: {ext}")
@@ -369,10 +391,11 @@ def run_trj2fig(
         energy_provenance = ["mlip-recomputed"] * len(energies)
     values, ylabel, is_delta = transform_series(energies, reference, unit, reverse_x)
 
-    need_plot = any(o.suffix.lower() != ".csv" for o in out_paths)
-    fig = build_figure(values, ylabel, reverse_x) if need_plot else None
 
-    save_outputs(out_paths, fig, energies, values, unit, is_delta)
+    def build(kind: str):
+        return (build_html_figure if kind == "html" else build_figure)(values, ylabel, reverse_x)
+
+    save_outputs(out_paths, build, energies, values, unit, is_delta)
 
     return {
         "energies_hartree": energies,

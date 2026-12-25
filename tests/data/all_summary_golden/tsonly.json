@@ -37,9 +37,9 @@
    "segments/seg_01/irc/finished_irc.pdb",
    "segments/seg_01/irc/finished_irc_trj.xyz",
    "segments/seg_01/irc/irc_plot.png",
-   "segments/seg_01/product.pdb",
-   "segments/seg_01/reactant.pdb",
-   "segments/seg_01/ts.pdb",
+   "segments/seg_01/seg_01_product.pdb",
+   "segments/seg_01/seg_01_reactant.pdb",
+   "segments/seg_01/seg_01_ts.pdb",
    "summary.json",
    "summary.log"
   ],
@@ -97,9 +97,9 @@
      "irc/finished_irc.pdb",
      "irc/finished_irc_trj.xyz",
      "irc/irc_plot.png",
-     "product.pdb",
-     "reactant.pdb",
-     "ts.pdb"
+     "seg_01_product.pdb",
+     "seg_01_reactant.pdb",
+     "seg_01_ts.pdb"
     ]
    },
    "summary.json": "Machine-readable results summary",

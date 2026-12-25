@@ -361,7 +361,7 @@ def test_grid_scan_hess_relaxes_every_point_with_seeded_rfo(
     monkeypatch.setattr(module, "_make_lbfgs", lambda *a, **k: lbfgs_calls.append(k))
     calc = _QuadraticCalculator()
     monkeypatch.setattr(module, "mlmm", lambda **kwargs: calc)
-    monkeypatch.setattr(scan2d, "write_plotly_image", lambda *args, **kwargs: None)
+    monkeypatch.setattr(scan2d, "write_figure", lambda *args, **kwargs: None)
     source = tmp_path / "four_carbons.pdb"
     _write_carbons(source, [(1.5 * i, 0.0, 0.0) for i in range(4)])
     config = tmp_path / "scan.yaml"

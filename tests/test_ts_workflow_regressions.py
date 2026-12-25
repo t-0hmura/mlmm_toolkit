@@ -19,7 +19,7 @@ def test_energy_diagram_rejects_nonfinite_input_before_export(tmp_path, monkeypa
     def unexpected_export(*_args, **_kwargs):
         pytest.fail("The input reached image export")
 
-    monkeypatch.setattr(energy_diagram, "write_plotly_image", unexpected_export)
+    monkeypatch.setattr(energy_diagram, "write_figure", unexpected_export)
     result = CliRunner().invoke(
         energy_diagram.cli, ["-i", "0", "-i", token, "-i", "3", "-o", str(tmp_path / "out.png")],
     )

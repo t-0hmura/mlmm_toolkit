@@ -61,7 +61,7 @@ from mlmm.workflows._outcomes import (
     seed_eligible_mask,
 )
 from mlmm.workflows.charge_prep import resolve_charge_spin_or_raise
-from mlmm.io.plotly_image import write_plotly_image
+from mlmm.io.static_figure import AXIS_WIDTH, FONT_SIZE, INK, figure_text, new_figure, points, write_figure
 from mlmm.core.utils import (
     apply_ref_pdb_override,
     apply_layer_freeze_constraints,
@@ -160,6 +160,29 @@ def _rbf_support(points_x: np.ndarray, points_y: np.ndarray) -> tuple[int, int]:
             )
         )
     )
+
+
+def _contour_figure(xi, yi, energies, vmin, vmax, levels, xlabel, ylabel):
+    """Draw the energy map with contour lines at ``levels``."""
+    fig, ax = new_figure(680, 600)
+    image = ax.pcolormesh(xi, yi, energies, cmap="plasma", vmin=vmin, vmax=vmax, shading="gouraud")
+    image.set_rasterized(True)
+    inside = [level for level in levels if np.nanmin(energies) < level < np.nanmax(energies)]
+    if inside:
+        ax.contour(xi, yi, energies, levels=inside, colors=INK, linewidths=points(1), linestyles="solid")
+    for axis, values, label in ((ax.xaxis, xi, xlabel), (ax.yaxis, yi, ylabel)):
+        axis.set_ticks(np.linspace(values[0], values[-1], 6))
+        axis.set_major_formatter("{x:.2f}")
+        axis.set_label_text(figure_text(label), fontsize=points(FONT_SIZE), color=INK)
+    ax.set_xlim(xi[0], xi[-1])
+    ax.set_ylim(yi[0], yi[-1])
+    ax.set_axisbelow(False)
+    bar = fig.colorbar(image, ax=ax, aspect=18, pad=0.03)
+    bar.ax.set_title("(kcal/mol)", fontsize=points(16), color=INK, pad=points(12))
+    bar.ax.tick_params(direction="in", length=points(8), width=points(1.5), color=INK, labelcolor=INK,
+                       labelsize=points(14))
+    bar.outline.set(linewidth=points(AXIS_WIDTH - 1), edgecolor=INK)
+    return fig
 
 
 def _contour_line_segments(
@@ -1438,80 +1461,14 @@ def cli(
                 c_end = math.ceil(vmax / c_step) * c_step
 
                 # ---- 2D contour plot (PNG with explicit size) ----
-                fig2d = go.Figure(
-                    data=go.Contour(
-                        z=ZI,
-                        x=xi,
-                        y=yi,
-                        contours=dict(start=c_start, end=c_end, size=c_step),
-                        zmin=vmin,
-                        zmax=vmax,
-                        contours_coloring="heatmap",
-                        colorscale="plasma",
-                        colorbar=dict(
-                            title=dict(text="(kcal/mol)", side="top", font=dict(size=16, color="#1C1C1C")),
-                            tickfont=dict(size=14, color="#1C1C1C"),
-                            ticks="inside",
-                            ticklen=10,
-                            tickcolor="#1C1C1C",
-                            outlinecolor="#1C1C1C",
-                            outlinewidth=2,
-                            lenmode="fraction",
-                            len=1.11,
-                            x=1.05,
-                            y=0.53,
-                            xanchor="left",
-                            yanchor="middle",
-                        ),
-                    )
-                )
-                fig2d.update_layout(
-                    width=640,
-                    height=600,
-                    xaxis_title=d1_label_html,
-                    yaxis_title=d2_label_html,
-                    plot_bgcolor="white",
-                    xaxis=dict(
-                        range=[x_min, x_max],
-                        showline=True,
-                        linewidth=3,
-                        linecolor="#1C1C1C",
-                        mirror=True,
-                        tickson="boundaries",
-                        ticks="inside",
-                        tickwidth=3,
-                        tickcolor="#1C1C1C",
-                        title_font=dict(size=18, color="#1C1C1C"),
-                        tickfont=dict(size=18, color="#1C1C1C"),
-                        tickvals=list(np.linspace(x_min, x_max, 6)),
-                        tickformat=".2f",
-                    ),
-                    yaxis=dict(
-                        range=[y_min, y_max],
-                        showline=True,
-                        linewidth=3,
-                        linecolor="#1C1C1C",
-                        mirror=True,
-                        tickson="boundaries",
-                        ticks="inside",
-                        tickwidth=3,
-                        tickcolor="#1C1C1C",
-                        title_font=dict(size=18, color="#1C1C1C"),
-                        tickfont=dict(size=18, color="#1C1C1C"),
-                        tickvals=list(np.linspace(y_min, y_max, 6)),
-                        tickformat=".2f",
-                    ),
-                    margin=dict(l=10, r=10, b=10, t=40),
-                )
-                png2d.unlink(missing_ok=True)
+                png2d = final_dir / "scan2d_map.png"
                 try:
-                    write_plotly_image(
-                        fig2d,
-                        png2d,
-                        scale=2,
-                        width=680,
-                        height=600,
+                    fig2d = _contour_figure(
+                        xi, yi, ZI, vmin, vmax,
+                        np.arange(c_start, c_end + 0.5 * c_step, c_step),
+                        d1_label_html, d2_label_html,
                     )
+                    write_figure(fig2d, png2d)
                 except Exception as e:
                     click.echo(
                         f"[plot] NOTE: PNG export skipped: {e}",

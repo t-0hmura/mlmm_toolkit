@@ -23,5 +23,5 @@ def add_plot_option():
     return click.option(
         "--plot/--no-plot", default=PLOT_DEFAULT, show_default=True,
         expose_value=False, callback=_capture_plot,
-        help="Write workflow plots. Use --no-plot to skip figures and Chrome rendering.",
+        help="Write workflow plots. Use --no-plot to skip figures.",
     )

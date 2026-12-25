@@ -27,6 +27,7 @@ import warnings
 import zipfile
 from pathlib import Path
 
+import numpy as np
 import pytest
 
 
@@ -197,7 +198,6 @@ def test_colab_debug2_result_workflow_is_integrated_without_regressions() -> Non
     setup = notebook["cells"][1]["source"]
     app = notebook["cells"][2]["source"]
 
-    assert "_plot_probe_code" in setup
     assert "'show_water': True" in app
     assert "Toy system - ML/MM model (Endpoint mode)" in app
     assert "COMT O-methyltransferase - ML/MM model (Endpoint mode)" in app
@@ -6330,7 +6330,8 @@ def test_energy_levels_match_cli_width_and_fit_annotations(
         figure = build_energy_diagram(
             energies=list(range(count)), labels=labels,
         )
-        cli_width = float(figure.data[0].x[1] - figure.data[0].x[0])
+        state = next(line for line in figure.axes[0].lines if line.get_linestyle() == "-")
+        cli_width = float(np.ptp(state.get_xdata()))
         assert app["_energy_level_segment_ratio"](count) == pytest.approx(
             cli_width
         )
@@ -7062,26 +7063,16 @@ def test_mep_commands_use_algorithm_specific_cycle_flags() -> None:
         assert "--max-cycles" in opts_of(sub), sub
 
 
-def test_plot_export_installation_does_not_launch_a_render_probe() -> None:
+def test_figure_check_uses_the_installed_command_without_a_browser() -> None:
     setup = _notebook()["cells"][1]["source"]
-    assert "subprocess.run(['plotly_get_chrome','-y']" in setup
-    assert "['apt-cache','show','libasound2t64']" in setup
-    for library in (
-        "libnss3", "libatk-bridge2.0-0", "libcups2", "libxcomposite1",
-        "libxdamage1", "libxfixes3", "libxrandr2", "libgbm1",
-        "libxkbcommon0", "libpango-1.0-0", "libcairo2",
-    ):
-        assert library in setup
-    assert "Chrome installation for Plotly export failed" in setup
-    assert "write_plotly_image(" in setup
-    assert "timeout=90" in setup
-    assert "_plot_probe_code" in setup
-    assert "PNG export verified" in setup
+    assert "'-m', 'mlmm', 'energy-diagram'" in setup
+    assert "PNG figures verified" in setup
+    for word in ("chrome", "kaleido", "choreo", "libnss3"):
+        assert word not in setup.lower()
     assert "def _run_installer(command, label, check=True, env=None):" in setup
     assert "command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True" in setup
     assert "Still installing" not in setup
     assert "worker.join(timeout=max(1, interval))" not in setup
-    assert "_ChoreographerChromium.find_browser" not in setup
 
 
 def test_colab_setup_uses_the_hashed_published_pdbfixer_release() -> None:

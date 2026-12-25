@@ -365,7 +365,7 @@ def run_all(
     monkeypatch.setattr(all_workflow, "_mlmm_calc", lambda **_cfg: EnergyCalculator())
     monkeypatch.setattr(all_workflow, "run_trj2fig", plot)
     monkeypatch.setattr(all_workflow, "close_matplotlib_figures", lambda: None)
-    monkeypatch.setattr(all_workflow, "write_plotly_image", image)
+    monkeypatch.setattr(all_workflow, "write_figure", image)
     if wrap is not None:
         wrap()
 

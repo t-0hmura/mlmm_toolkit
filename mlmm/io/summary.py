@@ -716,11 +716,45 @@ def _format_energy_rows(
     return rows
 
 
-def _format_bond_changes(text: str, indent: int = 6) -> List[str]:
-    if not text:
-        return ["".rjust(indent) + "(no covalent changes detected)"]
-    blocks = [ln.rstrip() for ln in textwrap.dedent(text).splitlines() if ln.strip()]
-    return ["".rjust(indent) + ln for ln in blocks]
+def _format_bond_changes(changes: Any, indent: int = 6) -> List[str]:
+    """Format bond changes given as text or as a list of ``{heading: [bond, ...]}``."""
+    pad = " " * indent
+    if isinstance(changes, (list, tuple)):
+        lines = []
+        for block in changes:
+            for heading, bonds in block.items():
+                lines.append(f"{pad}{heading}:")
+                lines.extend(f"{pad}  - {bond}" for bond in bonds)
+    else:
+        text = textwrap.dedent(str(changes or ""))
+        lines = [pad + line.rstrip() for line in text.splitlines() if line.strip()]
+    return lines or [pad + "(no covalent changes detected)"]
+
+
+def format_ts_check_warnings(post_segments: Any) -> List[str]:
+    """Return one warning per segment whose TS or endpoints may not belong to the reaction step."""
+    lines: List[str] = []
+    for post in post_segments or []:
+        if not isinstance(post, dict):
+            continue
+        tsopt = post.get("tsopt") if isinstance(post.get("tsopt"), dict) else {}
+        endpoints = post.get("endpoint_opt") if isinstance(post.get("endpoint_opt"), dict) else {}
+        findings: List[str] = []
+        frequency = (post.get("ts_imag") or {}).get("nu_imag_max_cm") if isinstance(post.get("ts_imag"), dict) else None
+        if frequency is not None and abs(float(frequency)) < TS_IMAG_SOFT_WARN_CM:
+            text = f"weak imaginary mode ({float(frequency):.1f} cm^-1"
+            overlap = tsopt.get("reaction_mode_overlap")
+            if overlap is not None:
+                text += f", overlap with the MEP direction {float(overlap):.2f}"
+            findings.append(text + ")")
+        if endpoints.get("connectivity_validated") is False:
+            findings.append("optimized endpoints do not have the bonds of the MEP endpoints")
+        if findings:
+            lines.append(
+                f"WARNING: Segment {post.get('index', '?')}: {'; '.join(findings)}. "
+                "Check the TS and the endpoints before using this barrier."
+            )
+    return lines
 
 
 def format_endpoint_connectivity_warning(connectivity: Any) -> List[str]:
@@ -1019,8 +1053,9 @@ def _format_selected_directory_tree(
     root: Path,
     relative_paths: Sequence[str],
     annotations: Dict[str, str],
+    directories: Sequence[str] = (),
 ) -> List[str]:
-    """Render only caller-selected current-run files and their ancestors."""
+    """Render only caller-selected current-run files and directories, and their ancestors."""
 
     tree: Dict[str, Any] = {}
     for raw in relative_paths:
@@ -1035,6 +1070,10 @@ def _format_selected_directory_tree(
             node = child
         else:
             node.setdefault(relative.parts[-1], None)
+    for raw in directories:
+        node = tree
+        for part in Path(raw).parts:
+            node = node.setdefault(part, {})
 
     lines = [f"  {root.name}/" + _tree_annotate(annotations, ".")]
 
@@ -1384,7 +1423,7 @@ def write_summary_log(dest: Path, payload: Dict[str, Any]) -> None:
                 f"{delta}E = {d_txt} kcal/mol  [{source}]"
             )
             lines.append("      Bond changes:")
-            lines.extend(_format_bond_changes(str(seg.get("bond_changes", ""))))
+            lines.extend(_format_bond_changes(seg.get("bond_changes")))
     else:
         lines.append("  (no segment reports)")
 
@@ -1671,11 +1710,22 @@ def write_summary_log(dest: Path, payload: Dict[str, Any]) -> None:
             note = default_notes.get(rel)
             if note:
                 annotations.setdefault(rel, note)
+        directories = []
+        for post in payload.get("post_segments") or []:
+            segment_dir = f"{SEGMENTS_DIRNAME}/seg_{int(post.get('index', 0) or 0):02d}"
+            for key, name, note in (
+                ("mlip", "structures", "R/TS/P as XYZ and PDB, and the IRC ends before optimization (*_irc)"),
+                ("thermo_conditions", "freq", "Vibrational modes and thermochemistry of R, TS and P"),
+            ):
+                if post.get(key) and (root_out_path / segment_dir / name).is_dir():
+                    directories.append(f"{segment_dir}/{name}")
+                    annotations.setdefault(directories[-1], note)
         lines.extend(
             _format_selected_directory_tree(
                 root_out_path,
                 selected_relative,
                 annotations,
+                directories,
             )
         )
     elif root_out_path:

@@ -209,14 +209,14 @@ def test_aggregate_irc_plots_reversed_energy_series_without_temporary_xyz(tmp_pa
         return write(path, *args, **kwargs)
 
     def capture_image(fig, path, **kwargs):
-        rendered.append((list(fig.data[0].y), path, kwargs))
+        rendered.append((list(fig.axes[0].lines[-1].get_ydata()), path, kwargs))
 
     monkeypatch.setattr(Path, "write_text", capture_write)
-    monkeypatch.setattr(trj2fig, "write_plotly_image", capture_image)
-    monkeypatch.setattr(workflow, "write_plotly_image", capture_image)
+    monkeypatch.setattr(trj2fig, "write_figure", capture_image)
+    monkeypatch.setattr(workflow, "write_figure", capture_image)
     workflow._merge_irc_trajectories_to_single_plot([(first, True), (second, False)], out)
     expected, _, _ = trj2fig.transform_series([-2.5, -2.0, -3.0, -3.25], "init", "kcal", False)
-    assert rendered == [(expected, out, {"scale": 2})]
+    assert rendered == [(expected, out, {})]
     assert not writes
 
 

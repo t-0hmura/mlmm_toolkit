@@ -20,7 +20,7 @@ from typing import List, Optional, Sequence
 import click
 
 from mlmm.core.utils import build_energy_diagram, ensure_dir
-from mlmm.io.plotly_image import write_plotly_image
+from mlmm.io.static_figure import write_figure
 
 _IMG_EXTS = {".png", ".jpg", ".jpeg", ".svg", ".pdf"}
 
@@ -307,7 +307,7 @@ def cli(
         baseline=True,
         showgrid=False,
     )
-    write_plotly_image(fig, out_img, scale=2)
+    write_figure(fig, out_img)
     click.echo(f"[energy-diagram] Saved -> {out_img}")
 
     if out_json:

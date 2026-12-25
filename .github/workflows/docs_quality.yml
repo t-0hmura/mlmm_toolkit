@@ -25,7 +25,7 @@ jobs:
           pip install click==8.3.2 pyyaml numpy biopython scipy ase \
             autograd dask distributed h5py fabric jinja2 joblib \
             matplotlib natsort psutil rmsd sympy scikit-learn \
-            pandas tabulate plotly kaleido ParmEd cffconvert==2.0.0
+            pandas tabulate plotly matplotlib ParmEd cffconvert==2.0.0
 
       - name: Validate citation metadata
         run: cffconvert --validate
