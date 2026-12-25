@@ -297,7 +297,7 @@ grep -rn '# DOMAIN_PURE' mlmm/
 | 2 | Link-atom Hessian B-matrix 投影 | `mlmm/backends/mlmm_calc.py` |
 | 3 | Hessian TS オプティマイザのマクロ / マイクロ交互（RS-P-RFO がデフォルト） | `mlmm/workflows/tsopt.py` |
 | 4 | gpu4pyscf `rks_lowmem` の closed-shell/GPU/lowmem guard | `mlmm/core/dft_settings.py` |
-| 5 | 基底に対応する ECP の自動設定 | `mlmm/workflows/dft.py` |
+| 5 | 基底関数に対応する ECP の自動設定 | `mlmm/workflows/dft.py` |
 | 6 | PHVA + MLIP active-block partial Hessian | `mlmm/workflows/freq.py` |
 | 7 | `bofill_update` advanced-indexing scatter | `mlmm/workflows/tsopt.py` |
 | 8 | 3-layer 5-pass partial Hessian アセンブリ | `mlmm/backends/mlmm_calc.py` |
@@ -311,7 +311,7 @@ grep -rn '# DOMAIN_PURE' mlmm/
 |---|---|---|---|
 | 5-pass Hessian セット | #1, #2, #8, #9 | subtractive ONIOM + link-atom B-matrix + 3-layer アセンブリ + parm7 インデックス | `mlmm/backends/mlmm_calc.py` (9 ルールのうち 3 つのホスト: #1/#2/#8; #9 は `mlmm/io/pdb_indexing.py`) |
 | TS 最適化セット | #3, #7 | マクロ / マイクロ交互 + Bofill scatter | `mlmm/workflows/tsopt.py` |
-| DFT セット | #4, #5 | gpu4pyscf 低メモリ + ECP の自動設定 | `mlmm/core/dft_settings.py` (#4)、`mlmm/workflows/dft.py` (#5) |
+| DFT セット | #4, #5 | gpu4pyscf の低メモリ設定 + ECP の自動設定 | `mlmm/core/dft_settings.py` (#4)、`mlmm/workflows/dft.py` (#5) |
 | 振動セット | #6 | PHVA + MLIP active-block partial Hessian | `mlmm/workflows/freq.py` |
 
 mlmm で実際に読む順序は、まず 5-pass Hessian セット、次に TS セット (#3, #7)、次に DFT (#4, #5)、最後に振動 (#6) です。

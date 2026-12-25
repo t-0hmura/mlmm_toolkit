@@ -307,7 +307,7 @@ All 9 rules apply to `mlmm`:
 | 2 | Link-atom Hessian B-matrix projection | `mlmm/backends/mlmm_calc.py` |
 | 3 | Macro / micro alternation for Hessian TS optimizers (RS-P-RFO default) | `mlmm/workflows/tsopt.py` |
 | 4 | gpu4pyscf `rks_lowmem` closed-shell/GPU/lowmem guard | `mlmm/core/dft_settings.py` |
-| 5 | Automatic ECP of the basis set | `mlmm/workflows/dft.py` |
+| 5 | Automatic ECP assignment from the basis set | `mlmm/workflows/dft.py` |
 | 6 | PHVA + MLIP active-block partial Hessian | `mlmm/workflows/freq.py` |
 | 7 | `bofill_update` advanced-indexing scatter | `mlmm/workflows/tsopt.py` |
 | 8 | 3-layer 5-pass partial Hessian assembly | `mlmm/backends/mlmm_calc.py` |
