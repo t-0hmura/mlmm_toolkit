@@ -152,7 +152,7 @@ def test_rfo_starts_from_the_calculator_hessian(monkeypatch) -> None:
         path_opt_workflow, "LBFGS",
         lambda geom, **kwargs: built.append(("lbfgs", kwargs)) or "lbfgs",
     )
-    geom = object()
+    geom = SimpleNamespace(calculator=None, freeze_atoms=[])
     make = path_opt_workflow._make_single_optimizer
 
     assert make(geom, "rfo", {"hessian_init": "calc", "max_cycles": 3}, {"model_charge": -1}) == "rfo"
