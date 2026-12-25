@@ -1337,8 +1337,8 @@ def test_all_segment_copy_emits_registered_cif_companion(tmp_path: Path) -> None
         seg_dir = _copy_structures_to_seg_dir(
             {"R": xyz}, tmp_path / "out", 1, ".cif"
         )
-        out_pdb = seg_dir / "reactant.pdb"
-        out_cif = seg_dir / "reactant.cif"
+        out_pdb = seg_dir / "seg_01_reactant.pdb"
+        out_cif = seg_dir / "seg_01_reactant.cif"
         assert out_pdb.exists()
         assert out_cif.exists()
         data = MMCIF2Dict(str(out_cif))
@@ -1346,7 +1346,7 @@ def test_all_segment_copy_emits_registered_cif_companion(tmp_path: Path) -> None
         assert data["_atom_site.auth_seq_id"] == ["10001"]
     finally:
         unregister_coordinate_template(pdb)
-        unregister_coordinate_template(tmp_path / "out" / "segments" / "seg_01" / "reactant.pdb")
+        unregister_coordinate_template(tmp_path / "out" / "segments" / "seg_01" / "seg_01_reactant.pdb")
 
 
 @pytest.mark.parametrize(

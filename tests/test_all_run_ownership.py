@@ -140,8 +140,8 @@ def test_all_binds_run_id_and_restores_process_state(
 
 def test_key_outputs_exclude_stale_and_undeclared(tmp_path: Path) -> None:
     root = tmp_path / "out"
-    current_segment = root / "segments" / "seg_01" / "ts.pdb"
-    stale_segment = root / "segments" / "seg_02" / "ts.pdb"
+    current_segment = root / "segments" / "seg_01" / "seg_01_ts.pdb"
+    stale_segment = root / "segments" / "seg_02" / "seg_02_ts.pdb"
     stale_diagram = root / "irc_plot_all.png"
     for path in (current_segment, stale_segment, stale_diagram):
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -160,7 +160,7 @@ def test_key_outputs_exclude_stale_and_undeclared(tmp_path: Path) -> None:
     key_outputs = all_workflow._current_key_output_files(manifest, root)
 
     assert "seg_01" in key_outputs
-    assert "ts.pdb" in key_outputs["seg_01"]["files"]
+    assert "seg_01_ts.pdb" in key_outputs["seg_01"]["files"]
     assert "seg_02" not in key_outputs
     assert "irc_plot_all.png" not in key_outputs
     assert "summary.json" in key_outputs
@@ -202,7 +202,7 @@ def test_publish_and_seg_copy_track_only_current_run(tmp_path: Path) -> None:
     out_dir = tmp_path / "out"
     out_dir.mkdir()
     # Stale artifacts from a prior invocation that this run never rewrites.
-    prior_seg = out_dir / "segments" / "seg_09" / "reactant.xyz"
+    prior_seg = out_dir / "segments" / "seg_09" / "seg_09_reactant.xyz"
     prior_seg.parent.mkdir(parents=True)
     prior_seg.write_text("2\nstale\nH 0 0 0\nH 0 0 0.7\n", encoding="utf-8")
     stale_plot = out_dir / "irc_plot_all.png"
@@ -232,7 +232,7 @@ def test_publish_and_seg_copy_track_only_current_run(tmp_path: Path) -> None:
 
     assert "summary.json" in key_files
     assert "seg_01" in key_files
-    assert "reactant.xyz" in key_files["seg_01"]["files"]
+    assert "seg_01_reactant.xyz" in key_files["seg_01"]["files"]
     # Stale prior-run outputs never rewritten this run are excluded.
     assert "seg_09" not in key_files
     assert "irc_plot_all.png" not in key_files
@@ -244,7 +244,7 @@ def test_publish_and_seg_copy_track_only_current_run(tmp_path: Path) -> None:
     internal = json.loads(internal_path.read_text(encoding="utf-8"))
     assert internal["run_id"] == manifest.run_id
     assert "output.public.summary.json" in internal["produced"]
-    assert "output.public.segments/seg_01/reactant.xyz" in internal["produced"]
+    assert "output.public.segments/seg_01/seg_01_reactant.xyz" in internal["produced"]
     assert "output.public.irc_plot_all.png" not in internal["produced"]
 
 

@@ -60,14 +60,14 @@ def test_segment_copies_take_the_xyz_of_each_saved_structure(
     for state in ("reactant", "ts", "product"):
         saved = segment / "structures" / f"{state}.xyz"
         if xyz_inputs:
-            published = segment / f"{state}.xyz"
+            published = segment / f"seg_01_{state}.xyz"
             assert published.read_text(encoding="utf-8") == saved.read_text(encoding="utf-8")
-            assert not (segment / f"{state}.pdb").exists()
+            assert not (segment / f"seg_01_{state}.pdb").exists()
         else:
-            published = segment / f"{state}.pdb"
+            published = segment / f"seg_01_{state}.pdb"
             assert published.read_bytes() == saved.with_suffix(".pdb").read_bytes()
             assert published.read_text(encoding="utf-8").startswith(("ATOM", "HETATM", "MODEL", "REMARK", "CRYST1"))
-            assert not (segment / f"{state}.xyz").exists()
+            assert not (segment / f"seg_01_{state}.xyz").exists()
 
 
 def test_hei_pocket_pdb_takes_the_mmcif_template_of_the_topology(tmp_path: Path) -> None:
