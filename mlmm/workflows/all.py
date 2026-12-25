@@ -110,6 +110,7 @@ from pysisyphus.constants import BOHR2ANG, AU2KCALPERMOL
 
 # Local imports from the package
 from mlmm.workflows.extract import (
+    AtomLimitError,
     _substrate_residues_for_structs,
     add_selection_options,
     amino_acids_with_modified_residues,
@@ -6196,6 +6197,8 @@ def cli(
                     max_atoms=int(max_atoms),
                     min_atoms=int(min_atoms),
                 )
+            except AtomLimitError as exc:
+                raise click.UsageError(str(exc)) from exc
             except Exception as exc:
                 raise click.ClickException(
                     f"[all] --dry-run extract pre-check failed: {exc}"
@@ -6540,6 +6543,8 @@ def cli(
                 max_atoms=int(max_atoms),
                 min_atoms=int(min_atoms),
             )
+        except AtomLimitError as e:
+            raise click.UsageError(str(e))
         except Exception as e:
             raise click.ClickException(f"[all] Extractor failed: {e}")
 

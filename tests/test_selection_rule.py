@@ -628,3 +628,12 @@ def test_end_cap_touching_a_center_with_its_methyl_is_kept_whole(tmp_path):
     residues = _residues(output)
     assert set(residues[("ACE", 1)]) == {"CH3", "C", "O", "H1"}
     assert result["uncapped_boundaries"] == []
+
+
+def test_cli_reports_centers_above_the_atom_limit_as_a_usage_error(tmp_path):
+    source = _write(tmp_path / "in.pdb", [("C1", GLU_SITE), ("C2", (40.0, 40.0, 40.0))])
+    result = CliRunner().invoke(cli, [
+        "-i", str(source), "-c", "LIG", "-o", str(tmp_path / "m.pdb"), "--selection", "rule", "--max", "1"])
+    assert result.exit_code == 2
+    assert result.output.splitlines()[-1] == (
+        "Error: The centers and --selected-resn alone give 2 atoms, more than --max-atoms 1.")

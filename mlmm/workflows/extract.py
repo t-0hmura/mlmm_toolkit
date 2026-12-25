@@ -156,6 +156,10 @@ _MAX_BOUNDARY_BOND_DISTANCE = _BOUNDARY_BOND_SCALE * 2.0 * max(
 
 
 
+class AtomLimitError(ValueError):
+    """The centers and --selected-resn alone exceed --max-atoms."""
+
+
 def add_selection_options(command):
     """Options of --selection rule, shared by ``extract`` and ``all``."""
     for option in reversed((
@@ -381,7 +385,10 @@ def cli(
         ligand_charge=ligand_charge,
         verbose=True,  # INFO lines now gated by the unified global -v level
     )
-    result = extract(ns, api=out_json)
+    try:
+        result = extract(ns, api=out_json)
+    except AtomLimitError as exc:
+        raise click.UsageError(str(exc)) from exc
 
     if out_json and result is not None:
         from pathlib import Path as _Path
@@ -1406,8 +1413,8 @@ def _report_rule_selection(structure, units, unit_ids, removed, added, n_atoms, 
                    tag, _fmt_fid(structure, fid), unit.reason, unit.distance, min_atoms)
     _echo_info("%s Rule selection: %d atoms (range %d-%d).", tag, n_atoms, min_atoms, max_atoms, level=1)
     if n_atoms > max_atoms:
-        raise ValueError(
-            f"{tag} The centers and --selected-resn alone give {n_atoms} atoms, "
+        raise AtomLimitError(
+            f"The centers and --selected-resn alone give {n_atoms} atoms, "
             f"more than --max-atoms {max_atoms}."
         )
     if n_atoms < min_atoms:

@@ -119,3 +119,13 @@ def test_rule_model_becomes_the_ml_region(tmp_path):
 
     assert atoms(region) == atoms(pocket)
     assert set(atoms(region)) < set(atoms(source))
+
+
+@pytest.mark.parametrize("extra", [["--dry-run"], []], ids=["dry-run", "run"])
+def test_all_reports_centers_above_the_atom_limit_as_a_usage_error(tmp_path, monkeypatch, extra):
+    monkeypatch.setattr(all_workflow, "_missing_ambertools_commands", lambda *_a, **_k: [])
+    result = run_all(tmp_path, monkeypatch, parm=False, model_pdb=False,
+                     extra=["-c", "MOL", "--tsopt", "--selection", "rule", "--max", "1", *extra]).result
+    assert result.exit_code == 2
+    assert result.output.splitlines()[-1] == (
+        "Error: The centers and --selected-resn alone give 2 atoms, more than --max-atoms 1.")
