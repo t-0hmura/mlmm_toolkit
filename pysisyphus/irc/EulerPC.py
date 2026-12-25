@@ -36,6 +36,10 @@ import torch
 
 
 class EulerPC(IRC):
+    # Finest mBS level (640 points) tried when the corrector path reverses.
+    # Steps without a reversal usually converge at about this level.
+    max_reversal_level = 5
+
     def __init__(
         self,
         *args,
@@ -377,10 +381,13 @@ class EulerPC(IRC):
     def _mbs(self, init_mw_coords, step_length, dwi, get_integration_length, log, n_dof=None):
         """Modified Bulirsch-Stoer integration on the DWI surface.
 
-        Returns the corrected coordinates and, when the path reversed, the
-        oscillation message (already logged). ``n_dof`` is the number of
-        coordinates behind ``init_mw_coords`` when it is a projection; the
-        Richardson RMS error is taken over them.
+        A level on which the path reverses is dropped, and the extrapolation
+        starts again at the next finer one.
+
+        Returns the corrected coordinates and, when no finer level reached the
+        target either, the oscillation message (already logged). ``n_dof`` is
+        the number of coordinates behind ``init_mw_coords`` when it is a
+        projection; the Richardson RMS error is taken over them.
         """
         # A q-space microstep advances the unweighted path by a
         # mass-dependent amount. Bound by the heaviest active component,
@@ -389,6 +396,8 @@ class EulerPC(IRC):
 
         errors = list()
         richardson = dict()
+        k0 = 0  # coarsest level of the extrapolation
+        reversal = None
         for k in range(15):
             _prof.count("corr", "levels")
             points = 20 * (2**k)
@@ -402,8 +411,19 @@ class EulerPC(IRC):
                 max_euler_steps, get_integration_length, log,
             )
             if status == "oscillated":
-                # A reversal on the interpolated DWI surface is not a PES
-                # failure; end only the corrector and keep the last point.
+                if reversal is None:
+                    reversal = (k, points, cur_coords)
+                if k < self.max_reversal_level:
+                    # Where the gradient is small, long microsteps zig-zag
+                    # across stiff directions such as X-H stretches.
+                    log(f"\tk={k:02d} points={points: >4d} oscillated; refining.")
+                    k0 = k + 1
+                    continue
+            if status != "reached" and reversal is not None:
+                # Shorter microsteps do not help, as at a minimum of the
+                # interpolated DWI surface. This is not a PES failure; end only
+                # the corrector and keep the last point before the first reversal.
+                k, points, cur_coords = reversal
                 msg = (
                     "Corrector-Euler integration oscillated at level "
                     f"{k} ({points} points); keeping the last "
@@ -420,16 +440,16 @@ class EulerPC(IRC):
 
             # Refine using Richardson extrapolation
             # Set additional values using Richard extrapolation
-            for j in range(1, k + 1):
+            for j in range(1, k - k0 + 1):
                 richardson[(k, j)] = (
                     (2**j) * richardson[(k, j - 1)] - richardson[(k - 1, j - 1)]
                 ) / (2**j - 1)
             # Can only be done after the second successful integration
-            if k > 0:
+            if k > k0:
                 # Error estimate according to Numerical Recipes Eq. (17.3.9).
                 # We compare the last two entries/columns in the current row.
                 # RMS error
-                squares = (richardson[(k, k)] - richardson[(k, k - 1)]) ** 2
+                squares = (richardson[(k, k - k0)] - richardson[(k, k - k0 - 1)]) ** 2
                 if n_dof is None:
                     error = np.sqrt(np.mean(squares))
                 else:
@@ -442,9 +462,9 @@ class EulerPC(IRC):
             raise Exception("Richardson did not converge!")
 
         log(
-            f"Returning corrected mass-weighted coordinates from richardson[({k},{k})]"
+            f"Returning corrected mass-weighted coordinates from richardson[({k},{k - k0})]"
         )
-        return richardson[(k, k)], None
+        return richardson[(k, k - k0)], None
 
     def _corrector_level_host(
         self, init_mw_coords, step_length, dwi, k, points, corr_step_length,

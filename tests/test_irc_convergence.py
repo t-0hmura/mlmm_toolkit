@@ -242,3 +242,54 @@ def test_short_predictor_ends_the_branch_at_the_minimum(tmp_path, rms_grad_thres
         assert branch.stop_reason.startswith("Predictor integration exhausted")
         assert branch.frames < 20
         assert not branch.converged
+
+
+# ---- corrector refinement ----
+
+
+def _bare_corrector(n_dof, log=None):
+    irc = EulerPC.__new__(EulerPC)
+    irc._m_sqrt = np.ones(n_dof)
+    irc._act_dofs = np.arange(n_dof)
+    irc.log = (lambda *_: None) if log is None else log
+    return irc
+
+
+def test_corrector_refines_a_zigzag_across_a_stiff_direction(capsys) -> None:
+    """A gentle slope along x with a stiff valley wall in y, as at an X-H stretch."""
+
+    class StiffValley:
+        @staticmethod
+        def interpolate(coords, gradient=True):
+            return 0.0, np.array([-3.0e-4, 0.6 * coords[1]])
+
+    start = np.array([0.0, 2.0e-3])
+    corrected = _bare_corrector(2).corrector_step(start, 0.1, StiffValley())
+    assert np.linalg.norm(corrected - start) == pytest.approx(0.1, abs=1e-3)
+    assert abs(corrected[1]) < 1.0e-3
+    assert "oscillated" not in capsys.readouterr().out
+
+
+def test_corrector_keeps_the_reversal_point_when_finer_levels_fail(capsys) -> None:
+    """After a reversal, a finer level that runs out of microsteps does not raise."""
+
+    class ReversesThenCircles:
+        calls = 0
+
+        def interpolate(self, coords, gradient=True):
+            self.calls += 1
+            if self.calls <= 2:
+                return 0.0, np.array([-1.0 if self.calls == 1 else 1.0, 0.0])
+            angle = 0.5 * np.pi * self.calls
+            return 0.0, np.array([np.cos(angle), np.sin(angle)])
+
+    corrected = _bare_corrector(2).corrector_step(np.zeros(2), 0.1, ReversesThenCircles())
+    np.testing.assert_allclose(corrected, [0.1 / 19, 0.0])
+    assert "oscillated at level 0" in capsys.readouterr().out
+
+
+def test_corrector_follows_a_flat_valley_past_a_stiff_stretch(tmp_path) -> None:
+    branch = _valley(_run(tmp_path, "OHO"))
+    assert not branch.energy_converged
+    assert branch.frames > 15
+    assert branch.drop < -0.5
