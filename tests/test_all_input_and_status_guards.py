@@ -92,6 +92,10 @@ def test_each_basis_gets_the_ecp_it_was_made_for(basis, symbol, valence) -> None
     gto = pytest.importorskip("pyscf.gto")
     from mlmm.core.dft_settings import automatic_ecp
 
+    try:
+        gto.basis.load(basis.removeprefix("unc-"), symbol)
+    except RuntimeError:  # BasisNotFoundError; the oldest supported PySCF has fewer sets
+        pytest.skip(f"this PySCF has no {basis} for {symbol}")
     mol = gto.Mole()
     mol.atom, mol.basis, mol.verbose = [(symbol, (0.0, 0.0, 0.0))], basis, 0
     mol.ecp = automatic_ecp(basis, [symbol]) or {}
