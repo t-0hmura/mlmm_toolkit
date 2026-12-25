@@ -136,6 +136,7 @@ from mlmm.workflows import irc as _irc_cli
 from mlmm.io.trj2fig import build_figure, run_trj2fig, transform_series
 from mlmm.io.static_figure import write_figure
 from mlmm.io.path_mode_cache import load_path_mode_cache, write_path_mode_cache
+from mlmm.io.bio_pdb import ResumedResidueBuilder
 from mlmm.io.pdb_indexing import INTERNAL_MODEL_IDS
 from mlmm.io.summary import (
     emit_method_citations,
@@ -1377,7 +1378,7 @@ def _derive_charge_from_ligand_charge_when_extract_skipped(
     if ligand_charge is None:
         return None
     try:
-        parser = PDB.PDBParser(QUIET=True)
+        parser = PDB.PDBParser(QUIET=True, structure_builder=ResumedResidueBuilder())
         complex_struct = parser.get_structure("complex", str(pdb_path))
         template = coordinate_template_for(pdb_path)
         if template is not None:
@@ -1439,7 +1440,7 @@ def _derive_ml_charge_from_layered_pdb(
     try:
         from mlmm.workflows.extract import compute_charge_summary
 
-        parser = PDB.PDBParser(QUIET=True)
+        parser = PDB.PDBParser(QUIET=True, structure_builder=ResumedResidueBuilder())
         st = parser.get_structure("complex", str(pdb_path))
         template = coordinate_template_for(pdb_path)
         if template is not None:

@@ -2854,3 +2854,40 @@ def test_waters_with_one_number_keep_the_atom_order_of_the_file(tmp_path):
                 if line.startswith(("ATOM  ", "HETATM"))] == [1.0, 2.0, 3.0, 4.0, 5.0]
     finally:
         prepared.cleanup()
+
+
+@pytest.mark.parametrize("suffix", ["pdb", "cif"])
+def test_hydrogens_of_a_ligand_listed_after_other_residues_stay_in_the_model(tmp_path, suffix):
+    from mlmm.workflows.extract import extract_api
+
+    rows = [("C1", "LIG", 200, 0.0, 0.0), ("O1", "LIG", 200, 1.4, 0.0), ("O", "HOH", 301, 3.6, 0.0),
+            ("O", "HOH", 302, 60.0, 0.0), ("H1", "LIG", 200, -0.6, 0.9), ("H2", "LIG", 200, -0.6, -0.9),
+            ("H1", "HOH", 301, 4.2, 0.7), ("H1", "HOH", 302, 60.6, 0.7)]
+    source = tmp_path / f"in.{suffix}"
+    if suffix == "cif":
+        _audit_cif(source, [("HETATM", name[0], name, resname, "A", number, x, y, 0, 0)
+                            for name, resname, number, x, y in rows])
+    else:
+        source.write_text("".join(
+            _audit_pdb_atom(i, f" {name:<3}", resname, "A", number, (x, y, 0), name[0])
+            for i, (name, resname, number, x, y) in enumerate(rows, start=1)) + "END\n")
+    output = tmp_path / "model.pdb"
+    summary = extract_api([str(source)], "LIG", [str(output)], radius=3.0, ligand_charge="LIG:-3")["charge_summary"]
+    model = [(line[17:20], line[12:16].strip()) for line in output.read_text().splitlines()
+             if line.startswith(("ATOM  ", "HETATM"))]
+    assert model == [("LIG", "C1"), ("LIG", "O1"), ("LIG", "H1"), ("LIG", "H2"), ("HOH", "O"), ("HOH", "H1")]
+    assert summary["total_charge"] == -3
+
+
+def test_charge_counts_a_ligand_with_hydrogens_after_other_residues_once(tmp_path):
+    from mlmm.core.utils import prepare_input_structure
+    from mlmm.workflows.all import _derive_charge_from_ligand_charge_when_extract_skipped
+
+    source = tmp_path / "in.cif"
+    _audit_cif(source, [("HETATM", name[0], name, resname, "A", number, x, 0, 0, 0) for name, resname, number, x in (
+        ("C1", "LIG", 200, 0.0), ("O", "HOH", 301, 5.0), ("H1", "LIG", 200, 1.0))])
+    prepared = prepare_input_structure(source)
+    try:
+        assert _derive_charge_from_ligand_charge_when_extract_skipped(prepared.source_path, "LIG:-3") == -3
+    finally:
+        prepared.cleanup()

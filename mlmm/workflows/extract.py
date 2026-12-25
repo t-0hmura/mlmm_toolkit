@@ -31,6 +31,7 @@ from pysisyphus.constants import BOHR2ANG
 from pysisyphus.elem_data import COVALENT_RADII
 
 from mlmm.io.pdb_indexing import INTERNAL_MODEL_IDS
+from mlmm.io.bio_pdb import ResumedResidueBuilder
 from mlmm.io.structure_formats import (
     CIF_SUFFIXES,
     CoordinateTemplate,
@@ -433,7 +434,7 @@ def cli(
     )
 
 
-class _ExtractStructureBuilder(PDB.StructureBuilder.StructureBuilder):
+class _ExtractStructureBuilder(ResumedResidueBuilder):
     """Use the PDB reader's element rules for blank element columns."""
 
     def init_atom(self, name, coord, b_factor, occupancy, altloc, fullname,

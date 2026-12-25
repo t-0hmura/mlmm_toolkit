@@ -87,6 +87,7 @@ def _derive_charge_from_ligand_charge(
     if ligand_charge is None:
         return None
     from Bio import PDB as BioPDB
+    from mlmm.io.bio_pdb import ResumedResidueBuilder
     from mlmm.io.structure_formats import (
         attach_template_metadata,
         coordinate_template_for,
@@ -104,7 +105,7 @@ def _derive_charge_from_ligand_charge(
     if is_cif_path(pdb_path):
         complex_struct = load_structure(str(pdb_path), "complex")
     else:
-        parser = BioPDB.PDBParser(QUIET=True)
+        parser = BioPDB.PDBParser(QUIET=True, structure_builder=ResumedResidueBuilder())
         complex_struct = parser.get_structure("complex", str(pdb_path))
         template = coordinate_template_for(pdb_path)
         if template is not None:
