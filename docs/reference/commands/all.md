@@ -34,6 +34,35 @@ Options:
                                   and full structures are used directly.
   -o, --out-dir DIRECTORY         Top-level output directory.  [default:
                                   result_all]
+  --selection [radius|rule]       How residues are chosen. 'radius': residues
+                                  with an atom within -r/--radius of a center
+                                  atom. 'rule': residues with a heavy atom
+                                  within 3.5 Å of a center heavy atom and waters
+                                  bound to a center (first sphere), then their
+                                  salt-bridge, metal-coordination and hydrogen-
+                                  bond partners (second sphere). 'rule' keeps
+                                  the main chain only as peptide units (CA, C
+                                  and O of one residue with N, H and CA of the
+                                  next) on the side in contact, and fits the
+                                  model to --min-atoms and --max-atoms.
+                                  [default: radius]
+  --max-atoms, --max INTEGER RANGE
+                                  Largest model for --selection rule (all output
+                                  atoms, link H included with --add-linkh).
+                                  Above it, residues, waters and peptide units
+                                  are removed in this order: second-sphere
+                                  nonpolar, second-sphere polar, first-sphere
+                                  nonpolar, second-sphere chargeable (Asp, Glu,
+                                  Lys, Arg, His, other charged amino acids and
+                                  ions), first-sphere polar, first-sphere
+                                  chargeable; within each group the farthest
+                                  from the centers goes first.  [default: 300;
+                                  x>=1]
+  --min-atoms, --min INTEGER RANGE
+                                  Smallest model for --selection rule. Below it,
+                                  hydrogen-bond partners of the model and then
+                                  the residues nearest to the centers are added,
+                                  up to --max-atoms.  [default: 0; x>=0]
   -r, --radius FLOAT RANGE        Inclusion cutoff (Å) around center atoms. 0
                                   disables radius-based expansion.  [default:
                                   2.6; x>=0.0]

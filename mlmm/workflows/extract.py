@@ -22,6 +22,7 @@ import re
 from typing import Dict, List, Set, Tuple, Iterable, Any, Optional, Sequence, Mapping
 
 import click
+from click.core import ParameterSource
 from mlmm.core.output import emit
 import numpy as np
 from Bio import PDB
@@ -154,6 +155,60 @@ _MAX_BOUNDARY_BOND_DISTANCE = _BOUNDARY_BOND_SCALE * 2.0 * max(
 
 
 
+def add_selection_options(command):
+    """Options of --selection rule, shared by ``extract`` and ``all``."""
+    for option in reversed((
+        click.option(
+            "--selection",
+            type=click.Choice(["radius", "rule"]), default="radius", show_default=True,
+            help=(
+                "How residues are chosen. 'radius': residues with an atom within -r/--radius of a center atom. "
+                "'rule': residues with a heavy atom within 3.5 Å of a center heavy atom and waters bound "
+                "to a center (first sphere), then their salt-bridge, metal-coordination and hydrogen-bond "
+                "partners (second sphere). 'rule' keeps the main chain only as peptide units (CA, C and O of one "
+                "residue with N, H and CA of the next) on the side in contact, and fits the model to "
+                "--min-atoms and --max-atoms."
+            ),
+        ),
+        click.option(
+            "--max-atoms", "--max",
+            type=click.IntRange(min=1), default=300, show_default=True,
+            help=(
+                "Largest model for --selection rule (all output atoms, link H included with --add-linkh). Above it, residues, "
+                "waters and peptide units are removed in this order: second-sphere nonpolar, second-sphere "
+                "polar, first-sphere nonpolar, second-sphere chargeable (Asp, Glu, Lys, Arg, His, other charged "
+                "amino acids and ions), first-sphere polar, first-sphere chargeable; within each group the "
+                "farthest from the centers goes first."
+            ),
+        ),
+        click.option(
+            "--min-atoms", "--min",
+            type=click.IntRange(min=0), default=0, show_default=True,
+            help=(
+                "Smallest model for --selection rule. Below it, hydrogen-bond partners of the model and then "
+                "the residues nearest to the centers are added, up to --max-atoms."
+            ),
+        ),
+    )):
+        command = option(command)
+    return command
+
+
+def check_selection_options(ctx: click.Context, selection: str, max_atoms: int, min_atoms: int) -> None:
+    """Reject explicit options that the chosen --selection does not use."""
+    other, options = (
+        ("radius", (("radius", "-r/--radius"), ("radius_het2het", "--radius-het2het"),
+                    ("exclude_backbone", "--exclude-backbone")))
+        if selection == "rule"
+        else ("rule", (("max_atoms", "--max-atoms"), ("min_atoms", "--min-atoms")))
+    )
+    unused = [flag for name, flag in options if ctx.get_parameter_source(name) is ParameterSource.COMMANDLINE]
+    if unused:
+        raise click.UsageError(f"{', '.join(unused)} can be used only with --selection {other}.")
+    if selection == "rule" and min_atoms > max_atoms:
+        raise click.UsageError(f"--min-atoms {min_atoms} is larger than --max-atoms {max_atoms}.")
+
+
 @click.command(
     name="extract",
     help=(
@@ -200,6 +255,7 @@ _MAX_BOUNDARY_BOND_DISTANCE = _BOUNDARY_BOND_SCALE * 2.0 * max(
         "inputs, one path writes a multi-model file, and one path per input writes separate files."
     ),
 )
+@add_selection_options
 @click.option(
     "-r", "--radius",
     type=click.FloatRange(min=0.0), default=2.6, show_default=True,
@@ -270,6 +326,9 @@ def cli(
     complex_pdb: Sequence[str],
     substrate_pdb: str,
     output_pdb: Sequence[str],
+    selection: str,
+    max_atoms: int,
+    min_atoms: int,
     radius: float,
     radius_het2het: float,
     include_h2o: bool,
@@ -294,6 +353,7 @@ def cli(
         allowed_values=collect_option_values(_argv, ("-i", "--input", "-o", "--output")),
         consumed_values=[*complex_pdb, *output_pdb],
     )
+    check_selection_options(ctx, selection, max_atoms, min_atoms)
     # Accept space-separated multi-input / -output (``-i a.pdb b.pdb``), consistent with
     # `all` / `path-opt` / `path-search`: collect every value following each -i / -o from the
     # raw argv (a single -i may be followed by several paths; repeated -i / -o also works).
@@ -307,6 +367,9 @@ def cli(
         complex_pdb=input_list,
         substrate_pdb=substrate_pdb,
         output_pdb=output_list,
+        selection=selection,
+        max_atoms=max_atoms,
+        min_atoms=min_atoms,
         radius=radius,
         radius_het2het=radius_het2het,
         include_h2o=include_h2o,
@@ -348,8 +411,9 @@ def cli(
                 for path, original in zip(output_paths, result["outputs"])
             },
             "center": substrate_pdb,
-            "radius": radius,
-            "exclude_backbone": exclude_backbone,
+            **({"selection": selection, "max_atoms": max_atoms, "min_atoms": min_atoms}
+               if selection == "rule"
+               else {"radius": radius, "exclude_backbone": exclude_backbone}),
             "include_h2o": include_h2o,
             "ligand_charge_input": ligand_charge,
             "input_files": [str(p) for p in input_list],

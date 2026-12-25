@@ -111,7 +111,9 @@ from pysisyphus.constants import BOHR2ANG, AU2KCALPERMOL
 # Local imports from the package
 from mlmm.workflows.extract import (
     _substrate_residues_for_structs,
+    add_selection_options,
     amino_acids_with_modified_residues,
+    check_selection_options,
     compute_charge_summary,
     extract_api,
     load_structure,
@@ -4548,6 +4550,8 @@ _ALL_PRIMARY_HELP_OPTIONS = frozenset(
         "--parm7",
         "--model-pdb",
         "--detect-layer",
+        "--selection",
+        "--max-atoms",
         "-r",
         "--radius",
         "--selected-resn",
@@ -4616,6 +4620,7 @@ def _configure_all_help_visibility(command: click.Command) -> None:
     help="Top-level output directory."
 )
 # ===== Extractor knobs (subset of extract.parse_args) =====
+@add_selection_options
 @click.option(
     "-r", "--radius", type=click.FloatRange(min=0.0), default=2.6, show_default=True,
     help=(
@@ -5155,6 +5160,9 @@ def cli(
     input_paths: Sequence[Path],
     center_spec: Optional[str],
     out_dir: Path,
+    selection: str,
+    max_atoms: int,
+    min_atoms: int,
     radius: float,
     radius_het2het: float,
     include_h2o: bool,
@@ -5626,6 +5634,7 @@ def cli(
     # echo still reported the value.
     if max_depth is not None and not refine_path:
         raise click.UsageError("--max-depth requires --refine-path.")
+    check_selection_options(ctx, selection, max_atoms, min_atoms)
 
     if single_tsopt_mode:
         all_mode = "tsopt-only"
@@ -6183,6 +6192,9 @@ def cli(
                     modified_residue=modified_residue or "",
                     ligand_charge=ligand_charge,
                     verbose=False,
+                    selection=selection,
+                    max_atoms=int(max_atoms),
+                    min_atoms=int(min_atoms),
                 )
             except Exception as exc:
                 raise click.ClickException(
@@ -6524,6 +6536,9 @@ def cli(
                 modified_residue=modified_residue or "",
                 ligand_charge=ligand_charge,
                 verbose=True,  # extractor INFO now gated by the unified global -v level
+                selection=selection,
+                max_atoms=int(max_atoms),
+                min_atoms=int(min_atoms),
             )
         except Exception as e:
             raise click.ClickException(f"[all] Extractor failed: {e}")
@@ -6876,6 +6891,9 @@ def cli(
         "add_linkh": bool(add_linkh),
         "selected_resn": str(selected_resn or ""),
         "modified_residue": str(modified_residue or ""),
+        # Recorded for "rule" only, so that runs saved without these keys still resume.
+        **({"selection": selection, "max_atoms": int(max_atoms), "min_atoms": int(min_atoms)}
+           if selection == "rule" else {}),
         "ligand_charge": None if ligand_charge is None else str(ligand_charge),
         "parm7_sha256": parm7_content_sha256(real_parm7_path),
         "model_region_sha256": file_sha256(ml_region_pdb),

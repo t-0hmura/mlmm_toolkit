@@ -793,6 +793,8 @@ _SUBCOMMAND_PRIMARY_HELP_OPTIONS: dict[str, frozenset[str]] = {
             "--center",
             "-o",
             "--output",
+            "--selection",
+            "--max-atoms",
             "-r",
             "--radius",
             "--selected-resn",
