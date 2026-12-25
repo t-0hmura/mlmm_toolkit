@@ -162,6 +162,10 @@ TERMINAL_RESNAME_BASE: Mapping[str, str] = MappingProxyType({
 
 WATER_RES: frozenset = frozenset({"HOH", "WAT", "H2O", "DOD", "TIP", "TIP3", "SOL"})
 
+# End caps of a peptide chain. --selection rule counts all their atoms as main chain and
+# keeps the whole cap when a peptide unit reaches it.
+CAP_RESNAMES: frozenset = frozenset({"ACE", "NME", "NHE"})
+
 DISULFIDE_CUTOFF = 2.5   # Å Sγ–Sγ (SG–SG)
 EXACT_EPS = 1e-3         # Å tolerance for exact match
 
