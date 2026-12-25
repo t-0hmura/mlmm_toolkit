@@ -1377,9 +1377,11 @@ def _derive_charge_from_ligand_charge_when_extract_skipped(
         else:
             restore_pdb_terminal_resnames(complex_struct, pdb_path)
         selected_ids = {res.get_full_id() for res in complex_struct.get_residues()}
+        amino_acids = amino_acids_with_modified_residues(modified_residue)
         keep_ncap_ids, keep_ccap_ids = infer_present_terminal_cap_ids(
             complex_struct,
             selected_ids,
+            amino_acids,
         )
         summary = compute_charge_summary(
             complex_struct,
@@ -1388,7 +1390,7 @@ def _derive_charge_from_ligand_charge_when_extract_skipped(
             ligand_charge,
             keep_ncap_ids=keep_ncap_ids,
             keep_ccap_ids=keep_ccap_ids,
-            amino_acids=amino_acids_with_modified_residues(modified_residue),
+            amino_acids=amino_acids,
         )
         log_charge_summary("[all]", summary)
         q_total = float(summary.get("total_charge", 0.0))

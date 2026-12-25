@@ -56,6 +56,8 @@ from mlmm.workflows.charge_prep import resolve_charge_spin_or_raise
 from mlmm.core.utils import (
     apply_layer_freeze_constraints,
     convert_xyz_to_pdb,
+    movable_atoms_outside_hessian,
+    require_movable_atoms_in_hessian,
     set_convert_file_enabled,
     is_convert_file_enabled,
     load_yaml_dict,
@@ -140,6 +142,9 @@ def _make_single_optimizer(
         return LBFGS(g, **args)
     if opt_kind != "rfo":
         raise ValueError(f"Unknown single-structure optimizer kind '{opt_kind}'.")
+    require_movable_atoms_in_hessian(
+        "RFO of a single structure", movable_atoms_outside_hessian(g.calculator, g.freeze_atoms)
+    )
     if str(args.get("hessian_init", "calc")).lower() == "calc":
         if calc_cfg is None:
             raise ValueError("RFO with hessian_init 'calc' needs the ML/MM calculator settings.")

@@ -221,7 +221,7 @@ def _exact_int(value: Any, path: str) -> int:
 _ECP_FAMILIES = (
     (("def2", "madef2", "dhf", "pob"), 37),
     (("lanl", "stuttgart", "crenb", "sbkjc"), 11),
-    (("ccecp",), 3),
+    (("ccecp", "bfd"), 3),
 )
 
 
@@ -234,15 +234,21 @@ def automatic_ecp(basis: str, symbols: Iterable[str]) -> Any:
     from pyscf import gto
 
     # PySCF has some sets without the potentials under the same name.
-    key = "".join(c for c in str(basis).casefold() if c not in "-_ ")
-    names = [str(basis)]
+    contracted = re.sub(r"^unc[-_ ]*", "", str(basis), flags=re.IGNORECASE)
+    key = "".join(c for c in contracted.casefold() if c not in "-_ ")
+    names = [contracted]
     first = next((z for heads, z in _ECP_FAMILIES if key.startswith(heads)), None)
     if key.startswith(("def2", "madef2")):
         names += ["def2-svp", "def2-ECP"]  # the second holds Ce to Lu
     elif key.startswith(("cc", "augcc")) and key.endswith("pp"):
         names, first = names + ["cc-pvtz-pp"], 19
+    elif key.startswith(("cc", "augcc")) and key.endswith("ppnr"):
+        first = 19  # nonrelativistic potentials, which PySCF does not name after the basis
     elif key.startswith("ccecp"):
-        names.append("ccecp")
+        # The variants have other cores: ccECP-He, ccECP-reg, ccECP-28, ccECP-36.
+        names.append(re.match(r"ccecp(he|reg|28|36)?", key).group())
+    elif key.startswith("bfd"):
+        names.append("bfd")
     result = {}
     for symbol in sorted({str(symbol) for symbol in symbols}):
         for name in names:
@@ -257,7 +263,8 @@ def automatic_ecp(basis: str, symbols: Iterable[str]) -> Any:
             if first is not None and int(gto.charge(symbol)) >= first:
                 raise click.BadParameter(
                     f"The basis set {basis} needs an effective core potential for {symbol}, "
-                    "and PySCF has none under this name. Set dft.ecp in the YAML."
+                    "and PySCF has none under this name. Set dft.ecp in the YAML "
+                    "(calc.dft.pyscf.mol.ecp with -b dft)."
                 )
     return result or None
 

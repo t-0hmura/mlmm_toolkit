@@ -85,7 +85,9 @@ def test_movable_atoms_outside_the_hessian_stop_the_run():
     ("def2-svp", "Zn", 30), ("def2-tzvpd", "I", 25), ("ma-def2-tzvp", "I", 25), ("def2-mtzvp", "Ru", 16),
     ("def2mtzvp", "Rb", 9), ("def2-svp", "Lu", 43), ("aug-cc-pvtz-pp", "I", 25), ("cc-pwcvtz-pp", "I", 25),
     ("stuttgartrsc", "Zn", 20), ("ccecp-cc-pvdz", "I", 7), ("cc-pvtz", "Zn", 30),
-    ("lanl2dz", "Zn", 12), ("LANL2DZ", "I", 7), ("cc-pvdz-pp", "Hg", 20), ("6-31g*", "Zn", 30), ("lanl2dz", "O", 8)])
+    ("lanl2dz", "Zn", 12), ("LANL2DZ", "I", 7), ("cc-pvdz-pp", "Hg", 20), ("6-31g*", "Zn", 30), ("lanl2dz", "O", 8),
+    ("ccECP-He-cc-pVDZ", "Cl", 15), ("ccecp-reg-cc-pvdz", "Li", 3), ("ccecp28-cc-pvdz", "In", 21),
+    ("ccecp36-cc-pvdz", "Sr", 2), ("bfd-vdz", "O", 6), ("unc-def2-svp", "I", 25)])
 def test_each_basis_gets_the_ecp_it_was_made_for(basis, symbol, valence) -> None:
     gto = pytest.importorskip("pyscf.gto")
     from mlmm.core.dft_settings import automatic_ecp
@@ -104,6 +106,8 @@ def test_a_valence_basis_without_a_known_ecp_stops() -> None:
 
     with pytest.raises(click.BadParameter, match="effective core potential for I"):
         automatic_ecp("pob-tzvp-rev2", ["C", "I"])
+    with pytest.raises(click.BadParameter, match="effective core potential for Cu"):
+        automatic_ecp("cc-pvdz-pp-nr", ["Cu"])
     assert automatic_ecp("pob-tzvp-rev2", ["C", "Zn"]) is None
 
 
@@ -193,6 +197,35 @@ def test_hessian_atoms_do_not_count_as_movable_atoms_outside_it():
     core.hess_mm_indices = [4, 5, 6, 7]
     assert outside(SimpleNamespace(core=core), []) == set()
     assert outside(object(), []) == set()
+
+
+def test_scans_and_path_preoptimization_need_every_movable_atom_in_the_hessian(tmp_path):
+    from types import SimpleNamespace
+
+    from mlmm.workflows import path_opt, scan_common
+
+    calculator = SimpleNamespace(core=SimpleNamespace(movable_mm_indices=[4, 5], hess_mm_indices=[4]))
+    restrained = SimpleNamespace(calculator=SimpleNamespace(base=calculator), freeze_atoms=[])
+    with pytest.raises(click.ClickException, match="scan with RFO needs every .* 6"):
+        scan_common.make_scan_rfo(restrained, {}, {}, max_step_bohr=0.1, out_dir=tmp_path, prefix="", calc_cfg={})
+    with pytest.raises(click.ClickException, match="single structure needs every .* 6"):
+        path_opt._make_single_optimizer(SimpleNamespace(calculator=calculator, freeze_atoms=[]), "rfo", {}, {})
+
+
+def test_terminal_charge_of_a_modified_residue(tmp_path):
+    """A C-terminal residue known only from --modified-residue keeps its carboxylate charge."""
+    from test_extract_boundary import _write_peptide
+
+    from mlmm.workflows import extract
+    from mlmm.workflows.all import _derive_charge_from_ligand_charge_when_extract_skipped as charge
+
+    _write_peptide(tmp_path / "raw.pdb")
+    (tmp_path / "input.pdb").write_text((tmp_path / "raw.pdb").read_text().replace(" LYS ", " K01 "))
+    model = tmp_path / "model.pdb"
+    result = extract.extract_api([str(tmp_path / "input.pdb")], "A:14", [str(model)], radius=0.0,
+                                 modified_residue="K01:1", add_linkh=False)
+    assert "OXT" in model.read_text()
+    assert charge(model, "", "K01:1") == result["charge_summary"]["total_charge"]
 
 
 @pytest.mark.parametrize("primary, moved_axis", [(None, 1), (0, 1), (1, 0)])

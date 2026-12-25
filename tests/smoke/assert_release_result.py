@@ -236,9 +236,10 @@ def check_dmf_frozen_atoms(root: Path, frozen_1based: str) -> None:
     """Assert the DMF harmonic restraint pinned the requested atoms.
 
     The rest of the release smoke never enters the DMF ``fix_atoms`` branch, so
-    this lane is its only coverage. The check compares the optimized path against
-    the FB-ENM interpolation the per-image restraint references, which keeps it
-    independent of the MLIP energies and of whether IPOPT converged.
+    this lane is its only coverage. The check compares the frozen atoms with the
+    positions between the end structures that the per-image restraint references,
+    and the other atoms with the initial path, which keeps it independent of the
+    MLIP energies and of whether IPOPT converged.
     """
     payload = json.loads((root / "result.json").read_text(encoding="utf-8"))
     require_finite(payload)
@@ -265,11 +266,13 @@ def check_dmf_frozen_atoms(root: Path, frozen_1based: str) -> None:
 
     frozen_drift = 0.0
     free_drift = 0.0
-    for before, after in zip(initial, final):
+    for index, (before, after) in enumerate(zip(initial, final)):
         if before.shape != after.shape:
             raise SystemExit("DMF interpolated and final frames differ in atom count")
         displacement = np.linalg.norm(after - before, axis=1)
-        frozen_drift = max(frozen_drift, float(displacement[frozen].max()))
+        reference = initial[0] + (initial[-1] - initial[0]) * index / max(len(initial) - 1, 1)
+        frozen_distance = np.linalg.norm((after - reference)[frozen], axis=1)
+        frozen_drift = max(frozen_drift, float(frozen_distance.max()))
         free_drift = max(free_drift, float(displacement[free].max()))
 
     if frozen_drift > 0.05:

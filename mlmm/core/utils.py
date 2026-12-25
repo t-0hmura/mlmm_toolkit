@@ -3795,7 +3795,8 @@ from mlmm.cli.completion import (
 
 def movable_atoms_outside_hessian(calculator: Any, freeze_atoms: Iterable[int]) -> Set[int]:
     """Movable MM atoms (0-based) without a row in the Hessian of an ML/MM calculator."""
-    core = getattr(calculator, "core", None)
+    # A restraint calculator keeps the ML/MM calculator in ``base``.
+    core = getattr(getattr(calculator, "base", calculator), "core", None)
     return (
         set(getattr(core, "movable_mm_indices", None) or [])
         - set(getattr(core, "hess_mm_indices", None) or [])

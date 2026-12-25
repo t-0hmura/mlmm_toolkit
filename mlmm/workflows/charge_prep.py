@@ -45,6 +45,7 @@ def _round_charge_with_note(q: float, prefix: str = "") -> int:
 def infer_present_terminal_cap_ids(
     structure,
     selected_ids: set[tuple],
+    amino_acids: Optional[Mapping[str, int]] = None,
 ) -> tuple[set[tuple], set[tuple]]:
     """Return selected amino acids with explicit NH3+ (PRO/HYP NH2+) or COO- terminal atoms."""
 
@@ -55,12 +56,14 @@ def infer_present_terminal_cap_ids(
         _has_n_terminal_hydrogens,
     )
 
+    if amino_acids is None:
+        amino_acids = AMINO_ACIDS
     keep_ncap_ids: set[tuple] = set()
     keep_ccap_ids: set[tuple] = set()
     for res in structure.get_residues():
         fid = res.get_full_id()
         rn = standard_resname(res).upper()
-        if fid not in selected_ids or rn not in AMINO_ACIDS or rn in {"ACE", "NME"}:
+        if fid not in selected_ids or rn not in amino_acids or rn in {"ACE", "NME"}:
             continue
         atom_names = {atom.get_name().strip().upper() for atom in res.get_atoms()}
         if _has_n_terminal_hydrogens(rn, atom_names):

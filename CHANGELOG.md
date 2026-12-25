@@ -13,7 +13,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/).
 - With `--dft` and without `--thermo`, `rate_limiting_step` and `overall_reaction_energy_kcal` in `summary.json` are now ML(DFT)/MM energies, also written to the new `post_segments[].dft_mlmm`, instead of DFT energies of the ML region without the MM contribution.
 - With `--embedcharge`, the xTB correction of the MLIP backends now treats the MM charges as point charges. xTB had damped them, which prevented distant charges from canceling (error of 0.34 kcal/mol for a unit charge at 10 Å).
 - With a MACE-POLAR model, `--embedcharge` now keeps the short-range ML–MM electrostatics at the force-field level. Leaving them out had weakened a hydrogen bond to water by about 10 kcal/mol at 1.8 Å.
-- `irc`, and `opt` and `tsopt` in Hessian mode without microiteration, now stop with an error before the calculation when `--hessian-cutoff`, `calc.hess_cutoff` or `calc.hess_mm_atoms` excludes movable atoms from the Hessian. The excluded atoms had stayed in place while the run reported convergence.
+- `irc`, the scans and path preoptimization in Hessian mode, and `opt` and `tsopt` in Hessian mode without microiteration now stop with an error before the calculation when `--hessian-cutoff`, `calc.hess_cutoff` or `calc.hess_mm_atoms` excludes movable atoms from the Hessian. The excluded atoms had stayed in place while the run reported convergence.
 - `all --resume` and `--resume-segment` no longer accept output directories from earlier versions, because energies may not be comparable.
 - `all -s` now stops when the last structure of a scan stage has not converged, instead of continuing to the path search.
 
@@ -36,7 +36,7 @@ Calculation:
 - Internal coordinates (`--coord-type dlc`, `redund` and `tric`) with frozen atoms: false convergence at structures that are not minima, or a stop with an error. The coordinates now include the Cartesian coordinates of the movable atoms (HDLC), and convergence is also checked on their Cartesian forces.
 - `--coord-type tric`: undefined rotational coordinates for linear fragments.
 - Thermochemistry: linear molecules such as CO2 treated as nonlinear, which changed their Gibbs energy. Molecules with all atoms within 0.01 Å of a single line are now treated as linear.
-- DFT: missing effective core potentials with basis sets such as LANL2DZ, cc-pVTZ-PP and def2 (Ce to Lu), which produced meaningless energies. The run now stops when PySCF has no potential for the basis set.
+- DFT: missing effective core potentials with basis sets such as LANL2DZ, cc-pVTZ-PP and def2 (Ce to Lu), which produced meaningless energies. The run now stops when PySCF has no potential for such a basis set.
 - `path-search`: segments reported as converged when the first path or the end structures had not converged.
 - `sp` with `geom.coord_type: dlc`: forces and Hessian written in internal coordinates.
 

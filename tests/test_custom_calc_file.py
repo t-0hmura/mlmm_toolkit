@@ -413,19 +413,28 @@ def test_embedding_sets_the_positions_before_every_calculation(tmp_path: Path) -
         core.cleanup()
 
 
-def test_embedding_rejects_a_calculator_in_use_and_an_analytical_hessian(tmp_path: Path) -> None:
-    from mlmm.backends.mlmm_calc import _EmbeddedCustomBackend
-
+def test_embedding_rejects_an_analytical_hessian(tmp_path: Path) -> None:
     core, coords = _ion_pair_core(
         tmp_path, EMBEDDING_CALC.format(width=None), embedcharge=True,
         hessian_calc_mode="Analytical")
     try:
-        with pytest.raises(ValueError, match="another ML/MM calculator"):
-            _EmbeddedCustomBackend(core._ml_backend)
         with pytest.raises(RuntimeError, match="analytical Hessian is unavailable"):
             core.compute(coords, return_forces=True, return_hessian=True)
     finally:
         core.cleanup()
+
+
+def test_a_calculator_that_holds_point_charges_is_not_used_again(tmp_path: Path, monkeypatch) -> None:
+    from mlmm.backends import custom
+
+    text = EMBEDDING_CALC.format(width=None)
+    shared = custom.load_ase_calculator(str(_write(tmp_path / "shared.py", text)), "get_calculator",
+                                        charge=1, spin=1, device="cpu")
+    monkeypatch.setattr(custom, "load_ase_calculator", lambda *_args, **_kwargs: shared)
+    _ion_pair_core(tmp_path, text, embedcharge=True)[0].cleanup()
+    for embedcharge in (True, False):
+        with pytest.raises(ValueError, match="another ML/MM calculator"):
+            _ion_pair_core(tmp_path, text, embedcharge=embedcharge)
 
 
 def test_calculator_without_embed_keeps_the_xtb_correction(tmp_path: Path) -> None:

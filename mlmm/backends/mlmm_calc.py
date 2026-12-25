@@ -1729,6 +1729,11 @@ class _CustomBackend(_ASEMLBackend):
             spin=model_mult,
             device=device_str,
         )
+        if getattr(self._ase_calc, "_mlmm_embedded", False):
+            raise ValueError(
+                "--calc-file returned a calculator that already holds the point charges "
+                "of another ML/MM calculator. Return a new calculator from every call."
+            )
         self._device = ml_device
         self._model_charge = model_charge
         self._model_mult = model_mult
@@ -1747,12 +1752,6 @@ class _EmbeddedCustomBackend(_ASEMLBackend):
 
     def __init__(self, backend: _CustomBackend):
         self._ase_calc = backend._ase_calc
-        if getattr(self._ase_calc, "_mlmm_embedded", False):
-            raise ValueError(
-                "--calc-file returned a calculator that already holds the point charges "
-                "of another ML/MM calculator. With --embedcharge, return a new "
-                "calculator from every call."
-            )
         self._ase_calc._mlmm_embedded = True
         self._device = backend._device
         self._model_charge = backend._model_charge

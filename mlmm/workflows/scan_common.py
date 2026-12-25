@@ -34,7 +34,9 @@ from mlmm.core.defaults import (
 )
 from mlmm.core.utils import (
     apply_yaml_overrides,
+    movable_atoms_outside_hessian,
     normalize_choice,
+    require_movable_atoms_in_hessian,
     resolve_shared_optimizer_keys,
     yaml_section_has_key,
 )
@@ -303,6 +305,9 @@ def make_scan_rfo(
 ) -> RFOptimizer:
     """Build a standard RFO for one scan relaxation (no microiteration)."""
 
+    require_movable_atoms_in_hessian(
+        "A scan with RFO", movable_atoms_outside_hessian(geom.calculator, geom.freeze_atoms)
+    )
     args = build_scan_rfo_kwargs(
         rfo_cfg,
         opt_cfg,

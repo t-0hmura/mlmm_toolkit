@@ -80,7 +80,7 @@ ML 領域の外の原子は、2 つの MM の層に分かれます。各原子�
 
 ### Hessian の範囲を絞る
 
-`--hessian-cutoff` を指定すると、ML 領域からその距離以内の可動 MM 原子のみを Hessian に含めます。`freq` の振動解析や `tsopt` の最後に行う振動解析では、Hessian が解析対象の原子（`--active-dof-mode` で指定。デフォルトの `partial` は ML 領域と全可動 MM 原子）をすべて含んでいる必要があります。Hessian の範囲のほうが狭いと計算前にエラーで停止するため、解析対象の原子もあわせて絞ってください。ML 領域のみの Hessian にする場合は、`--hessian-cutoff 0.0 --active-dof-mode ml-only` を指定します。`irc`、およびマイクロイテレーションを使わない Hessian モードの `opt`・`tsopt` では、すべての可動原子が Hessian に含まれている必要があります。`--hessian-cutoff`、`calc.hess_cutoff`、`calc.hess_mm_atoms` によって外れる可動原子がある場合は、同様にエラーで停止します。`all` に `--hessian-cutoff` はありません。Hessian の MM 部分の計算方法については、[MM Hessian](mlmm-calc.md#mm-hessian) を参照してください。
+`--hessian-cutoff` を指定すると、ML 領域からその距離以内の可動 MM 原子のみを Hessian に含めます。`freq` の振動解析や `tsopt` の最後に行う振動解析では、Hessian が解析対象の原子（`--active-dof-mode` で指定。デフォルトの `partial` は ML 領域と全可動 MM 原子）をすべて含んでいる必要があります。Hessian の範囲のほうが狭いと計算前にエラーで停止するため、解析対象の原子もあわせて絞ってください。ML 領域のみの Hessian にする場合は、`--hessian-cutoff 0.0 --active-dof-mode ml-only` を指定します。`irc`、Hessian モードの scan と経路の前最適化、およびマイクロイテレーションを使わない Hessian モードの `opt`・`tsopt` では、すべての可動原子が Hessian に含まれている必要があります。`--hessian-cutoff`、`calc.hess_cutoff`、`calc.hess_mm_atoms` によって外れる可動原子がある場合は、同様にエラーで停止します。`all` に `--hessian-cutoff` はありません。Hessian の MM 部分の計算方法については、[MM Hessian](mlmm-calc.md#mm-hessian) を参照してください。
 
 可動 MM 原子が多い系では、{ref}`マイクロイテレーション <ja-microiteration>`（`tsopt` と `opt --opt-mode hess` でデフォルトで有効）が ML のステップの合間に MM 原子を力場だけで緩和するので、MLIP を呼ぶ回数が減ります。
 
