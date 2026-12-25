@@ -729,7 +729,7 @@ dft:
 
 **注記:**
 - `engine`: `gpu` は gpu4pyscf で実行し、`lowmem: true` の閉殻計算は `rks_lowmem.RKS` を使います。`cpu` は標準の PySCF RKS/UKS を使います。
-- `ecp`: `null` の場合、基底に対応する ECP を対象の元素に使用します。PySCF に無いときは停止します。明示的に上書きするには値を設定してください。
+- `ecp`: `null` の場合、基底に対応する ECP を対象元素に使用します。該当する ECP が PySCF にない場合は停止します。明示的に上書きするには値を設定してください。
 
 ---
 

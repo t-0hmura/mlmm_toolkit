@@ -54,7 +54,7 @@ ML 領域を `--model-pdb` から、可動 MM 層と固定 MM 層を入力 PDB �
 2. **Hessian の計算**:
 `--hessian-calc-mode` で、ML 領域の Hessian を `FiniteDifference`（有限差分、デフォルト）または `Analytical`（解析的）で計算します。`--hess-device` は、計算した Hessian を置いて対角化するデバイスを選びます。
 3. **熱化学（QRRHO）**:
-振動数に、ローター閾値 100 cm⁻¹ の QRRHO 法を適用し、ギブズ自由エネルギー補正（`G_corr`）を算出します。端末の熱化学の要約に、`G_corr` とギブズエネルギー `E + G_corr = G`（E は電子エネルギー）が Hartree 単位で出ます。`--dump` では `thermoanalysis.yaml` に、`--out-json` では `result.json` の `thermochemistry` にも書き出します。固定原子があるときは、振動の項に PHVA の振動数を使います。G には、正の振動数による振動の項のほか、構造全体の並進と回転の項を常に含めます。点群と回転対称数は構造から自動で判定し、YAML の `thermo.symmetry_number` で上書きできます。すべての原子が 1 本の直線から 0.01 Å 以内にある分子は、直線分子として扱います。
+ローター閾値 100 cm⁻¹ の QRRHO 法を振動数に適用し、ギブズ自由エネルギー補正（`G_corr`）を算出します。端末に表示される熱化学の要約には、`G_corr` とギブズエネルギー `E + G_corr = G`（E は電子エネルギー）が Hartree 単位で出力されます。`--dump` 指定時は `thermoanalysis.yaml` に、`--out-json` 指定時は `result.json` の `thermochemistry` にも書き出されます。固定原子がある場合は、振動項に PHVA の振動数を使います。G には、正の振動数による振動項のほか、構造全体の並進・回転項が常に含まれます。点群と回転対称数は構造から自動判定され、回転対称数は YAML の `thermo.symmetry_number` で上書きできます。すべての原子が 1 本の直線から 0.01 Å 以内にある分子は、直線分子として扱います。
 4. **振動モードの書き出し**:
 低振動数側または虚振動側から順に、原子振動アニメーション（軌跡ファイル）を出力します。出力本数は `--max-write`、並び順は `--sort` で指定します。
 

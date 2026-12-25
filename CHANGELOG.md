@@ -10,19 +10,19 @@ The format follows [Keep a Changelog](https://keepachangelog.com/).
 
 ### Breaking changes
 
-- With `--dft` and without `--thermo`, `rate_limiting_step` and `overall_reaction_energy_kcal` in `summary.json` are now ML(DFT)/MM energies, also written to the new `post_segments[].dft_mlmm`. They had been the DFT energies of the ML region alone, without the MM contribution.
-- With `--embedcharge`, the xTB correction of the MLIP backends now treats the MM charges as point charges. xTB had damped them, so distant charges did not cancel; the error for a unit charge at 10 Å was 0.34 kcal/mol.
-- With a MACE-POLAR model, `--embedcharge` now keeps the short-range ML–MM electrostatics at the force-field level. They had been left out, which weakened a hydrogen bond to a water by about 10 kcal/mol at 1.8 Å.
-- `irc`, and `opt` and `tsopt` in Hessian mode without microiteration, now stop with an error before the calculation when `--hessian-cutoff`, `calc.hess_cutoff` or `calc.hess_mm_atoms` leaves movable atoms out of the Hessian. Those atoms had stayed in place while the run was reported as converged.
-- `all --resume` and `--resume-segment` no longer accept an output directory of an earlier version, because its energies may not be comparable.
-- `all -s` now stops when the last structure of a scan stage did not converge. It had continued to the path search.
+- With `--dft` and without `--thermo`, `rate_limiting_step` and `overall_reaction_energy_kcal` in `summary.json` are now ML(DFT)/MM energies, also written to the new `post_segments[].dft_mlmm`, instead of DFT energies of the ML region without the MM contribution.
+- With `--embedcharge`, the xTB correction of the MLIP backends now treats the MM charges as point charges. xTB had damped them, which prevented distant charges from canceling (error of 0.34 kcal/mol for a unit charge at 10 Å).
+- With a MACE-POLAR model, `--embedcharge` now keeps the short-range ML–MM electrostatics at the force-field level. Leaving them out had weakened a hydrogen bond to water by about 10 kcal/mol at 1.8 Å.
+- `irc`, and `opt` and `tsopt` in Hessian mode without microiteration, now stop with an error before the calculation when `--hessian-cutoff`, `calc.hess_cutoff` or `calc.hess_mm_atoms` excludes movable atoms from the Hessian. The excluded atoms had stayed in place while the run reported convergence.
+- `all --resume` and `--resume-segment` no longer accept output directories from earlier versions, because energies may not be comparable.
+- `all -s` now stops when the last structure of a scan stage has not converged, instead of continuing to the path search.
 
 ### Added
 
-- The MLIP weights can now be read from shared directories named by the environment variable `MLMM_MODEL_DIR` (several joined with `:`). For UMA, ORB, MACE and AIMNet2, a model whose downloaded file is in `<dir>/<backend>/` or `<dir>/` is loaded from there, with no download and, for UMA, no Hugging Face login; other models are downloaded as before. The run prints `[backend] Using local weights: <path>`, and the model name in the output does not change.
-- `opt`, `tsopt` and `all` have `--quadmac`: each macro step of microiteration moves the ML and movable MM atoms together, with analytical MM Hessian blocks (QuadMac, Vreven et al. 2006). It can remove imaginary modes that remain in the MM environment after the optimization of R, TS or P. It is off by default.
-- With `--embedcharge`, a `--calc-file` calculator that has the `embed()` method of ASE's QM/MM interface uses its own electrostatic embedding. Other calculators keep the xTB correction.
-- `summary.log` of `all` lists the ML(DFT)/MM energies, and `summary.json` has the scan outcome in `scan`.
+- MLIP weights can now be loaded from shared directories listed in the environment variable `MLMM_MODEL_DIR` (`:`-separated). For UMA, ORB, MACE and AIMNet2, a downloaded model file in `<dir>/<backend>/` or `<dir>/` is loaded from there, without a download or, for UMA, a Hugging Face login; other models are downloaded as before. The run prints `[backend] Using local weights: <path>`, and the model name in the output does not change.
+- `opt`, `tsopt` and `all` have `--quadmac`: each macro step of microiteration moves the ML and movable MM atoms together, using analytical MM Hessian blocks (QuadMac, Vreven et al. 2006). It can remove imaginary modes that remain in the MM environment after the optimization of R, TS or P. It is off by default.
+- With `--embedcharge`, a `--calc-file` calculator implementing the `embed()` method of ASE's QM/MM interface now uses its own electrostatic embedding. Other calculators keep the xTB correction.
+- In `all`, `summary.log` now lists the ML(DFT)/MM energies, and `summary.json` records the scan outcome in `scan`.
 
 ### Fixed
 
@@ -30,13 +30,13 @@ Calculation:
 
 - Gibbs energies of `all --thermo` with three or more inputs: R and P from the second segment on used other movable atoms than the TS.
 - 12-6-4 ion parameters with `--mm-backend openmm`: C4 energy between a metal and its ligands in the ML region left in the MM energy, in addition to the ML energy (28 kcal/mol for one Mg2+ site).
-- GSM: wrong tangent of the climbing image, and climbing started too early, when atoms are frozen.
-- DMF: convergence reported without optimization with `--no-align` when the frozen atoms of the end structures differ; atoms swapped when the end structures list the elements in a different order (now an error).
+- GSM: incorrect climbing-image tangent, and climbing started too early, when atoms are frozen.
+- DMF: convergence reported without optimization with `--no-align` when the frozen atoms of the end structures differ; atoms swapped when the end structures list the elements in different orders (now an error).
 - TS optimization: rotation of the whole structure followed when fewer than three atoms are frozen.
-- Internal coordinates (`--coord-type dlc`, `redund` and `tric`) with frozen atoms: convergence reported at a structure that is not a minimum, or a stop with an error. The coordinates now include the Cartesian ones of the movable atoms (HDLC), and the convergence test reads the Cartesian forces.
-- `--coord-type tric`: undefined rotation of linear fragments.
-- Thermochemistry: linear molecules such as CO2 treated as nonlinear, which changed their Gibbs energy. Atoms within 0.01 Å of one line now count as linear.
-- DFT: missing effective core potential with basis sets such as LANL2DZ, cc-pVTZ-PP and, for Ce to Lu, def2, which gave meaningless energies. The run stops when PySCF has no potential for the basis set.
+- Internal coordinates (`--coord-type dlc`, `redund` and `tric`) with frozen atoms: false convergence at structures that are not minima, or a stop with an error. The coordinates now include the Cartesian coordinates of the movable atoms (HDLC), and convergence is also checked on their Cartesian forces.
+- `--coord-type tric`: undefined rotational coordinates for linear fragments.
+- Thermochemistry: linear molecules such as CO2 treated as nonlinear, which changed their Gibbs energy. Molecules with all atoms within 0.01 Å of a single line are now treated as linear.
+- DFT: missing effective core potentials with basis sets such as LANL2DZ, cc-pVTZ-PP and def2 (Ce to Lu), which produced meaningless energies. The run now stops when PySCF has no potential for the basis set.
 - `path-search`: segments reported as converged when the first path or the end structures had not converged.
 - `sp` with `geom.coord_type: dlc`: forces and Hessian written in internal coordinates.
 
@@ -46,17 +46,17 @@ Calculation:
 - Stop of `-c` with `--no-detect-layer`, and of `-s` after the scan when atoms are frozen.
 - TS-only runs with an XYZ input and `--ref-pdb`: older XYZ file of the same name used, and MM atoms of R and P moved that are frozen in the TS.
 - Energies of different conditions mixed after `--resume-segment` with another temperature, pressure or DFT setting.
-- Barrier of zero with `--tsopt` and `irc.forward: false` or `irc.backward: false` (now an error).
-- Wrong energies in the MEP energy diagram, and values of one segment shown for the whole reaction in `summary.log`.
+- Zero barrier with `--tsopt` and `irc.forward: false` or `irc.backward: false` (now an error).
+- Incorrect energies in the MEP energy diagram, and values of one segment reported for the full reaction in `summary.log`.
 - DFT grid level or solvent given only in `dft.pyscf` rejected.
 - Reason not printed when a stage rejects an option.
 
 Structures and charges:
 
-- Hydrogens such as HO5' and 1HG2 and heme iron read as other elements in a PDB without the element column. ML atoms whose element differs from the parm7 now stop the run.
-- Error for a PDB whose atom count differs from its MASTER record, and for LEaP ions and halogens without the element column.
-- Charge of an N terminus with hydrogens named H, H2 and H3 (+1), of residues that keep no atoms or only their main chain (0), and of EU (+2; EU3 is +3).
-- `extract`: two overlapping link hydrogens on AIB, and atoms swapped between mmCIF inputs whose names differ only after the fourth character (now an error).
+- Heme iron and hydrogens such as `HO5'` and `1HG2` read as other elements in PDB files without an element column. ML atoms whose element differs from the parm7 now stop the run.
+- Error for PDB files whose atom count differs from the `MASTER` record, and for LEaP ions and halogens without an element column.
+- Incorrect charge of N termini with hydrogens `H`, `H2` and `H3` (now +1), of residues that keep no atoms or only their main chain (now 0), and of `EU` (now +2; `EU3` is +3).
+- `extract`: two overlapping link hydrogens on `AIB`; atoms swapped between mmCIF inputs whose names differ only after the fourth character (now an error).
 - `mm-parm`: two ligands merged that differ only by insertion code. `define-layer`: an ion and an amino acid merged that share a residue number.
 - `oniom-export --mode orca`: ORCA force-field file of another topology reused (now an error).
 

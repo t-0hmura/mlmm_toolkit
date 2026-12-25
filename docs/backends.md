@@ -205,9 +205,9 @@ UMA and ORB models are compiled only with `--compile` or `calc.compile_model: tr
 `--embedcharge` includes MM charges in the high-level calculation using ONIOM-EE. The treatment depends on the backend. With OpenMM, electrostatic embedding requires a topology without virtual sites.
 
 - **MLIPs**: electrostatic effects from MM point charges are corrected at the xTB level.
-- **MACE-POLAR**: MACE-POLAR itself computes the polarization and electrostatic interaction with MM charges. xTB is not required. The model treats the charges as Gaussians 1.5 Å wide, whose interaction is weaker than that of point charges below about 5 Å; this short-range difference stays at the force-field level.
+- **MACE-POLAR**: Computes polarization and electrostatic interactions with MM charges natively, without requiring xTB. The model treats charges as Gaussians of width 1.5 Å, which interact more weakly than point charges below about 5 Å; this short-range difference remains at the force-field level.
 - **DFT**: MM point charges are included directly in the PySCF Hamiltonian.
-- **Custom calculator** (`--calc-file`): a calculator with ASE's `embed()` method uses its own embedding; any other gets the xTB correction. See [Electrostatic embedding of a custom model](#electrostatic-embedding-of-a-custom-model).
+- **Custom calculator** (`--calc-file`): Calculators implementing ASE's `embed()` method handle embedding natively; all others use the xTB correction. See [Electrostatic embedding of a custom model](#electrostatic-embedding-of-a-custom-model).
 
 With electrostatic embedding, the input MM point charges also receive forces from the ML region, which are added to the corresponding MM atoms.
 
@@ -287,9 +287,9 @@ mlmm all   -i R.pdb P.pdb --parm7 system.parm7 --model-pdb ml_region.pdb --calc-
 
 ### Electrostatic embedding of a custom model
 
-With `--embedcharge`, a calculator that has the `embed()` method of ASE's QM/MM
-interface computes the electrostatic embedding itself. Any other calculator gets
-the xTB correction.
+With `--embedcharge`, a calculator implementing the `embed()` method of ASE's
+QM/MM interface computes the electrostatic embedding itself; any other calculator
+uses the xTB correction.
 
 ```python
 class PointCharges:
@@ -315,12 +315,13 @@ class MyModel(Calculator):
 ```
 
 - The energy includes the interaction between the ML region and the point charges,
-  but not the one between the point charges.
-- A model that spreads the charges as Gaussians, so that they interact as
-  erf(r/2σ)/r, names σ (Å) in the attribute `embedding_smearing_width`. MODEL-low
-  then uses the same charges, and the short-range difference from point charges
-  stays at the force-field level.
-- The Hessian is a finite difference of the complete ML/MM force, as for DFT.
+  but not the interaction among the point charges themselves.
+- A model that smears charges as Gaussians, which interact as erf(r/2σ)/r,
+  specifies σ (Å) in the attribute `embedding_smearing_width`. MODEL-low then uses
+  the same Gaussian charges, so the short-range difference from point charges
+  remains at the force-field level.
+- As with DFT, the Hessian is computed by finite differences of the full ML/MM
+  forces.
 
 ## Python API
 

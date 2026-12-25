@@ -139,9 +139,9 @@ UMA と ORB のモデルは、`--compile` か `calc.compile_model: true` を指�
 `--embedcharge`を付けると、ONIOM-EEの形でMM電荷を高レベル計算に取り込みます。電荷の扱い方は、バックエンドごとに決まります。OpenMM で静電埋め込みを使うには、仮想サイトを含まないトポロジーが必要です。
 
 - **MLIP**：MM点電荷からの静電効果をxTB計算レベルで補正します。
-- **MACE-POLAR**：MM電荷による分極と静電相互作用を、MACE-POLAR自身で計算します。xTBは不要です。このモデルは電荷を幅1.5 ÅのGauss関数にぼかして扱うので、約5 Å以内の相互作用は点電荷どうしより弱くなります。この近距離の差は力場の値で補います。
+- **MACE-POLAR**：MM電荷による分極と静電相互作用をMACE-POLAR自身で計算します。xTBは不要です。このモデルは電荷を幅1.5 Å のGauss関数でぼかして扱うため、約5 Å 以内の相互作用は点電荷どうしの場合より弱くなります。この近距離での差は力場の値で補います。
 - **DFT**：PySCFのHamiltonianにMM点電荷を直接含めます。
-- **自作の calculator**（`--calc-file`）：ASE の `embed()` を持つ calculator は、自身の埋め込みを使います。それ以外はxTBで補正します。[自作モデルの静電埋め込み](#自作モデルの静電埋め込み)を参照してください。
+- **自作の calculator**（`--calc-file`）：ASE の `embed()` を持つ calculator は自身の静電埋め込みを使い、持たないものは xTB で補正します。[自作モデルの静電埋め込み](#自作モデルの静電埋め込み) を参照してください。
 
 静電埋め込みの場合、入力したMM点電荷にもML領域からの力が返り、対応するMM原子に加算されます。
 
@@ -193,7 +193,7 @@ mlmm all   -i R.pdb P.pdb --parm7 system.parm7 --model-pdb ml_region.pdb --calc-
 
 ### 自作モデルの静電埋め込み
 
-`--embedcharge` を付けたとき、ASE の QM/MM 用の `embed()` を持つ calculator は、自身の方法で静電埋め込みを計算します。`embed()` の無い calculator には、xTB の補正を使います。
+`--embedcharge` を指定した場合、ASE の QM/MM 用 `embed()` を持つ calculator は自身の方式で静電埋め込みを計算します。`embed()` を持たない calculator には xTB による補正を使います。
 
 ```python
 class PointCharges:
@@ -219,8 +219,8 @@ class MyModel(Calculator):
 ```
 
 - エネルギーには、ML 領域と点電荷の相互作用を含め、点電荷どうしの相互作用は含めません。
-- 電荷を Gauss 関数にぼかし、相互作用が erf(r/2σ)/r になるモデルでは、属性 `embedding_smearing_width` に σ（Å）を書きます。MODEL-low でも同じ電荷を使い、点電荷との近距離の差は力場の値で補います。
-- Hessian は、DFT と同じく ML/MM 全体の力の有限差分で求めます。
+- 電荷を Gauss 関数でぼかし、相互作用が erf(r/2σ)/r となるモデルでは、属性 `embedding_smearing_width` に σ（Å）を設定します。MODEL-low でも同じ幅でぼかした電荷を使い、点電荷との近距離での差は力場の値で補います。
+- Hessian は、DFT と同様に ML/MM 全体の力の有限差分で求めます。
 
 ## Python API
 

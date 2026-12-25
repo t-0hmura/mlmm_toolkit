@@ -60,7 +60,7 @@ mlmm dft -i enzyme.pdb --parm7 real.parm7 --model-pdb ml_region.pdb \
 1. **ML 領域を組む**:
 `-i` から全系を、`--parm7` から Amber トポロジーを、`--model-pdb`・`--model-indices`・入力の B-factor のどれかから ML 領域を読みます。XYZ 入力では、PDB/mmCIF のトポロジーを `--ref-pdb` で与えます。ML/MM の境界で切れる `--parm7` の結合をリンク水素でふさぎ、ML 領域をリンク水素なしとありの 2 通りで保存します。
 2. **SCF**:
-`--func-basis` で汎関数と基底を選びます。LANL2DZ・cc-pVTZ-PP や Rb 以降の def2 のように、有効内殻ポテンシャル（ECP）と組で使う基底には、その ECP を付けます。`--dft-engine` で GPU4PySCF（`gpu`、デフォルト）か PySCF（`cpu`）を選びます。閉殻は RKS、開殻は UKS で計算します。デフォルトで有効な低メモリモードでは、密度フィッティング（density fitting）を使わずに J と K を直接組み立てます。このとき、GPU で閉殻系を計算する場合は GPU4PySCF の低メモリ版 RKS を使います。`--no-dft-low-memory` では密度フィッティングを使います。`--embedcharge` を付けると、`--parm7` の MM 点電荷を DFT のハミルトニアンに入れます。`--embedcharge-cutoff` を指定すると、ML 領域からその距離（Å）以内の点電荷だけを入れます。ML 領域から 1・2 結合の MM 原子は点電荷にせず、MODEL-low のエネルギーには ML 原子の力場の電荷と点電荷との Coulomb エネルギーを含めるので、ML–MM の静電相互作用は 1 回だけ数えます（ONIOM-EE。[ML/MM 計算機](mlmm-calc.md) を参照）。
+`--func-basis` で汎関数と基底を指定します。LANL2DZ や cc-pVTZ-PP、Rb 以降の def2 のように有効内殻ポテンシャル（ECP）と組で使う基底には、対応する ECP を適用します。`--dft-engine` では GPU4PySCF（`gpu`、デフォルト）または PySCF（`cpu`）を選択します。閉殻系は RKS、開殻系は UKS で計算します。デフォルトで有効な低メモリモードでは、密度フィッティング（density fitting）を使わずに J と K を直接構築します。このとき、GPU で閉殻系を計算する場合は GPU4PySCF の低メモリ版 RKS を使います。`--no-dft-low-memory` では密度フィッティングを使います。`--embedcharge` を指定すると、`--parm7` の MM 点電荷を DFT のハミルトニアンに組み込みます。`--embedcharge-cutoff` 指定時は、ML 領域からその距離（Å）以内の点電荷のみを組み込みます。ML 領域から 1・2 結合離れた MM 原子は点電荷に含めず、MODEL-low のエネルギーには ML 原子の力場電荷と MM 点電荷の間の Coulomb エネルギーを含めるため、ML–MM 間の静電相互作用は 1 回だけ計上されます（ONIOM-EE。[ML/MM 計算機](mlmm-calc.md) を参照）。
 3. **ML(DFT)/MM のエネルギー**:
 リンク水素を含む ML 領域の DFT エネルギーを、ONIOM の和の ML のエネルギーの代わりに使います。`E_REAL_low` と `E_MODEL_low` は、全系と ML 領域の MM エネルギーです。
 4. **電荷と結果ファイル**:
@@ -128,7 +128,7 @@ ML/MM の計算コマンドに共通のオプションは {ref}`ML/MM の共通�
 * **GPU**: GPU4PySCF が動かないとき、`dft` は CPU のエンジンを勧めるエラーで止まり、自動では CPU に切り替えません。Blackwell のような新しい世代の GPU では、メモリ不足や未対応カーネルのエラーがメモリ量ではなく GPU4PySCF と CuPy の版から来ることがあるので、まず版とトレースバックを確かめてください。
 * **CPU**: `--dft-engine cpu` は GPU を必要としません。実用になる ML 領域の大きさは手法とマシンで変わるため、代表構造の一点計算で時間を測ってください。
 * **x86 以外のマシン**: GPU4PySCF のビルド済みホイールが対応しないことがあります。その場合はソースからビルドしてください（https://github.com/pyscf/gpu4pyscf）。
-* **ECP**: 基底に対応する ECP を対象の元素（def2 では Rb 以降）に付け、端末に `[dft] Using ECP: …` と表示します。
+* **ECP**: 基底に対応する ECP を対象元素（def2 では Rb 以降）に適用し、端末に `[dft] Using ECP: …` と表示します。
 * **IAO 解析**は難しい系で失敗することがあり、そのとき `result.yaml` の該当列は `null` になります。
 * **SCF が収束しないとき**: `dft` は `WARNING: SCF did not converge.` を表示し、`converged: false` として `result.yaml`（`--out-json` なら `result.json` も）を書いた上で、終了コード 1 で終わります。低メモリモードでは、メモリに余裕があれば密度フィッティング `--no-dft-low-memory`（別名 `--no-lowmem`）で再実行するよう提案します。
 * **多重度**: 1 未満は受け付けません。

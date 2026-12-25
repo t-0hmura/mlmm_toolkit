@@ -24,7 +24,7 @@ E_ONIOM = E(REAL-low) - E(MODEL-low) + E(MODEL-high)
 
 `--embedcharge` を付けると、ONIOM-EE の形の静電埋め込み（[Vreven et al., *J. Chem. Theory Comput.* 2006, 2, 815](https://doi.org/10.1021/ct050289g)）を使います。MM の点電荷を MODEL-high に入れ、MODEL-low には同じ点電荷と ML 原子の力場の電荷との Coulomb エネルギーを足します。この項が、REAL-low に含まれるそれらの点電荷と ML 領域の Coulomb エネルギーを打ち消すので、この相互作用は高レベルで 1 回だけ数えます。ML 領域から 1・2 結合離れた MM 原子は点電荷にせず、ML 領域との相互作用は REAL-low の力場の項に残ります。それ以外の MM 原子はすべて点電荷にし、Gaussian と同じく距離の cutoff は設けません。`--embedcharge-cutoff` を指定すると、ML 領域からその距離（Å）以内の原子だけを点電荷にし、`--ref-pdb` の構造（無ければ `-i` の PDB）で一度選んだあとは変えません。R・TS・P に同じ `--ref-pdb` を渡せば同じ点電荷になり、`all` は全段で同じ構造を使います。
 
-MACE-POLARを選択すると、`--embedcharge`はMACE-POLAR自身の分極・静電相互作用を使います。xTBは不要です。MODEL-lowでも同じ幅にぼかした電荷を使うので、MACE-POLARが含まない近距離のML–MMのCoulombエネルギーはREAL-lowに残ります。ML側・MM側の力とlink Hの投影を含み、埋め込み補正のHessianは力の中心差分で求めます。[バックエンドごとの方式](backends.md#静電埋め込み)を参照してください。
+MACE-POLARを選択した場合、`--embedcharge`ではMACE-POLAR自身の分極・静電相互作用を使います。xTBは不要です。MODEL-lowでも同じ幅でぼかした電荷を使うため、MACE-POLARに含まれない近距離のML–MM間CoulombエネルギーがREAL-lowに残ります。計算にはML側・MM側の力とlink Hの投影が含まれ、埋め込み補正のHessianは力の中心差分で求めます。[バックエンドごとの方式](backends.md#静電埋め込み) を参照してください。
 
 ### 一般的な QM/MM との比較
 
