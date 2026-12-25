@@ -81,10 +81,13 @@ def rigid_rows(frozen):
 
 
 def assert_raw_eigensystem(optimizer, eigvals, eigvecs, hessian):
-    values, vectors = np.linalg.eigh(np.asarray(hessian))
+    values = np.linalg.eigvalsh(np.asarray(hessian))
     keep = np.abs(values) >= optimizer.small_eigval_thresh
-    np.testing.assert_array_equal(np.asarray(eigvals), values[keep])
-    np.testing.assert_array_equal(np.asarray(eigvecs), vectors[:, keep])
+    eigvals, eigvecs = np.asarray(eigvals), np.asarray(eigvecs)
+    # LAPACK builds differ in the last digits and in the vectors of near-degenerate values.
+    np.testing.assert_allclose(eigvals, values[keep], atol=1e-10)
+    np.testing.assert_allclose(np.asarray(hessian) @ eigvecs, eigvecs * eigvals, atol=1e-10)
+    np.testing.assert_allclose(eigvecs.T @ eigvecs, np.eye(eigvals.size), atol=1e-10)
 
 
 @pytest.mark.parametrize("backend", ["numpy", "torch"])
