@@ -663,7 +663,7 @@ class ChainOfStates:
         start_climbing = (rms_forces <= ref_rms) and fully_grown
         return start_climbing
 
-    def get_climbing_indices(self, energies=None):
+    def get_climbing_indices(self):
         if not (self.climb and self.started_climbing):
             return ()
 
@@ -675,9 +675,7 @@ class ChainOfStates:
             return climb_indices
 
         # Index of the highest energy image (HEI)
-        hei_index = (
-            self.get_hei_index() if energies is None else self.get_hei_index(energies)
-        )
+        hei_index = self.get_hei_index()
 
         move_inds = self.moving_indices
         # A fixed endpoint cannot be a climbing image.
