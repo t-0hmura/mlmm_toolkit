@@ -50,11 +50,11 @@ mlmm freq -i complex.pdb --parm7 real.parm7 --model-pdb ml_region.pdb \
 ## 処理の仕組みと計算仕様
 
 1. **層の読み込みと固定（PHVA）**:
-ML 領域を `--model-pdb` から、可動 MM 層と固定 MM 層を入力 PDB の B-factor から読み込みます。振動解析に入れる原子は `--active-dof-mode` で選び、デフォルトの `partial` は ML 領域と可動 MM 原子です。固定 MM 層と `--freeze-atoms` で指定した原子は固定したままです。
+ML 領域を `--model-pdb` から、可動 MM 層と固定 MM 層を入力 PDB の B-factor から読み込みます。振動解析に入れる原子は `--active-dof-mode` で選び、デフォルトの `partial` は ML 領域と可動 MM 原子です。固定 MM 層は `all` 以外では固定したままで、`--freeze-atoms` で指定した原子は常に固定したままです。
 2. **Hessian の計算**:
 `--hessian-calc-mode` で、ML 領域の Hessian を `FiniteDifference`（有限差分、デフォルト）または `Analytical`（解析的）で計算します。`--hess-device` は、計算した Hessian を置いて対角化するデバイスを選びます。
 3. **熱化学（QRRHO）**:
-ローター閾値 100 cm⁻¹ の QRRHO 法を振動数に適用し、ギブズ自由エネルギー補正（`G_corr`）を算出します。端末に表示される熱化学の要約には、`G_corr` とギブズエネルギー `E + G_corr = G`（E は電子エネルギー）が Hartree 単位で出力されます。`--dump` 指定時は `thermoanalysis.yaml` に、`--out-json` 指定時は `result.json` の `thermochemistry` にも書き出されます。固定原子がある場合は、振動項に PHVA の振動数を使います。G には、正の振動数による振動項のほか、構造全体の並進・回転項が常に含まれます。点群と回転対称数は構造から自動判定され、回転対称数は YAML の `thermo.symmetry_number` で上書きできます。すべての原子が 1 本の直線から 0.01 Å 以内にある分子は、直線分子として扱います。
+ローター閾値 100 cm⁻¹ の QRRHO 法を振動数に適用し、ギブズ自由エネルギー補正（`G_corr`）を算出します。端末に表示される熱化学の要約には、`G_corr` とギブズエネルギー `E + G_corr = G`（E は電子エネルギー）が Hartree 単位で出力されます。`--dump` 指定時は `thermoanalysis.yaml` に、`--out-json` 指定時は `result.json` の `thermochemistry` にも書き出されます。固定原子がある場合は、振動項に PHVA の振動数を使います。G には、振動項のほか、構造全体の並進・回転項が常に含まれます。点群と回転対称数は構造から自動判定され、回転対称数は YAML の `thermo.symmetry_number` で上書きできます。すべての原子が 1 本の直線から 0.01 Å 以内にある分子は、直線分子として扱います。
 4. **振動モードの書き出し**:
 低振動数側または虚振動側から順に、原子振動アニメーション（軌跡ファイル）を出力します。出力本数は `--max-write`、並び順は `--sort` で指定します。
 
@@ -75,7 +75,7 @@ ML 領域を `--model-pdb` から、可動 MM 層と固定 MM 層を入力 PDB �
 | **虚振動の表示** | 負の値（ν < 0 cm⁻¹） | 虚振動モードは負の振動数として表記されます。 |
 | **虚振動の判定閾値** | ν < −5.00 cm⁻¹ | このモードを虚振動（n_imag。JSON の欄は `n_imaginary`）として数えます。閾値は YAML の `freq.zero_cutoff_cm`（デフォルト `5.0`）です。 |
 | **微小な負のモード** | −5.00 ≤ ν < 0 cm⁻¹ | 数値誤差による微小な負モードは n_imag に数えません。`n_negative_modes` は、これも含めたすべての負の振動数の数です。 |
-| **熱化学計算での扱い** | 反転・フロア処理なし | 虚振動数の反転や微小正振動数の底上げ（floor）は行いません。QRRHO は正の振動数のモードだけを使うので、虚振動モードは ZPE と G に入りません。 |
+| **熱化学計算での扱い** | −5 cm⁻¹ 以上は \|ν\| | −5 cm⁻¹ 以上の弱い負の振動は、符号が誤差の範囲なので、絶対値で ZPE と G に入れます。−5 cm⁻¹ 未満の虚振動は ZPE と G に入りません。微小な正の振動数の底上げ（floor）は行いません。 |
 
 ---
 
@@ -112,7 +112,7 @@ ML/MM の計算コマンドに共通のオプションは {ref}`ML/MM の共通�
 | `-b, --backend` | 文字列 | `uma` | ML 領域の計算バックエンド（`uma`, `orb`, `mace`, `aimnet2`, `dft`） |
 | `--hessian-calc-mode` | `FiniteDifference` / `Analytical` | `FiniteDifference` | ML 領域の Hessian の計算法（有限差分 / 解析的） |
 | `--hess-device` | `auto` / `cuda` / `cpu` | `auto` | 計算した Hessian を置いて対角化するデバイス。`cpu` では対角化の前に GPU から移す |
-| `--active-dof-mode` | `all` / `ml-only` / `partial` / `unfrozen` | `partial` | 解析に入れる原子: 全原子 / ML 領域だけ / ML 領域と可動 MM 原子 / 固定層以外のすべての原子 |
+| `--active-dof-mode` | `all` / `ml-only` / `partial` / `unfrozen` | `partial` | 解析に入れる原子: 固定層を含む全原子 / ML 領域だけ / ML 領域と可動 MM 原子 / 固定層以外のすべての原子 |
 | `--freeze-atoms` | 文字列 | `None` | 追加で固定する原子インデックス（1 始まり、カンマ区切り: 例 `'1,3,5'`） |
 | `--read-hess` | パス | `None` | Hessian を計算せず、`.npy` ファイル（`freq`・`tsopt` の `--dump-hess` で保存したものなど）から読む |
 | `--dump-hess` | パス | `None` | Hessian を `.npy` ファイルに保存する（`freq`・`tsopt`・`irc` の `--read-hess` で使える） |

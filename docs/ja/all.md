@@ -205,7 +205,7 @@ result_all/
 | `--auto-mm-ff-set` | `ff19sb` / `ff14sb` | `ff19sb` | トポロジーの力場: ff19SB と OPC3 水、または ff14SB と TIP3P 水 |
 | `--auto-mm-add-ter/--no-auto-mm-add-ter` | フラグ | `True` | トポロジーを作る前に、リガンド・水・イオンのブロックの前後と、つながっていないペプチドの間に TER を入れる |
 | `--auto-mm-disulfide/--no-auto-mm-disulfide` | フラグ | `True` | SG–SG の距離で見つけたシステインを結合し、名前を CYX にする。無効のときは、名前がすでに CYX の残基だけを結合する |
-| `--auto-mm-ligand-mult` | 文字列 | `None`（すべてのリガンドで 1） | トポロジーに使うリガンドのスピン多重度（例: `'GPP:2,SAM:1'`） |
+| `--auto-mm-ligand-mult` | 文字列 | `None`（すべてのリガンドで 1） | トポロジーに使うリガンドのスピン多重度。パラメータを作るリガンドで使えるのは 1 だけ |
 | `--auto-mm-keep-temp` | フラグ | `False` | トポロジー作成の一時ディレクトリを残す |
 | `-s, --scan-lists` | 文字列 | `None` | 1 構造の段階的スキャンの目標。1 つのリテラルが 1 段（例: `'[("A:SAM:320:CS1","A:GPP:321:C7",1.50)]'`。書き方は {ref}`スキャンリスト仕様 <ja-scan-list-spec>`） |
 | `--tsopt/--no-tsopt` | フラグ | `False` | 各セグメントの TS を最適化し、IRC を実行 |
@@ -236,7 +236,7 @@ result_all/
 
 * **`--dft` と `-b dft`**: 一緒には使えず、実行の始めにエラーで止まります。`-b dft` の計算の後に DFT の一点計算を足すときは、別のジョブで `mlmm sp -b dft` を実行してください。
 * **`--dft` の計算コスト**: 必要なメモリは ML 領域の大きさ・基底・汎関数・精度・ソフトウェアの構成で変わります。対象の計算ノードで代表的な構造を試し、最大メモリ使用量を見てください。ML 領域が大きいときは、MLIP の計算を先に終え、DFT の一点計算を別のジョブで実行してください。
-* **TS-only モードの R と P**: IRC のエネルギーの高いほうの端を反応物と呼びます。R・P の名前、ファイル名、障壁、反応エネルギーはこのエネルギーの順に従うもので、既知の化学的な反応の向きではありません。P からの障壁は `barrier_kcal − delta_kcal` です。`summary.json` の `endpoint_assignment` にこの規則が記録され、`chemical_direction_known: false` となります。
+* **TS-only モードの R と P**: 最適化した後のエネルギーが高いほうの端点を反応物と呼びます。端点の最適化が収束しなければ、IRC の端のエネルギーで決めます。R・P の名前、ファイル名、障壁、反応エネルギーはこのエネルギーの順に従うもので、既知の化学的な反応の向きではありません。P からの障壁は `barrier_kcal − delta_kcal` です。`summary.json` の `endpoint_assignment` にこの規則が記録され、`chemical_direction_known: false` となります。
 * **TS-only モードの `summary.log`**: [1] は TS と IRC の概要で、[2] は最適化した TS と端点から求めます。
 * **セグメントが IRC の前で止まったとき**: そのセグメントは IRC とその後の段を行わず、TS のファイルは `segments/seg_NN/ts/` に残ります。ほかのセグメントは後処理を続けます。`summary.json` は最初の停止を `pipeline_stop` に残し、止まったセグメントすべてを `stopped_segments` に列挙します。`irc_plot_all.png` は全セグメントに IRC があるときだけ描きます。
 * **端点の最適化**: 片方の端点の最適化が収束しない場合、そのセグメントは振動数と DFT の段を行わず、結果は `partial` になります。ほかのセグメントは後処理を続け、`segments/seg_NN/endpoint_opt/` を確認用に残します。端点の最適化がエラーで失敗した場合は、エラーを `segments/seg_NN/endpoint_opt/failure.json` に記録し、そのセグメントは振動数と DFT の段の前で止まります。TS と IRC の構造は残ります。

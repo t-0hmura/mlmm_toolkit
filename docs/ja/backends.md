@@ -220,7 +220,7 @@ class MyModel(Calculator):
 
 - エネルギーには、ML 領域と点電荷の相互作用を含め、点電荷どうしの相互作用は含めません。
 - 電荷を Gauss 関数でぼかし、相互作用が erf(r/2σ)/r となるモデルでは、属性 `embedding_smearing_width` に σ（Å）を設定します。MODEL-low でも同じ幅でぼかした電荷を使い、点電荷との近距離での差は力場の値で補います。
-- Hessian は、DFT と同様に ML/MM 全体の力の有限差分で求めます。
+- Hessian の ML 領域の寄与は、DFT と同様に、ML 原子と点電荷に働く力の有限差分で求めます。
 
 ## Python API
 

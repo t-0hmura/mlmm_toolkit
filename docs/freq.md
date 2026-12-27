@@ -50,11 +50,11 @@ mlmm freq -i complex.pdb --parm7 real.parm7 --model-pdb ml_region.pdb \
 ## How it works
 
 1. **Reading the layers and freezing (PHVA)**:
-`freq` takes the ML region from `--model-pdb` and the Movable-MM and Frozen-MM layers from the B-factors of the input PDB. `--active-dof-mode` chooses the atoms in the vibrational analysis; the default `partial` takes the ML region and the movable MM atoms. The Frozen-MM layer and the atoms given with `--freeze-atoms` stay fixed.
+`freq` takes the ML region from `--model-pdb` and the Movable-MM and Frozen-MM layers from the B-factors of the input PDB. `--active-dof-mode` chooses the atoms in the vibrational analysis; the default `partial` takes the ML region and the movable MM atoms. The Frozen-MM layer stays fixed except with `all`, and the atoms given with `--freeze-atoms` always do.
 2. **Hessian**:
 `--hessian-calc-mode` selects `FiniteDifference` (finite differences, the default) or `Analytical` for the ML region. `--hess-device` chooses where the computed Hessian is held and diagonalized.
 3. **Thermochemistry (QRRHO)**:
-The QRRHO model (100 cm⁻¹ rotor cutoff) computes the Gibbs free-energy correction `G_corr` from the frequencies, using the PHVA frequencies when atoms are frozen. In addition to the vibrational terms from positive frequencies, the Gibbs energy G = E + `G_corr` (where E is the electronic energy) always includes the translational and rotational terms of the whole structure. The point group and rotational symmetry number are detected from the structure (overridable via YAML `thermo.symmetry_number`), and any molecule with all atoms within 0.01 Å of a single line is treated as linear. The console thermochemistry summary prints `G_corr` and the Gibbs energy `E + G_corr = G` in Hartree; `--dump` also writes them to `thermoanalysis.yaml`, and `--out-json` writes them under `thermochemistry` in `result.json`.
+The QRRHO model (100 cm⁻¹ rotor cutoff) computes the Gibbs free-energy correction `G_corr` from the frequencies, using the PHVA frequencies when atoms are frozen. In addition to the vibrational terms, the Gibbs energy G = E + `G_corr` (where E is the electronic energy) always includes the translational and rotational terms of the whole structure. The point group and rotational symmetry number are detected from the structure (overridable via YAML `thermo.symmetry_number`), and any molecule with all atoms within 0.01 Å of a single line is treated as linear. The console thermochemistry summary prints `G_corr` and the Gibbs energy `E + G_corr = G` in Hartree; `--dump` also writes them to `thermoanalysis.yaml`, and `--out-json` writes them under `thermochemistry` in `result.json`.
 4. **Writing the modes**:
 Mode animations (trajectory files) are written starting from the imaginary or lowest modes; `--max-write` sets how many and `--sort` the order.
 
@@ -75,7 +75,7 @@ How `frequencies_cm-1.txt` and the JSON record treat each case:
 | **Imaginary modes** | Negative values (ν < 0 cm⁻¹) | An imaginary mode is listed as a negative frequency. |
 | **Imaginary threshold** | ν < −5.00 cm⁻¹ | Such a mode counts as imaginary (n_imag; the JSON field is `n_imaginary`). The cutoff is YAML `freq.zero_cutoff_cm` (default `5.0`). |
 | **Tiny negative modes** | −5.00 ≤ ν < 0 cm⁻¹ | Small negative modes from numerical noise do not count toward n_imag. `n_negative_modes` counts every negative frequency, including these. |
-| **Thermochemistry** | No inversion, no floor | Imaginary modes are not flipped and small positive modes are not raised. QRRHO uses only the positive modes, so imaginary modes are left out of ZPE and G. |
+| **Thermochemistry** | \|ν\| from −5 cm⁻¹ | A weak negative mode (−5 cm⁻¹ or above) enters ZPE and G with its absolute value, because its sign is within the noise. Imaginary modes below −5 cm⁻¹ are left out of ZPE and G, and small positive modes are not raised. |
 
 ---
 
@@ -112,7 +112,7 @@ The options shared by every ML/MM calculation command are explained once in {ref
 | `-b, --backend` | text | `uma` | Backend for the ML region (`uma`, `orb`, `mace`, `aimnet2`, `dft`) |
 | `--hessian-calc-mode` | `FiniteDifference` / `Analytical` | `FiniteDifference` | How the ML-region Hessian is computed (finite differences / analytical) |
 | `--hess-device` | `auto` / `cuda` / `cpu` | `auto` | Device that holds and diagonalizes the computed Hessian; `cpu` moves it off the GPU first |
-| `--active-dof-mode` | `all` / `ml-only` / `partial` / `unfrozen` | `partial` | Atoms in the analysis: all atoms / ML region only / ML region and movable MM atoms / every atom outside the frozen layer |
+| `--active-dof-mode` | `all` / `ml-only` / `partial` / `unfrozen` | `partial` | Atoms in the analysis: all atoms, the frozen layer included / ML region only / ML region and movable MM atoms / every atom outside the frozen layer |
 | `--freeze-atoms` | text | `None` | Extra atoms to freeze (1-based, comma-separated, e.g. `'1,3,5'`) |
 | `--read-hess` | path | `None` | Read the Hessian from a `.npy` file (for example one saved by `freq` or `tsopt --dump-hess`) instead of computing it |
 | `--dump-hess` | path | `None` | Save the Hessian as a `.npy` file for `--read-hess` in `freq`, `tsopt`, or `irc` |

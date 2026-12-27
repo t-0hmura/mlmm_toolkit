@@ -140,7 +140,7 @@ ML/MM 計算機を使うコマンドは、さらに以下を記録します。
 | `hessian_status` | string | `"completed"` / `"failed"` / `"skipped"` / `"unavailable"`。失敗理由は `hessian_error` |
 | `reaction_mode_index` | int\|null | `all` が IRC でたどる虚振動モードの 0 始まりの番号。オプティマイザがたどったモードが虚振動ならそのモード、そうでなければ最も低い虚振動モード。虚振動が無いときは `null` |
 | `reaction_mode_frequency_cm` | float\|null | 選んだ負のモードの振動数 |
-| `reaction_mode_source` | string\|null | `"mep-reference-overlap"` か `"lowest-imaginary"` |
+| `reaction_mode_source` | string\|null | `"mep-reference-overlap"`、`"optimizer-followed"`、`"lowest-imaginary"` のどれか |
 | `energy_hartree` | float | TS エネルギー (Hartree) |
 | `n_imaginary_modes` | int\|null | 虚振動モードの数。PHVA を実行しなかった場合は `null` |
 | `n_negative_modes` | int\|null | 大きさを問わない負の振動数の数（閾値以内も含む）。`n_imaginary_modes` と並べて見る診断用の値で、PHVA を実行しなかった場合は `null` |
@@ -424,6 +424,7 @@ IRC は `execution_status` と `scientific_status` を出し、方向ごとの�
 | `post_segments[].tsopt.n_opt_cycles` / `.max_cycles` | int / int\|null | TS 最適化で実行したサイクル数と設定上限。通常の非収束時にも記録します。 |
 | `post_segments[].tsopt.stopped_on_energy_plateau` | bool \| absent | TS 最適化がエネルギープラトーで止まったときに `true`（`tsopt` の `result.json` と同じ）。そのセグメントが IRC へ進むのは n_imag = 1 のときだけ |
 | `post_segments[].irc` / `.endpoint_assignment` / `.endpoint_opt` | object | 順に IRC の停止の診断、端点の向き付け、端点の最適化の収束記録。TS-only モードでは `endpoint_assignment.policy` は `higher_energy_endpoint_as_reactant`、`chemical_direction_known` は false。`endpoint_opt.reactant` と `.product` に `optimization_status`、`n_opt_cycles`、`max_cycles`、`stop_reason`（ある場合）を記録します。IRC がどう止まったかと結合変化が合うかは `scientific_status` に入りません。最適化した端点が意図した R と P かは、利用者が確かめます。最適化後の IRC 端点を対応する MEP 端点と比較して `endpoint_opt.connectivity_validated` が false になった場合は、結合の違いを `endpoint_opt.connectivity` の `reactant_vs_mep` と `product_vs_mep` に記録し、`run.log` と `summary.log` に警告を出します。 |
+| `post_segments[].endpoint_imaginary_modes` | object | `--thermo` を付けたときの、`R` と `P` の虚振動の個数（得られなければ `null`）。0 でなければ警告を表示しますが、`scientific_status` は変わりません |
 | `post_segments[].thermo_symmetry` | object | 各段の freq が報告した状態別の点群と回転の対称数の記録。TS-only モードを含む R/TS/P を対象とし、有効な対称数の記録を持つ状態だけを含みます。欠けた状態は省き、どの状態にも有効な記録が無い場合だけ欄全体を省きます。 |
 | `post_segments[].thermo_conditions` | object \| なし | 熱化学の温度（`temperature_K`）と圧力（`pressure_atm`）。 |
 | `key_output_files` | object | 今回の実行の出力の索引。ルートのファイルはファイル名 → 説明、各 `seg_NN` は `{description, files}` で、`files` はそのセグメントディレクトリからの相対パス。 |

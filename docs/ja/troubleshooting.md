@@ -110,7 +110,7 @@
 - **原因**：電荷や多重度がリガンドの水素の数と合っていないか、元素記号・結合・TER レコードが正しくありません。
 - **対処**：
   - リガンドの元素記号、水素、結合、TER レコードを確かめてください。
-  - 形式電荷を `-l 'LIG:-1'` で、一重項でないリガンドの多重度を `--ligand-mult 'HEM:1,NO:2'`（`all` では `--auto-mm-ligand-mult`）で与えてください。
+  - 形式電荷を `-l 'LIG:-1'` で与えてください。開殻のリガンドは、トポロジーを自分で作って `--parm7` で渡してください。
   - `--keep-temp`（`all` では `--auto-mm-keep-temp`）を付けて再実行すると作業ディレクトリ `parm7build_*` が残るので、その中の `<resname>.antechamber.log` を読んでください。
   - リガンドに antechamber を手で実行して切り分けてください：`antechamber -i ligand.pdb -fi pdb -o ligand.mol2 -fo mol2 -c abcg2 -nc -3 -at gaff2`。
   - RESP 電荷やほかの独自パラメータを使うときは、tleap と自分の `frcmod` / `lib` ファイルで[トポロジーを作り](mm-parm.md#使用上の注意点)、`--parm7` で渡してください。

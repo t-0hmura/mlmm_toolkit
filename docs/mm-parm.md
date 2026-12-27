@@ -7,7 +7,7 @@
 ## What it is for
 
 * **Building the MM topology**: write `parm7`, `rst7`, and a PDB for the whole system.
-* **Parameterizing ligands**: give unknown residues GAFF2 parameters with the formal charge and multiplicity from `-l` and `--ligand-mult`.
+* **Parameterizing ligands**: give unknown residues GAFF2 parameters with the formal charge from `-l`.
 * **Preparing a model by hand**: pass the PDB written by `mm-parm` to `extract` and `define-layer`; its atoms are in the same order as the `parm7`.
 
 ---
@@ -75,7 +75,7 @@ mlmm all -i reactant.cif product.cif --parm7 full_system.parm7 \
 1. **Input**: the PDB is used as it is. With `--add-h`, PDBFixer adds hydrogens at `--ph` to standard residues and to a ligand whose definition it can download from the PDB (the atom names must match; e.g. SAM gets the 22 H of its neutral form); it adds no missing heavy atoms or residues. With `--ph` outside 4.4–8.5, PDBFixer protonates or deprotonates residues other than His (ASP/GLU below 4.4 → ASH/GLH; CYS above 8.5, LYS above 10.0 → CYM/LYN) without renaming them, so rename those residues by hand. Hydrogens already in the input are kept, so the residue names you set by hand must match the hydrogens actually present.
 2. **TER records**: with `--add-ter` (default), a `TER` record is inserted before and after each block of residues named in `-l`, waters, and ions, without splitting a block of consecutive such residues. A `TER` is also inserted between neighboring amino acids that are not joined by a peptide C–N bond (different chains, or C–N > 1.9 Å).
 3. **Disulfides**: CYS/CYX pairs whose SG atoms are within 2.5 Å are bonded, and a bonded CYS is renamed CYX so that tleap removes its HG. With `--no-auto-disulfide`, only residues already named CYX are bonded.
-4. **Unknown residues**: tleap first runs with the force field alone. Each residue name that tleap reports as unknown is parameterized with antechamber (GAFF2, ABCG2 charges by default) and parmchk2 from the first residue of that name in the file, with the charge from `-l` (0 if not given) and the multiplicity from `--ligand-mult` (1 if not given). Before antechamber runs, the electron count of the residue is checked against that charge and multiplicity. These charges are not deterministic: the same ligand can get different charges between runs and machines, so reuse one `parm7` (`--parm7`) when results must be compared.
+4. **Unknown residues**: tleap first runs with the force field alone. Each residue name that tleap reports as unknown is parameterized with antechamber (GAFF2, ABCG2 charges by default) and parmchk2 from the first residue of that name in the file, with the charge from `-l` (0 if not given). Before antechamber runs, the electron count of the residue is checked against that charge. Only closed-shell residues can be parameterized, because the charge calculation (AmberTools sqm) has no open-shell method; for others, build the topology yourself and pass it with `--parm7`. These charges are not deterministic: the same ligand can get different charges between runs and machines, so reuse one `parm7` (`--parm7`) when results must be compared.
 5. **Topology**: tleap runs again with the new parameters and writes the topology, the coordinates, and the PDB. `mm-parm` fills blank element columns of the PDB from the `parm7` and keeps every record and the atom order unchanged.
 
 ---
@@ -100,7 +100,7 @@ mlmm all -i reactant.cif product.cif --parm7 full_system.parm7 \
 | `-i, --input` | path | (required) | Input PDB, used as it is unless `--add-h` is given |
 | `-o, --out-prefix` | text | input name without extension | Prefix of the output files |
 | `-l, --ligand-charge` | text | `None` | Formal charge per residue name (e.g. `'GPP:-3,MMT:-1'`) |
-| `--ligand-mult` | text | `1` | Spin multiplicity per residue name (e.g. `'HEM:1,NO:2'`) |
+| `--ligand-mult` | text | `1` | Spin multiplicity per residue name; only 1 is accepted for residues that need parameters |
 | `--keep-temp/--no-keep-temp` | flag | `False` | Keep the working directory and the tleap logs |
 | `--add-ter/--no-add-ter` | flag | `True` | Insert `TER` before and after ligand, water, and ion blocks, and between amino acids that are not joined by a peptide bond |
 | `--auto-disulfide/--no-auto-disulfide` | flag | `True` | Bond CYS/CYX pairs with SG–SG ≤ 2.5 Å and rename a bonded CYS to CYX. Off: bond only residues already named CYX |
@@ -138,8 +138,8 @@ python -c "import parmed as pmd; p=pmd.load_file('system.parm7'); assert not p.c
   ```
 * **The `parm7` is matched by atom order**: every coordinate input must contain the atoms of the whole system in the same order as the `parm7`. Before a calculation, the ML/MM calculator compares the atom count and, atom by atom, the element, the atom name (`1HB` matches `HB1`), the residue name, and the residue order, and stops at the first mismatch. Keep atom names, residue names, and the atom order when you prepare reactant, intermediate, and product structures. A `--model-pdb` file is only an unchanged subset of the full system that selects the ML atoms.
 * **Residue numbers in the output PDB**: tleap numbers residues 1, 2, … in the order they appear, so the residue numbers of the PDB that `mm-parm` writes can differ from the input. In `examples/beza/1.R.pdb`, ARG 38 is the first residue and SAM 320 the 283rd. When you cut that PDB by hand, select residues by name or read their numbers from the file. `all` cuts the original input, so its selectors use the original numbers.
-* **Amino acids that the force field does not know**: a residue that `extract` lists as an amino acid (see its appendix) but tleap does not know stops the build. The message offers three ways out: list the residue in `-l` to give it GAFF2 parameters, change the residue in the input, or build the topology yourself with tleap.
-* **Ligand charge and hydrogens**: the electron-count check stops the build when the hydrogens of a residue do not match its charge and multiplicity (SAM: 22 H for charge 0, 23 H for +1). A `-l` or `--ligand-mult` entry for a residue that tleap already knows is not used, and a warning says so.
+* **Amino acids that the force field does not know**: a residue that `extract` lists as an amino acid (see its appendix) but tleap does not know stops the build. Change the residue in the input, or build the topology yourself with tleap. Listing it in `-l` does not help inside a chain, because GAFF2 parameters come without the peptide bonds; the build stops for such a residue too.
+* **Ligand charge and hydrogens**: the electron-count check stops the build when the hydrogens of a residue do not match its charge (SAM: 22 H for charge 0, 23 H for +1). A `-l` or `--ligand-mult` entry for a residue that tleap already knows is not used, and a warning says so.
 * **Force-field sets**: `ff19SB` loads ff19SB with phosaa19SB and ff19SB_modAA, OPC3 water, and its ion parameters. `ff14SB` loads ff14SB with phosaa14SB and ff14SB_modAA, TIP3P water, and its ion parameters. Both also load lipid21, RNA.OL3, DNA.OL21, GLYCAM_06j-1, and GAFF2.
 * **Water with virtual sites**: the default MM backend, `hessian_ff`, rejects topologies whose water has massless virtual sites (OPC, TIP4P/-Ew, TIP5P) and reports their number and atom numbers. Use 3-point water, or use `--mm-backend openmm` without `--embedcharge`.
 * **Requirements**: tleap, antechamber, and parmchk2 from [AmberTools](installation.md) must be on `PATH`, and `--add-h` also needs PDBFixer.

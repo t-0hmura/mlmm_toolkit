@@ -150,7 +150,7 @@ With microiteration, `final_max_force`, `final_rms_force`, `final_max_step`, and
 | `hessian_status` | string | `"completed"`, `"failed"`, `"skipped"`, or `"unavailable"`; `hessian_error` gives the failure reason |
 | `reaction_mode_index` | int\|null | 0-based index of the imaginary mode that `all` follows in IRC: the mode the optimizer followed when it is imaginary, otherwise the lowest imaginary mode; `null` when there is none |
 | `reaction_mode_frequency_cm` | float\|null | Frequency of the selected negative root |
-| `reaction_mode_source` | string\|null | `"mep-reference-overlap"` or `"lowest-imaginary"` |
+| `reaction_mode_source` | string\|null | `"mep-reference-overlap"`, `"optimizer-followed"` or `"lowest-imaginary"` |
 | `energy_hartree` | float | TS energy (Hartree) |
 | `n_imaginary_modes` | int\|null | Number of imaginary frequencies; `null` if PHVA was not run |
 | `n_negative_modes` | int\|null | Number of negative frequencies of any size, including those within the cutoff; a diagnostic next to `n_imaginary_modes`, `null` if PHVA was not run |
@@ -450,6 +450,7 @@ The `all` command additionally includes:
 | `post_segments[].tsopt.n_opt_cycles` / `.max_cycles` | int / int\|null | TS optimization cycles executed and configured limit. These are reported for both converged and normally non-converged runs. |
 | `post_segments[].tsopt.stopped_on_energy_plateau` | bool \| absent | `true` when the TS optimization stopped on an energy plateau, as in the `tsopt` `result.json`; the segment goes on to IRC only when n_imag = 1 |
 | `post_segments[].irc` / `.endpoint_assignment` / `.endpoint_opt` | object | IRC stop diagnostics, endpoint orientation, and endpoint-OPT convergence, respectively. In TS-only mode, `endpoint_assignment.policy` is `higher_energy_endpoint_as_reactant` and `chemical_direction_known` is false. `endpoint_opt.reactant` and `.product` report `optimization_status`, `n_opt_cycles`, `max_cycles`, and any `stop_reason`. How the IRC stopped and whether the bond changes match do not affect `scientific_status`; whether the optimized endpoints are the intended R and P is for you to check. When `endpoint_opt.connectivity_validated` is false after comparing the optimized IRC endpoints with the assigned MEP endpoints, `endpoint_opt.connectivity` records the bond differences in `reactant_vs_mep` and `product_vs_mep`, and `run.log` and `summary.log` show a warning. |
+| `post_segments[].endpoint_imaginary_modes` | object | Number of imaginary modes of `R` and `P` (`null` when unavailable), with `--thermo`. A nonzero count prints a warning and does not change `scientific_status` |
 | `post_segments[].thermo_symmetry` | object | Point-group and rotational-symmetry provenance reported by `freq` for each of R, TS, and P, including TS-only runs. States with valid symmetry-number provenance are included; missing states are omitted, and the field is absent only when no state has valid provenance. |
 | `post_segments[].thermo_conditions` | object \| absent | Temperature (`temperature_K`) and pressure (`pressure_atm`) of the thermochemistry. |
 | `key_output_files` | object | Current-run output index: root filename → description; each `seg_NN` entry is `{description, files}` with paths relative to that segment directory. |

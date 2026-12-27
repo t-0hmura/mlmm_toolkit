@@ -320,8 +320,8 @@ class MyModel(Calculator):
   specifies σ (Å) in the attribute `embedding_smearing_width`. MODEL-low then uses
   the same Gaussian charges, so the short-range difference from point charges
   remains at the force-field level.
-- As with DFT, the Hessian is computed by finite differences of the full ML/MM
-  forces.
+- As with DFT, the ML-region part of the Hessian comes from finite differences of
+  the forces on the ML atoms and the charges.
 
 ## Python API
 
