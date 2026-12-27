@@ -56,17 +56,16 @@ Options:
                                   [default: (rule; radius when -r, --radius-
                                   het2het or --exclude-backbone is given)]
   --max-atoms, --max INTEGER RANGE
-                                  Largest model for --selection rule (all output
-                                  atoms, link H included with --add-linkh).
-                                  Above it, residues, waters and peptide units
-                                  are removed in this order: second-sphere
-                                  nonpolar, second-sphere polar, first-sphere
-                                  nonpolar, second-sphere chargeable (Asp, Glu,
-                                  Lys, Arg, His, other charged amino acids and
-                                  ions), first-sphere polar, first-sphere
-                                  chargeable; within each group the farthest
-                                  from the centers goes first.  [default: 500;
-                                  x>=1]
+                                  Largest model for --selection rule (ML atoms
+                                  and the link H at the cut bonds). Above it,
+                                  residues, waters and peptide units are removed
+                                  in this order: second-sphere nonpolar, second-
+                                  sphere polar, first-sphere nonpolar, second-
+                                  sphere chargeable (Asp, Glu, Lys, Arg, His,
+                                  other charged amino acids and ions), first-
+                                  sphere polar, first-sphere chargeable; within
+                                  each group the farthest from the centers goes
+                                  first.  [default: 500; x>=1]
   --min-atoms, --min INTEGER RANGE
                                   Smallest model for --selection rule. Below it,
                                   hydrogen-bond partners of the model and then

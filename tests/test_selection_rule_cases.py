@@ -546,3 +546,17 @@ def test_models_of_a_fixed_input_do_not_change(tmp_path, options, n_atoms, n_cap
     assert result["n_link_hydrogens"] == n_caps
     assert result["charge_summary"]["total_charge"] == charge
     assert _digest(output) == digest
+
+
+def test_link_hydrogens_count_with_and_without_output(tmp_path):
+    # The calculator adds the link H, so --add-linkh changes the file but not the ML atoms.
+    source = _write_rows(tmp_path / "in.pdb", _peptide_rows())
+    kept = {}
+    for add_linkh in (False, True):
+        model = tmp_path / f"{add_linkh}.pdb"
+        result = extract_rule([str(source)], "A:2", [str(model)], add_linkh=add_linkh, max_atoms=30)
+        kept[add_linkh] = [line[12:26] for line in model.read_text().splitlines()
+                           if line.startswith(("ATOM", "HETATM")) and " LKH " not in line]
+    assert result["n_link_hydrogens"] > 0
+    assert kept[False] == kept[True]
+    assert len(kept[True]) + result["n_link_hydrogens"] <= 30

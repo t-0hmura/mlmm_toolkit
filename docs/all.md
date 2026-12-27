@@ -198,7 +198,7 @@ The number in a TS label of the diagrams (TS1, TS2, ...) is the number of its se
 | `-m, --multiplicity` | integer | `1` | Spin multiplicity (2S+1) of the ML region |
 | `-b, --backend` | text | `uma` | Backend of the ML region (`uma`, `orb`, `mace`, `aimnet2`, `dft`) |
 | `--selection` | `rule` / `radius` | `rule` | How `-c` chooses residues ([How residues are chosen](extract.md#how-residues-are-chosen)); `radius` when `-r`, `--radius-het2het`, or `--exclude-backbone` is given |
-| `--max-atoms, --max` | integer | `500` | Largest ML region with `--selection rule`, without the link hydrogens that the calculation adds |
+| `--max-atoms, --max` | integer | `500` | Largest ML region with `--selection rule`, the link hydrogens that the calculation adds included |
 | `--min-atoms, --min` | integer | `0` | Smallest ML region with `--selection rule` |
 | `-r, --radius` | float | `2.6` | Extraction cutoff (Å) around the center atoms with `--selection radius`. `0` keeps only the `-c` and `--selected-resn` residues |
 | `--selected-resn` | text | `""` | Residues to include without the residues around them: IDs (`'123'`, `'A:123A'`), names (`'SAM'`), or chain-qualified names (`'A:SAM'`, `'A:SAM:123'`) |

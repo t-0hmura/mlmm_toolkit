@@ -64,8 +64,8 @@ For the bundled example (`examples/beza/1.R.pdb` with `-c 'SAM,GPP,MG' -l 'SAM:1
 
 | How to build the ML region | Options | Atoms |
 | --- | --- | --- |
-| Default | — | 496 |
-| Lower the atom limit | `--max-atoms 300` | 298 |
+| Default | — | 472 |
+| Lower the atom limit | `--max-atoms 300` | 271 |
 | Select by radius, and move main-chain atoms to MM | `--exclude-backbone` | 375 |
 | …and waters | `--exclude-backbone --no-include-h2o` | 345 |
 | Pick residues yourself | `-r 0 --selected-resn '44,63,186'` | 126 |

@@ -198,7 +198,7 @@ result_all/
 | `-m, --multiplicity` | 整数 | `1` | ML 領域のスピン多重度（2S+1） |
 | `-b, --backend` | 文字列 | `uma` | ML 領域の計算バックエンド（`uma`, `orb`, `mace`, `aimnet2`, `dft`） |
 | `--selection` | `rule` / `radius` | `rule` | `-c` の周りの残基の選び方（[残基を選ぶ規則](extract.md#残基を選ぶ規則)）。`-r`・`--radius-het2het`・`--exclude-backbone` のどれかを渡すと `radius` |
-| `--max-atoms, --max` | 整数 | `500` | `--selection rule` での ML 領域の最大の原子数（計算のときに付くリンク水素を含まない） |
+| `--max-atoms, --max` | 整数 | `500` | `--selection rule` での ML 領域の最大の原子数（計算のときに付くリンク水素を含む） |
 | `--min-atoms, --min` | 整数 | `0` | `--selection rule` での ML 領域の最小の原子数 |
 | `-r, --radius` | 浮動小数点数 | `2.6` | `--selection radius` での、中心原子からの抽出の半径（Å）。`0` では `-c` と `--selected-resn` の残基だけを残す |
 | `--selected-resn` | 文字列 | `""` | 周りの残基は選ばずに入れる残基。ID（`'123'`、`'A:123A'`）、名前（`'SAM'`）、chain 付きの名前（`'A:SAM'`、`'A:SAM:123'`） |

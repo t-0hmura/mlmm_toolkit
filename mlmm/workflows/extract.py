@@ -181,7 +181,7 @@ def add_selection_options(command):
             "--max-atoms", "--max",
             type=click.IntRange(min=1), default=500, show_default=True,
             help=(
-                "Largest model for --selection rule (all output atoms, link H included with --add-linkh). Above it, residues, "
+                "Largest model for --selection rule (ML atoms and the link H at the cut bonds). Above it, residues, "
                 "waters and peptide units are removed in this order: second-sphere nonpolar, second-sphere "
                 "polar, first-sphere nonpolar, second-sphere chargeable (Asp, Glu, Lys, Arg, His, other charged "
                 "amino acids and ions), first-sphere polar, first-sphere chargeable; within each group the "
@@ -1426,7 +1426,7 @@ def _report_rule_selection(structure, units, unit_ids, removed, added, n_atoms, 
     for fid, unit in added:
         _echo_info("%s   added %s (%s, %.2f angstrom) to reach --min-atoms %d.",
                    tag, _fmt_fid(structure, fid), unit.reason, unit.distance, min_atoms)
-    _echo_info("%s Rule selection: %d atoms (range %d-%d).", tag, n_atoms, min_atoms, max_atoms, level=1)
+    _echo_info("%s Rule selection: %d atoms with link H (range %d-%d).", tag, n_atoms, min_atoms, max_atoms, level=1)
     if n_atoms > max_atoms:
         raise AtomLimitError(
             f"The centers and --selected-resn alone give {n_atoms} atoms, "
@@ -1451,11 +1451,12 @@ def _rule_single(structure, center_residues, forced_ids: Set[Tuple], args, *,
             kept_atoms=_rule_kept_atoms(structure, sel, skip), exclude_ids=sel - partial,
         )[1]
 
+    # The calculator adds the link H whether or not the output holds them.
     def count(ids, add_linkh):
         return _rule_atom_count(structure, ids, forced_ids, center_ids, add_linkh, amino_acids=amino_acids)
 
     unit_ids, n_atoms, removed, added = fit_atom_range(
-        units, fill, lambda ids: count(ids, args.add_linkh), args.max_atoms, args.min_atoms,
+        units, fill, lambda ids: count(ids, True), args.max_atoms, args.min_atoms,
         count_kept=lambda ids: count(ids, False),
     )
     _report_rule_selection(structure, units, unit_ids, removed, added, n_atoms, args.max_atoms, args.min_atoms)
@@ -2547,7 +2548,7 @@ def _rule_multi(structs, subs_per_struct, args, *, amino_acids: Mapping[str, int
         return [(key2fid0[k], best[k]) for k in sorted((k for k in rank if k not in merged), key=lambda k: (rank[k], k))]
 
     unit_ids0, n_atoms, removed, added = fit_atom_range(
-        units0, fill0, lambda ids: count0(ids, args.add_linkh),
+        units0, fill0, lambda ids: count0(ids, True),
         args.max_atoms, args.min_atoms, count_kept=lambda ids: count0(ids, False),
     )
     _report_rule_selection(st0, units0, unit_ids0, removed, added, n_atoms,
