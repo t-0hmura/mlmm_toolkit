@@ -468,9 +468,8 @@ class ChainOfStates:
             first_term = _safe_normalize(tangent_minus)
             sec_term = _safe_normalize(tangent_plus)
             tangent = first_term + sec_term
-        # Upwinding tangent from [1] Eq. (8) and so on. It also starts the
-        # Lanczos iterations below.
-        elif kind in ("upwinding", "lanczos"):
+        # Upwinding tangent from [1] Eq. (8) and so on
+        elif kind == "upwinding":
             prev_energy = prev_image.energy
             ith_energy = ith_image.energy
             next_energy = next_image.energy
@@ -510,7 +509,7 @@ class ChainOfStates:
                         if np.linalg.norm(tangent_plus) >= np.linalg.norm(tangent_minus)
                         else tangent_minus
                     )
-        if kind == "lanczos":
+        elif kind == "lanczos":
             # Calculating a lanczos tangent is costly, so we store the
             # tangent in a dictionary. The current coordinates are
             # stringified with precision=4 and then hashed. The tangent
@@ -531,20 +530,6 @@ class ChainOfStates:
                         f"Using tangent with hash={self.prev_lanczos_hash} "
                         "as initial guess for Lanczos algorithm."
                     )
-                if guess is None:
-                    # A random start can stop on a wrong Ritz value; the
-                    # path's own tangent is close to the reaction mode.
-                    guess = tangent
-                # The probe displaces frozen atoms while their gradient is
-                # zeroed, so the operator is only symmetric on movable DOFs.
-                guess = np.array(guess, dtype=float)
-                cartesian = ith_image.coord_type in ("cart", "cartesian")
-                if cartesian:
-                    guess.reshape(-1, 3)[ith_image.freeze_atoms] = 0.0
-                if np.linalg.norm(guess) < 1.0e-12:
-                    guess = np.random.rand(guess.size)
-                    if cartesian:
-                        guess.reshape(-1, 3)[ith_image.freeze_atoms] = 0.0
                 w_min, tangent = geom_lanczos(
                     ith_image, guess=guess, logger=self.logger
                 )
@@ -631,28 +616,7 @@ class ChainOfStates:
         # This can be determined from a supplied threshold for the
         # RMS force (rms_force) or from a multiple of the
         # RMS force convergence threshold (rms_multiple, default).
-        flat_forces = np.asarray(self.forces_list[-1]).reshape(-1)
-        expected_size = len(self.images) * self.coords_length
-        if flat_forces.size != expected_size:
-            # A growing string may have inserted images after these forces
-            # were evaluated. Defer climbing until every current image has a
-            # force block from the same cycle.
-            return False
-        force_blocks = flat_forces.reshape(len(self.images), self.coords_length)
-        active_forces = []
-        for image_index in self.moving_indices:
-            image = self.images[image_index]
-            if image.coord_type in ("cart", "cartesian", "mwcartesian"):
-                active_forces.extend(
-                    force_blocks[image_index][image.active_dof_indices]
-                )
-            else:
-                active_forces.extend(force_blocks[image_index])
-        rms_forces = (
-            self.rms(np.asarray(active_forces))
-            if active_forces
-            else float("inf")
-        )
+        rms_forces = self.rms(self.forces_list[-1])
         # Only start climbing when the COS is fully grown. This
         # attribute may not be defined in all subclasses, so it
         # defaults to True here.
