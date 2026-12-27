@@ -382,6 +382,8 @@ def _select_closest_state(
     d2_target: float,
     kind1: str,
     kind2: str,
+    step1: float,
+    step2: float,
 ):
     """
     Return the Geometry from `states` whose (d1_A, d2_A) is closest to the target.
@@ -393,8 +395,8 @@ def _select_closest_state(
     best_state = min(
         states,
         key=lambda st: math.hypot(
-            coordinate_delta(kind1, st["d1_A"], d1_target),
-            coordinate_delta(kind2, st["d2_A"], d2_target),
+            coordinate_delta(kind1, st["d1_A"], d1_target) / step1,
+            coordinate_delta(kind2, st["d2_A"], d2_target) / step2,
         ),
     )
     return best_state.get("geom")
@@ -1043,10 +1045,8 @@ def cli(
                     geom_outer = _snapshot_geometry(raw_anchor)
 
             records: List[Dict[str, Any]] = []
-            # Keep track of previously visited structures (preopt + biased scans)
-            # so that we can always start each new scan from the closest one in
-            # terms of the scanned distances.
-            grid_states: List[Dict[str, Any]] = []
+            outer_states: List[Dict[str, Any]] = []
+            inner_states: List[Dict[str, Any]] = []
 
             # Measure reference distances on the (pre)optimized structure
             d1_ref = coordinate_value(np.asarray(geom_outer.coords3d), axis1, is_range=True)
@@ -1114,15 +1114,6 @@ def cli(
                     d1_ref = coordinate_value(np.asarray(geom_outer.coords3d), axis1, is_range=True)
                     d2_ref = coordinate_value(np.asarray(geom_outer.coords3d), axis2, is_range=True)
 
-                # The anchor initializes relaxation but is never a PES point.
-                if math.isfinite(d1_ref) and math.isfinite(d2_ref):
-                    grid_states.append(
-                        {
-                            "d1_A": float(d1_ref),
-                            "d2_A": float(d2_ref),
-                            "geom": _snapshot_geometry(geom_outer),
-                        }
-                    )
             else:
                 if preopt:
                     click.echo(
@@ -1142,9 +1133,16 @@ def cli(
                 d1_ref_tag = None
                 d2_ref_tag = None
 
+            if math.isfinite(d1_ref) and math.isfinite(d2_ref):
+                inner_states.append({"d1_A": d1_ref, "d2_A": d2_ref, "geom": geom_outer})
+
             # Build distance grids and reorder so that scanning starts near the reference structure
-            d1_values = values_from_bounds(low1, high1, coordinate_step_cap(kind1, max_step_size, max_angle_step_size, max_dihedral_step_size))
-            d2_values = values_from_bounds(low2, high2, coordinate_step_cap(kind2, max_step_size, max_angle_step_size, max_dihedral_step_size))
+            cap1 = coordinate_step_cap(kind1, max_step_size, max_angle_step_size, max_dihedral_step_size)
+            cap2 = coordinate_step_cap(kind2, max_step_size, max_angle_step_size, max_dihedral_step_size)
+            d1_values = values_from_bounds(low1, high1, cap1)
+            d2_values = values_from_bounds(low2, high2, cap2)
+            step1 = abs(d1_values[1] - d1_values[0]) if len(d1_values) > 1 else cap1
+            step2 = abs(d2_values[1] - d2_values[0]) if len(d2_values) > 1 else cap2
             used_grid_stems: set[str] = set()
 
             d1_values = _sort_values_by_reference(d1_values, d1_ref, kind1)
@@ -1156,6 +1154,7 @@ def cli(
             emit(f"[grid] total grid points = {N1 * N2}", narrative=True)
 
             max_step_bohr = float(max_step_size) * ANG2BOHR
+            geom_initial = geom_outer
 
             for i_idx, d1_target in enumerate(d1_values):
                 d1_tag = distance_tag(d1_target)
@@ -1163,9 +1162,9 @@ def cli(
 
                 # Choose the closest previously visited structure (in d1) as the
                 # starting point for the d1-biased relaxation.
-                start_outer = _select_closest_state_1d(grid_states, float(d1_target), kind1)
+                start_outer = _select_closest_state_1d(outer_states, float(d1_target), kind1)
                 if start_outer is None:
-                    start_outer = geom_outer
+                    start_outer = geom_initial
                 geom_outer = _snapshot_geometry(start_outer)
 
                 geom_outer.set_calculator(biased)
@@ -1191,20 +1190,20 @@ def cli(
                     click.echo(f"[d1 {i_idx}] OptimizationError — {exc}", err=True)
                     _outer_conv = False
 
-                # Record the relaxed (d1-biased) structure as another candidate
-                # starting point for subsequent grid points — ONLY when it
-                # explicitly converged, so a nonconverged relaxation never seeds a
-                # later grid point.
-                d1_cur_outer = coordinate_value(np.asarray(geom_outer.coords3d), axis1, is_range=True)
-                d2_cur_outer = coordinate_value(np.asarray(geom_outer.coords3d), axis2, is_range=True)
-                if _outer_conv is True and math.isfinite(d1_cur_outer) and math.isfinite(d2_cur_outer):
-                    grid_states.append(
-                        {
-                            "d1_A": float(d1_cur_outer),
-                            "d2_A": float(d2_cur_outer),
-                            "geom": _snapshot_geometry(geom_outer),
-                        }
-                    )
+                coords_outer = np.asarray(geom_outer.coords3d, dtype=float)
+                d1_cur_outer = coordinate_value(coords_outer, axis1, is_range=True)
+                if _outer_conv is True and np.isfinite(coords_outer).all() and math.isfinite(d1_cur_outer):
+                    outer_states.append({"d1_A": d1_cur_outer, "geom": geom_outer})
+                    try:
+                        d2_cur_outer = coordinate_value(coords_outer, axis2, is_range=True)
+                    except ZeroDivisionError:
+                        d2_cur_outer = float("nan")
+                    if math.isfinite(d2_cur_outer):
+                        inner_states.append(
+                            {"d1_A": d1_cur_outer, "d2_A": d2_cur_outer, "geom": geom_outer}
+                        )
+                else:
+                    geom_outer = start_outer
 
                 trj_blocks = [] if dump else None
 
@@ -1215,7 +1214,8 @@ def cli(
                     # previously visited geometry whose scanned distances are closest
                     # to the current targets.
                     start_inner = _select_closest_state(
-                        grid_states, float(d1_target), float(d2_target), kind1, kind2,
+                        inner_states, float(d1_target), float(d2_target), kind1, kind2,
+                        step1, step2,
                     )
                     if start_inner is None:
                         # Fallback: use the d1-relaxed structure for this slice.
@@ -1292,7 +1292,7 @@ def cli(
                         and math.isfinite(d2_cur)
                         and _artifact_written
                     ):
-                        grid_states.append(
+                        inner_states.append(
                             {
                                 "d1_A": float(d1_cur),
                                 "d2_A": float(d2_cur),

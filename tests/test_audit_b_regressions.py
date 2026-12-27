@@ -434,7 +434,9 @@ def test_scan2d_nearest_states_respect_dihedral_period():
     states = [{"d1_A": -165., "d2_A": 1.1, "geom": "linear-nearest"},
               {"d1_A": 179., "d2_A": 1.2, "geom": "periodic-nearest"}]
     assert scan2d._select_closest_state_1d(states, -179., "dihedral") == "periodic-nearest"
-    assert scan2d._select_closest_state(states, -179., 1.1, "dihedral", "distance") == "periodic-nearest"
+    assert scan2d._select_closest_state(
+        states, -179., 1.1, "dihedral", "distance", 10., 0.2,
+    ) == "periodic-nearest"
     np.testing.assert_array_equal(
         scan2d._sort_values_by_reference(np.array([-165., 179.]), -179., "dihedral"),
         [179., -165.],

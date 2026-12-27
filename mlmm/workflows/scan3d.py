@@ -138,6 +138,7 @@ from mlmm.workflows.scan_common import (
 from mlmm.domain.scan_coordinates import (
     coordinate_atoms,
     coordinate_bounds,
+    coordinate_delta,
     coordinate_kind,
     coordinate_step_cap,
     coordinate_unit,
@@ -1364,11 +1365,20 @@ def cli(
             used_grid_stems: set[str] = set()
 
             if math.isfinite(d1_ref):
-                d1_values = np.array(sorted(d1_values, key=lambda v: abs(v - d1_ref)), dtype=float)
+                d1_values = np.array(
+                    sorted(d1_values, key=lambda v: abs(coordinate_delta(kinds[0], v, d1_ref))),
+                    dtype=float,
+                )
             if math.isfinite(d2_ref):
-                d2_values = np.array(sorted(d2_values, key=lambda v: abs(v - d2_ref)), dtype=float)
+                d2_values = np.array(
+                    sorted(d2_values, key=lambda v: abs(coordinate_delta(kinds[1], v, d2_ref))),
+                    dtype=float,
+                )
             if math.isfinite(d3_ref):
-                d3_values = np.array(sorted(d3_values, key=lambda v: abs(v - d3_ref)), dtype=float)
+                d3_values = np.array(
+                    sorted(d3_values, key=lambda v: abs(coordinate_delta(kinds[2], v, d3_ref))),
+                    dtype=float,
+                )
 
             N1, N2, N3 = len(d1_values), len(d2_values), len(d3_values)
             emit(f"[grid] d1 steps = {N1}  values({units[0]})={list(map(lambda x: f'{x:.3f}', d1_values))}", narrative=True)
@@ -1392,7 +1402,10 @@ def cli(
                 if not d1_geoms:
                     geom_outer_i = _snapshot_geometry(geom_outer_initial)
                 else:
-                    nearest_i = min(d1_geoms.keys(), key=lambda p: abs(d1_values[p] - d1_target))
+                    nearest_i = min(
+                        d1_geoms.keys(),
+                        key=lambda p: abs(coordinate_delta(kinds[0], d1_values[p], d1_target)),
+                    )
                     geom_outer_i = _snapshot_geometry(d1_geoms[nearest_i])
 
                 biased.set_restraints([(*atoms1, float(d1_target))])
@@ -1439,7 +1452,10 @@ def cli(
                     if not d2_store:
                         geom_mid = _snapshot_geometry(geom_after_d1)
                     else:
-                        nearest_j = min(d2_store.keys(), key=lambda p: abs(d2_values[p] - d2_target))
+                        nearest_j = min(
+                            d2_store.keys(),
+                            key=lambda p: abs(coordinate_delta(kinds[1], d2_values[p], d2_target)),
+                        )
                         geom_mid = _snapshot_geometry(d2_store[nearest_j])
 
                     biased.set_restraints([
@@ -1487,7 +1503,10 @@ def cli(
                         if not d3_store:
                             geom_inner = _snapshot_geometry(geom_after_d2)
                         else:
-                            nearest_k = min(d3_store.keys(), key=lambda p: abs(d3_values[p] - d3_target))
+                            nearest_k = min(
+                                d3_store.keys(),
+                                key=lambda p: abs(coordinate_delta(kinds[2], d3_values[p], d3_target)),
+                            )
                             geom_inner = _snapshot_geometry(d3_store[nearest_k])
 
                         biased.set_restraints([

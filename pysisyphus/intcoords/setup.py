@@ -763,6 +763,9 @@ def setup_redundant(
         return [bond for bond in bond_list if set(bond) not in hydrogen_set]
 
     # Remove newly obtained hydrogen bonds from other lists
+    # A primary interfragment bond still defines bends and torsions when
+    # its stretch is classified as a hydrogen bond.
+    bend_interfrag_bonds = interfrag_bonds
     interfrag_bonds = remove_h_bonds(interfrag_bonds)
     aux_interfrag_bonds = remove_h_bonds(aux_interfrag_bonds)
     bonds = remove_h_bonds(bonds)
@@ -774,7 +777,7 @@ def setup_redundant(
     # If we use regular redundant internals (not TRIC) we define interfragment
     # bends.
     if not tric:
-        bonds_for_bends += [interfrag_bonds]
+        bonds_for_bends += [bend_interfrag_bonds]
         if hbond_angles:
             bonds_for_bends += [hydrogen_bonds]
     bonds_for_bends = set([frozenset(bond) for bond in it.chain(*bonds_for_bends)])

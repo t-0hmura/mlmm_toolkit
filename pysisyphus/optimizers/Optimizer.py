@@ -23,6 +23,7 @@ from pysisyphus.helpers import (
 from pysisyphus.helpers_pure import highlight_text
 from pysisyphus.intcoords.exceptions import RebuiltInternalsException
 from pysisyphus.intcoords.helpers import interfragment_distance
+from pysisyphus.intcoords.PrimTypes import PrimTypes
 from pysisyphus.optimizers.exceptions import ZeroStepLength
 from pysisyphus.TablePrinter import TablePrinter
 
@@ -654,11 +655,18 @@ class Optimizer(metaclass=abc.ABCMeta):
         self.cart_coords[-1] = self.geometry.cart_coords.copy()
 
     def _movable_cartesian_forces(self):
-        """Cartesian forces that the convergence test adds to those in internal
-        coordinates when atoms are frozen; None when it does not need them."""
+        """Cartesian forces used to check convergence in internal coordinates."""
         geometry = self.geometry.images[0] if self.is_cos else self.geometry
         freeze_atoms = np.asarray(getattr(geometry, "freeze_atoms", ()), dtype=int)
-        if getattr(geometry, "internal", None) is None or freeze_atoms.size == 0:
+        internal = getattr(geometry, "internal", None)
+        if internal is None:
+            return None
+        if freeze_atoms.size == 0 and not (
+            not self.is_cos
+            and geometry.coord_type in ("redund", "dlc")
+            and len(getattr(internal, "fragments", ())) > 1
+            and any(prim[0] == PrimTypes.HYDROGEN_BOND for prim in internal.bond_typed_prims)
+        ):
             return None
         if self.is_cos:
             forces = self.geometry.perpendicular_cartesian_forces()
@@ -669,7 +677,7 @@ class Optimizer(metaclass=abc.ABCMeta):
         if isinstance(forces, torch.Tensor):
             forces = forces.detach().cpu().numpy()
         forces = np.asarray(forces, dtype=float).reshape(-1, len(geometry.atoms), 3)
-        movable = np.delete(forces, freeze_atoms, axis=1)
+        movable = np.delete(forces, freeze_atoms, axis=1) if freeze_atoms.size else forces
         return movable if movable.size else None
 
     def check_convergence(

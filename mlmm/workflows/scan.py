@@ -172,12 +172,22 @@ def _schedule_for_stage(
     max_step_size_ang: float,
     max_angle_step_deg: float = 5.0,
     max_dihedral_step_deg: float = 10.0,
+    *,
+    other_leg: Optional[List[Tuple[Any, ...]]] = None,
 ) -> Tuple[int, List[float], List[float], List[float]]:
     r0 = [coordinate_value(coords_bohr, entry) for entry in tuples]
     rT = [coordinate_target(entry) for entry in tuples]
     deltas = [coordinate_delta(coordinate_kind(entry), target, initial)
               for entry, initial, target in zip(tuples, r0, rT)]
     intervals = []
+    if other_leg is not None:
+        for index, (entry, other) in enumerate(zip(tuples, other_leg)):
+            if coordinate_kind(entry) == "dihedral":
+                low, high = sorted((rT[index], coordinate_target(other)))
+                if not low <= r0[index] <= high:
+                    midpoint = 0.5 * low + 0.5 * high
+                    r0[index] = midpoint + coordinate_delta("dihedral", r0[index], midpoint)
+                deltas[index] = rT[index] - r0[index]
     for entry, delta in zip(tuples, deltas):
         cap = coordinate_step_cap(
             coordinate_kind(entry), max_step_size_ang,
@@ -1049,10 +1059,10 @@ def cli(
             geom.set_calculator(biased)
 
             all_trj_blocks: List[str] = []
-            # For bidirectional 4-tuple scans: save geometry before pass 1,
-            # restore before pass 2, and reverse pass 1 trajectory.
+            # Join the reversed first leg to the second at the saved center.
             _bidir_saved_geom = None
             _bidir_pass1_trj: List[str] = []
+            _bidir_center_trj = ""
 
             for k, tuples in enumerate(stages, start=1):
                 # Bidirectional support: snapshot before pass 1
@@ -1060,6 +1070,9 @@ def cli(
                 if stage_idx_0 in _bidir_snapshot_before:
                     _bidir_saved_geom = _snapshot_geometry(geom)
                     _bidir_pass1_trj = []
+                    _bidir_center_trj = _coords3d_to_xyz_string(
+                        geom, energy=unbiased_energy_hartree(geom, base_calc),
+                    )
                 # Bidirectional support: restore geometry before pass 2
                 if stage_idx_0 in _bidir_reset_before and _bidir_saved_geom is not None:
                     emit("[bidir] Restoring initial geometry for reverse-direction pass.", narrative=True)
@@ -1073,9 +1086,15 @@ def cli(
                 start_geom_for_stage = _snapshot_geometry(geom)
 
                 R_bohr = np.array(geom.coords3d, dtype=float)
+                other_leg = None
+                if stage_idx_0 in _bidir_snapshot_before:
+                    other_leg = stages[k]
+                elif stage_idx_0 in _bidir_reset_before:
+                    other_leg = stages[k - 2]
                 Nsteps, r0, rT, step_widths = _schedule_for_stage(
                     R_bohr, tuples, float(max_step_size),
                     float(max_angle_step_size), float(max_dihedral_step_size),
+                    other_leg=other_leg,
                 )
                 emit(f"[stage {k}] initial coordinate values = {['{:.3f}'.format(x) for x in r0]}", narrative=True)
                 emit(f"[stage {k}] target coordinate values  = {['{:.3f}'.format(x) for x in rT]}", narrative=True)
@@ -1127,6 +1146,7 @@ def cli(
                 if Nsteps == 0:
                     if stage_idx_0 in _bidir_reset_before:
                         all_trj_blocks.extend(reversed(_bidir_pass1_trj))
+                        all_trj_blocks.append(_bidir_center_trj)
                         _bidir_pass1_trj = []
                     if endopt:
                         geom.set_calculator(base_calc)
@@ -1255,11 +1275,12 @@ def cli(
                     click.echo(f"[write] Wrote '{stage_trj_path}'.")
                     # Bidirectional trajectory assembly:
                     # pass 1 (initial→start) is saved; pass 2 (initial→end)
-                    # triggers assembly: reversed(pass1) + pass2 → start→initial→end
+                    # triggers assembly through the saved central frame.
                     if stage_idx_0 in _bidir_snapshot_before:
                         _bidir_pass1_trj = list(trj_blocks)
                     elif stage_idx_0 in _bidir_reset_before:
                         all_trj_blocks.extend(reversed(_bidir_pass1_trj))
+                        all_trj_blocks.append(_bidir_center_trj)
                         all_trj_blocks.extend(trj_blocks)
                         _bidir_pass1_trj = []
                     else:
