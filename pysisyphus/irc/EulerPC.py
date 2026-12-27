@@ -35,6 +35,10 @@ from pysisyphus.optimizers.hessian_updates import (
 import torch
 
 
+class CorrectorError(RuntimeError):
+    """The corrector could not integrate the step on the DWI surface."""
+
+
 class EulerPC(IRC):
     # Finest mBS level (640 points) tried when the corrector path reverses.
     # Steps without a reversal usually converge at about this level.
@@ -229,6 +233,7 @@ class EulerPC(IRC):
                 taylor_gradient,
             )
         euler_mw_coords, exhausted, i = predicted
+        short_on_slope = False
         _prof.add_wall("pred", time.perf_counter() - pred_t0)
         if exhausted:
             # The final permitted microstep is applied at the end of the loop,
@@ -265,6 +270,7 @@ class EulerPC(IRC):
                     # surface is not flat here. The corrector uses the energy
                     # and gradient of this point and integrates the full step.
                     self.log("Gradient above the thresholds; continuing with the corrector.")
+                    short_on_slope = True
                 else:
                     self.integration_stop_requested = True
                     self.integration_stop_reason = (
@@ -278,7 +284,8 @@ class EulerPC(IRC):
         # Calculate energy and gradient at new predicted geometry. Update the
         # hessian accordingly. These results will be added to the DWI for use
         # in the corrector step.
-        self.mw_coords = euler_mw_coords
+        if not short_on_slope:  # otherwise evaluated above
+            self.mw_coords = euler_mw_coords
         self.log("Calculating energy and gradient at predictor step geometry.")
         mw_grad_full = self.mw_gradient
         energy       = self.energy
@@ -298,7 +305,20 @@ class EulerPC(IRC):
         )
 
         corr_t0 = time.perf_counter()
-        corrected_mw_coords_act = self.corr_func(self._to_active_vec(init_mw_coords), self.step_length, self.dwi)
+        try:
+            corrected_mw_coords_act = self.corr_func(self._to_active_vec(init_mw_coords), self.step_length, self.dwi)
+        except CorrectorError as exc:
+            if not short_on_slope:
+                raise
+            # End the branch at the predictor point, as on a flat surface.
+            self.log(f"The corrector failed after a short predictor step: {exc}")
+            self.integration_stop_requested = True
+            self.integration_stop_reason = (
+                "Predictor integration exhausted before reaching its "
+                "requested step length."
+            )
+            _prof.report(self.cur_cycle, getattr(self, "direction", ""))
+            return
         _prof.add_wall("corr", time.perf_counter() - corr_t0)
         self.mw_coords = self._to_full_vec(corrected_mw_coords_act, self.mw_coords)
         corr_step_length = get_integration_length(self.mw_coords)
@@ -423,16 +443,14 @@ class EulerPC(IRC):
                 # Shorter microsteps do not help, as at a minimum of the
                 # interpolated DWI surface. This is not a PES failure; end only
                 # the corrector and keep the last point before the first reversal.
-                k, points, cur_coords = reversal
-                msg = (
-                    "Corrector-Euler integration oscillated at level "
-                    f"{k} ({points} points); keeping the last "
-                    "non-oscillating point for this IRC step."
+                break
+            if status == "stationary":
+                raise CorrectorError(
+                    "Corrector integration encountered a zero or "
+                    f"non-finite gradient at level {k}."
                 )
-                log(f"\t{msg}")
-                return cur_coords, msg
             if status != "reached":
-                raise RuntimeError(
+                raise CorrectorError(
                     "Corrector integration exhausted its mass-aware step "
                     f"budget at level {k} before reaching the target."
                 )
@@ -457,14 +475,22 @@ class EulerPC(IRC):
                 errors.append(error)
                 if error <= 1e-5:
                     log(f"mBS integration converged (error={error:.4e})!")
-                    break
-        else:
-            raise Exception("Richardson did not converge!")
+                    log(
+                        "Returning corrected mass-weighted coordinates from "
+                        f"richardson[({k},{k - k0})]"
+                    )
+                    return richardson[(k, k - k0)], None
 
-        log(
-            f"Returning corrected mass-weighted coordinates from richardson[({k},{k - k0})]"
+        if reversal is None:
+            raise CorrectorError("Richardson did not converge!")
+        k, points, cur_coords = reversal
+        msg = (
+            "Corrector-Euler integration oscillated at level "
+            f"{k} ({points} points); keeping the last "
+            "non-oscillating point for this IRC step."
         )
-        return richardson[(k, k - k0)], None
+        log(f"\t{msg}")
+        return cur_coords, msg
 
     def _corrector_level_host(
         self, init_mw_coords, step_length, dwi, k, points, corr_step_length,
@@ -488,10 +514,8 @@ class EulerPC(IRC):
             energy, gradient = dwi.interpolate(cur_coords, gradient=True)
             grad_norm = np.linalg.norm(gradient)
             if not np.isfinite(grad_norm) or grad_norm < 1e-10:
-                raise RuntimeError(
-                    "Corrector integration encountered a zero or "
-                    f"non-finite gradient at level {k}."
-                )
+                _prof.count("corr", "microsteps", _euler_step)
+                return cur_coords, "stationary"
             cur_coords += corr_step_length * -gradient / grad_norm
             # cur_length += corr_step_length
             cur_length = get_integration_length(cur_coords)

@@ -12,7 +12,8 @@ import pytest
 import torch
 
 from pysisyphus.Geometry import Geometry
-from pysisyphus.irc.EulerPC import EulerPC
+from pysisyphus.irc import _krylov
+from pysisyphus.irc.EulerPC import CorrectorError, EulerPC
 from pysisyphus.irc.IRC import IRC
 
 KCAL = 627.5
@@ -286,6 +287,52 @@ def test_corrector_keeps_the_reversal_point_when_finer_levels_fail(capsys) -> No
     corrected = _bare_corrector(2).corrector_step(np.zeros(2), 0.1, ReversesThenCircles())
     np.testing.assert_allclose(corrected, [0.1 / 19, 0.0])
     assert "oscillated at level 0" in capsys.readouterr().out
+
+
+def test_corrector_keeps_the_reversal_point_when_a_finer_level_meets_a_zero_gradient(capsys) -> None:
+    """A finer level can land on the minimum that the coarser one stepped over."""
+
+    class ReversesThenFlat:
+        calls = 0
+
+        def interpolate(self, coords, gradient=True):
+            self.calls += 1
+            return 0.0, np.array([{1: -1.0, 2: 1.0}.get(self.calls, 0.0), 0.0])
+
+    corrected = _bare_corrector(2).corrector_step(np.zeros(2), 0.1, ReversesThenFlat())
+    np.testing.assert_allclose(corrected, [0.1 / 19, 0.0])
+    assert "oscillated at level 0" in capsys.readouterr().out
+
+
+def test_corrector_reports_a_zero_gradient_without_a_reversal() -> None:
+    class Flat:
+        @staticmethod
+        def interpolate(coords, gradient=True):
+            return 0.0, np.zeros(2)
+
+    with pytest.raises(CorrectorError, match="zero or non-finite gradient at level 0"):
+        _bare_corrector(2).corrector_step(np.zeros(2), 0.1, Flat())
+
+
+@pytest.mark.parametrize("short", [True, False])
+def test_failed_corrector_ends_the_branch_only_after_a_short_predictor(tmp_path, monkeypatch, short) -> None:
+    def predictor(self, coords, gradient, *_):
+        step = -gradient / np.linalg.norm(gradient) * self.step_length
+        return coords + (0.5 if short else 10.0) * step, True, self.max_pred_steps - 1
+
+    def corrector(*_, **__):
+        raise CorrectorError("no path")
+
+    monkeypatch.setattr(_krylov, "enabled", lambda: False)
+    monkeypatch.setattr(EulerPC, "_euler_predictor", predictor)
+    monkeypatch.setattr(EulerPC, "_mbs", corrector)
+    if not short:
+        with pytest.raises(CorrectorError, match="no path"):
+            _run(tmp_path, "HCO", loose_cycles=0)
+        return
+    branch = _downhill(_run(tmp_path, "HCO", loose_cycles=0))
+    assert branch.stop_reason.startswith("Predictor integration exhausted")
+    assert not branch.converged
 
 
 def test_corrector_follows_a_flat_valley_past_a_stiff_stretch(tmp_path) -> None:
