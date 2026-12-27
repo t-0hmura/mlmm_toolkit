@@ -779,7 +779,9 @@ def cli(
         if not partial_explicit:
             calc_cfg["return_partial_hessian"] = True
 
-        # Normalize any existing freeze list from YAML before wiring it to UMA
+        # geom.freeze_atoms is 1-based in YAML and 0-based from here on.
+        from mlmm.workflows._opt_freq_common import _normalize_geom_freeze
+        geom_cfg["freeze_atoms"] = _normalize_geom_freeze(geom_cfg.get("freeze_atoms"))
         if freeze_atoms_text:
             from mlmm.workflows.opt import _parse_freeze_atoms
             freeze_cli = _parse_freeze_atoms(freeze_atoms_text)
