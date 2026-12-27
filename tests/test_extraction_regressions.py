@@ -166,7 +166,7 @@ def test_parallel_extract_residue_charges_are_local(tmp_path, monkeypatch):
     def charge(name, value):
         result = extract.extract_api(
             [str(source)], "ZZZ", [str(tmp_path / f"{name}.pdb")],
-            modified_residue=f"ZZZ:{value}", add_linkh=False,
+            modified_residue=f"ZZZ:{value}", add_linkh=False, selection="radius",
         )
         return result["charge_summary"]["total_charge"]
 

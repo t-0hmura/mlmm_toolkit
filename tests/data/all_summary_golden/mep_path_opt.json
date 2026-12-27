@@ -184,11 +184,13 @@
      "b5676dc7eb8f1c6d0a45ad20a12e74fa9611cb619def12c576fb98c15f5ea32f"
     ],
     "ligand_charge": null,
+    "max_atoms": 500,
     "max_cycles_dmf": null,
     "max_cycles_gsm": null,
     "max_depth": null,
     "max_nodes": 20,
     "mep_mode": "gsm",
+    "min_atoms": 0,
     "mm_add_ter": true,
     "mm_auto_disulfide": true,
     "mm_ff_set": "ff19SB",
@@ -209,6 +211,7 @@
     "scan_preopt": null,
     "scan_relax_max_cycles": null,
     "selected_resn": "",
+    "selection": "rule",
     "thresh": null,
     "thresh_dmf": null,
     "thresh_gsm": null

@@ -114,11 +114,11 @@ from mlmm.workflows.extract import (
     _substrate_residues_for_structs,
     add_selection_options,
     amino_acids_with_modified_residues,
-    check_selection_options,
     compute_charge_summary,
     extract_api,
     load_structure,
     log_charge_summary,
+    resolve_selection,
 )
 from mlmm.workflows.charge_prep import (
     configured_model_charge_spin,
@@ -4612,7 +4612,7 @@ def _configure_all_help_visibility(command: click.Command) -> None:
     help=("Extraction centers (normally substrate + catalytic residues): "
           "a PDB/mmCIF path or a list mixing residue numbers and names, such as 'SAM,A:123'. "
           "A number without an insertion code matches only residues with a blank insertion code. "
-          "Each match starts radius expansion. "
+          "The model is built around all matches. "
           "When omitted, extraction is skipped and full structures are used directly.")
 )
 @click.option(
@@ -5162,7 +5162,7 @@ def cli(
     input_paths: Sequence[Path],
     center_spec: Optional[str],
     out_dir: Path,
-    selection: str,
+    selection: Optional[str],
     max_atoms: int,
     min_atoms: int,
     radius: float,
@@ -5636,7 +5636,7 @@ def cli(
     # echo still reported the value.
     if max_depth is not None and not refine_path:
         raise click.UsageError("--max-depth requires --refine-path.")
-    check_selection_options(ctx, selection, max_atoms, min_atoms)
+    selection = resolve_selection(ctx, selection, max_atoms, min_atoms)
 
     if single_tsopt_mode:
         all_mode = "tsopt-only"

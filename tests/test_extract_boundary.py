@@ -813,7 +813,7 @@ def _audit_run(tmp_path, rows, *, n_inputs=1, center="LIG", **options):
         encoding="utf-8",
     )
     output = tmp_path / "model.pdb"
-    result = extract_api([str(source)] * n_inputs, center, [str(output)], add_linkh=True, **options)
+    result = extract_api([str(source)] * n_inputs, center, [str(output)], add_linkh=True, **{"radius": 2.6, **options})
     return output, result
 
 

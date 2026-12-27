@@ -248,9 +248,9 @@ def test_fit_atom_range_adds_in_order_and_stops_at_what_does_not_fit():
         (["--selection", "rule", "-r", "4.0"], "-r/--radius can be used only with --selection radius."),
         (["--selection", "rule", "--exclude-backbone"], "--exclude-backbone can be used only with"),
         (["--selection", "rule", "-r", "4.0", "--radius-het2het", "3"], "-r/--radius, --radius-het2het can"),
-        (["--max-atoms", "200"], "--max-atoms can be used only with --selection rule."),
+        (["-r", "4.0", "--max-atoms", "200"], "-r/--radius (selection by radius) cannot be combined with --max-atoms"),
         (["--selection", "radius", "--min", "20"], "--min-atoms can be used only with --selection rule."),
-        (["--selection", "rule", "--min-atoms", "400"], "larger than --max-atoms"),
+        (["--min-atoms", "600"], "--min-atoms 600 is larger than --max-atoms 500."),
     ],
 )
 def test_cli_rejects_options_of_the_other_selection(tmp_path, extra, message):
@@ -261,18 +261,35 @@ def test_cli_rejects_options_of_the_other_selection(tmp_path, extra, message):
     assert not (tmp_path / "m.pdb").exists()
 
 
-def test_radius_stays_the_default(tmp_path):
+def test_options_of_the_radius_selection_choose_it(tmp_path):
     source = _write(tmp_path / "in.pdb", [("C1", GLU_SITE)])
-    extract_api([str(source)], "LIG", [str(tmp_path / "default.pdb")], radius=4.0)
-    extract_api([str(source)], "LIG", [str(tmp_path / "radius.pdb")], radius=4.0, selection="radius")
-    extract_rule([str(source)], "LIG", [str(tmp_path / "rule.pdb")])
-    assert (tmp_path / "default.pdb").read_bytes() == (tmp_path / "radius.pdb").read_bytes()
-    assert (tmp_path / "default.pdb").read_bytes() != (tmp_path / "rule.pdb").read_bytes()
+
+    def by_cli(*extra):
+        out = tmp_path / "cli.pdb"
+        result = CliRunner().invoke(cli, ["-i", str(source), "-c", "LIG", "-o", str(out), *extra])
+        assert result.exit_code == 0, result.output
+        return out.read_bytes()
+
+    def by_api(**options):
+        out = tmp_path / "api.pdb"
+        extract_api([str(source)], "LIG", [str(out)], **options)
+        return out.read_bytes()
+
+    rule = by_api(selection="rule", max_atoms=500)
+    assert by_cli() == by_api() == rule
+    for flags, options in (
+        (("-r", "4.0"), {"radius": 4.0}),
+        (("--radius-het2het", "4.0"), {"radius_het2het": 4.0}),
+        (("--exclude-backbone",), {"exclude_backbone": True}),
+        (("--no-exclude-backbone",), {"exclude_backbone": False}),
+    ):
+        radius = by_api(selection="radius", **options)
+        assert by_cli(*flags) == by_api(**options) == radius != rule
 
 
 @pytest.mark.parametrize("options, message", [
     ({"selection": "other"}, "selection must be 'radius' or 'rule'"),
-    ({"selection": "rule", "min_atoms": 400}, "min_atoms 400 is larger than max_atoms 300"),
+    ({"min_atoms": 600}, "min_atoms 600 is larger than max_atoms 500"),
 ])
 def test_api_rejects_invalid_selection_arguments(tmp_path, options, message):
     source = _write(tmp_path / "in.pdb", [("C1", GLU_SITE)])

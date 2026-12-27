@@ -19,8 +19,9 @@ RULE = ("--selection", "rule", "--max", "40", "--min", "3")
 @pytest.mark.parametrize("extra, message", [
     (["--selection", "rule", "-r", "4.0"], "-r/--radius can be used only with --selection radius."),
     (["--selection", "rule", "--no-exclude-backbone"], "--exclude-backbone can be used only with --selection radius."),
-    (["--max-atoms", "200"], "--max-atoms can be used only with --selection rule."),
-    (["--selection", "rule", "--min", "400"], "--min-atoms 400 is larger than --max-atoms 300."),
+    (["--selection", "radius", "--max-atoms", "200"], "--max-atoms can be used only with --selection rule."),
+    (["-r", "4.0", "--max-atoms", "200"], "-r/--radius (selection by radius) cannot be combined with --max-atoms (selection by rule)."),
+    (["--min", "600"], "--min-atoms 600 is larger than --max-atoms 500."),
 ])
 def test_all_rejects_options_of_the_other_selection(tmp_path, extra, message):
     source = _write(tmp_path / "in.pdb", [("C1", GLU_SITE)])
@@ -62,11 +63,12 @@ def test_dry_run_checks_the_rule_model(tmp_path, monkeypatch):
     assert models == [model.read_text(encoding="utf-8")]
     assert set(_residues(model)) == {("GLU", 12), ("LYS", 14)}
 
-    # Without --selection the model is chosen by radius.
-    calls.clear()
-    assert CliRunner().invoke(root_cli, args).exit_code == 0
-    extract_api([str(source)], "LIG", [str(model)], ligand_charge="LIG:-1")
-    assert calls[0][1] == [model.read_text(encoding="utf-8")]
+    # Without --selection the model is chosen by rule, and by radius when an option of that selection is given.
+    for extra, options in (([], {"selection": "rule"}), (["-r", "4.0"], {"radius": 4.0})):
+        calls.clear()
+        assert CliRunner().invoke(root_cli, [*args, *extra]).exit_code == 0
+        extract_api([str(source)], "LIG", [str(model)], ligand_charge="LIG:-1", **options)
+        assert calls[0][1] == [model.read_text(encoding="utf-8")]
 
 
 def _run(tmp_path, monkeypatch, extra):
@@ -92,14 +94,14 @@ def test_settings_of_the_rule_selection_are_recorded_and_checked_on_resume(tmp_p
 
 def test_recorded_settings_of_the_radius_selection_keep_their_keys(tmp_path, monkeypatch):
     # A run saved without the keys of --selection rule still resumes.
-    first = _run(tmp_path, monkeypatch, ["--tsopt"])
+    first = _run(tmp_path, monkeypatch, ["--tsopt", "-r", "2.6"])
     assert first.result.exit_code == 0, first.result.output
     request = first.summary["resume_identity"]["path_request"]
     assert request["radius"] == 2.6
     assert not {"selection", "max_atoms", "min_atoms"} & set(request)
 
     resume = ["--tsopt", "--resume-segment", "1"]
-    assert _run(tmp_path, monkeypatch, [*resume, "--selection", "rule"]).result.exit_code != 0
+    assert _run(tmp_path, monkeypatch, resume).result.exit_code != 0
     assert _run(tmp_path, monkeypatch, [*resume, "--selection", "radius"]).result.exit_code == 0
 
 
