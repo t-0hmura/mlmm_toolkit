@@ -183,3 +183,33 @@ def test_modules_restored_and_sources_cleared_on_success_and_failure(embedding):
 
 def test_the_width_of_the_model_charges(embedding):
     assert embedding().smearing_width == 1.5
+
+
+@pytest.mark.parametrize("mode", ["full", "approx", "analytical"])
+def test_hessian_without_charges_in_the_hessian_region(embedding, mode):
+    polar = embedding()
+    np.testing.assert_allclose(
+        polar.hessian(*ARGS, rows=[], mode=mode), polar.hessian(*ARGS, mode="full")[:6, :6], atol=2e-7)
+
+
+def test_the_core_keeps_the_ml_block_and_hands_over_the_rest():
+    """On the CPU, clearing the ML block of the coupling must not clear the ML Hessian."""
+    from ase import Atoms
+
+    from mlmm.backends.mlmm_calc import MLMMCore
+
+    whole = np.arange(1., 82.).reshape(9, 9)
+    core = SimpleNamespace(
+        _ml_backend=SimpleNamespace(
+            eval=lambda atoms, need_grad: (0., np.zeros((2, 3)), None),
+            mm_forces=lambda: ([7, 5], None),
+            embedded_hessian=lambda atoms, rows, frozen, analytical: (rows == [1]) * whole),
+        backend_name="mace", _ml_hessian_mode="fd", _require_supported_hessian_mode=lambda: None,
+        full_to_hess_active={5: 0}, H_dtype=torch.float64, ml_device=torch.device("cpu"))
+    expected = whole.copy()
+    out = MLMMCore._eval_ml_high(core, Atoms("H2"), [], need_forces=True, return_hessian=True)
+    np.testing.assert_array_equal(out.H.numpy().reshape(6, 6), expected[:6, :6])
+    coupling, indices = out.H_charges
+    assert indices == [5] and not coupling[:6, :6].any()
+    np.testing.assert_array_equal(coupling[6:], expected[6:])
+    np.testing.assert_array_equal(coupling[:, 6:], expected[:, 6:])

@@ -4114,7 +4114,8 @@ class MLMMCore:
             embedded = self._ml_backend.embedded_hessian(
                 atoms_model_LH, rows, freeze_model, analytical=analytical)
             n = 3 * len(atoms_model_LH)
-            H_high = torch.as_tensor(
+            # A copy: on the CPU the tensor would share the block that is cleared next.
+            H_high = torch.tensor(
                 embedded[:n, :n], dtype=self.H_dtype, device=self.ml_device,
             ).reshape(n // 3, 3, n // 3, 3)
             embedded[:n, :n] = 0.0

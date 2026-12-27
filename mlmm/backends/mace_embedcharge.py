@@ -219,6 +219,8 @@ class MACEPolarEmbedding:
 
     def _block_diagonal(self, geometry, cross, slope, env, y, batch):
         """Second derivatives of a sum over charges at ``y``, one 3x3 block per charge."""
+        if not len(y):
+            return y.new_zeros((0, 3, 3))
         self._set_sources(env, y, batch)
         linear = (slope * self._features._external_field(geometry)).sum() + self._energy.cross(**{
             **cross, "target_feats": env, "target_positions": y, "target_batch": batch}).sum()
