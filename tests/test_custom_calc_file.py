@@ -340,6 +340,15 @@ def _ion_pair_core(tmp_path: Path, calc_text: str, **options):
     return core, np.asarray(coords, dtype=float)
 
 
+def test_calculator_with_embed_rejects_the_approximate_hessian(tmp_path: Path) -> None:
+    with pytest.raises(ValueError, match="supports only 'full'"):
+        _ion_pair_core(tmp_path, EMBEDDING_CALC.format(width=None), embedcharge=True, embedcharge_hessian="approx")
+    with pytest.raises(ValueError, match="must be 'full' or 'approx'"):
+        _ion_pair_core(tmp_path, EMBEDDING_CALC.format(width=None), embedcharge=True, embedcharge_hessian="exact")
+    core, _ = _ion_pair_core(tmp_path, EMBEDDING_CALC.format(width=None), embedcharge=True, embedcharge_hessian="full")
+    core.cleanup()
+
+
 @pytest.mark.parametrize("width", [None, 1.5])
 def test_calculator_with_embed_uses_its_own_embedding(tmp_path: Path, width) -> None:
     core, coords = _ion_pair_core(tmp_path, EMBEDDING_CALC.format(width=width), embedcharge=True)

@@ -627,10 +627,14 @@ def finalize_dft_calculator_config(
     calc_cfg["dft_settings"] = settings.to_dict()
     calc_cfg["embedcharge"] = settings.embedcharge
     calc_cfg["embedcharge_cutoff"] = settings.embedcharge_cutoff
+    if settings.embedcharge and calc_cfg.get("embedcharge_hessian") == "approx":
+        raise click.UsageError(
+            "--embedcharge-hessian approx is not available with -b dft; DFT supports only 'full'."
+        )
     for key in (
         "uma_model", "uma_task_name", "uma_precision", "orb_model", "orb_precision",
         "mace_model", "mace_dtype", "aimnet2_model", "workers", "workers_per_node",
-        "embedcharge_step", "xtb_cmd", "xtb_acc", "xtb_workdir",
+        "embedcharge_step", "embedcharge_hessian", "xtb_cmd", "xtb_acc", "xtb_workdir",
         "xtb_keep_files", "xtb_ncores",
     ):
         calc_cfg.pop(key, None)

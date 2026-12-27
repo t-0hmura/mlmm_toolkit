@@ -324,6 +324,26 @@ def add_backend_model_option() -> Callable[[Callable], Callable]:
     return decorator
 
 
+def add_embedcharge_hessian_option() -> Callable[[Callable], Callable]:
+    """Attach ``--embedcharge-hessian full|approx`` (``calc.embedcharge_hessian``) to a Click command.
+
+    Same wire targets as ``add_backend_model_option``.
+    """
+    return click.option(
+        "--embedcharge-hessian",
+        "embedcharge_hessian",
+        type=click.Choice(["full", "approx"], case_sensitive=False),
+        default=None,
+        show_default="approx; full with DFT and --calc-file",
+        help=(
+            "Finite-difference Hessian with --embedcharge. 'full' displaces the ML atoms and the MM charges. "
+            "'approx' displaces only the ML atoms: the MM-MM part leaves out how the ML region responds to a "
+            "moving MM charge, and the cost does not grow with the number of MM atoms. DFT and --calc-file "
+            "support only 'full'. With MACE-POLAR, --hessian-calc-mode Analytical replaces both."
+        ),
+    )
+
+
 def add_calc_file_option() -> Callable[[Callable], Callable]:
     """Attach ``--calc-file PATH`` (+ ``--calc-file-func-name NAME``) to a Click command.
 

@@ -371,6 +371,12 @@ def test_xtb_hessian_moves_only_the_qm_atoms() -> None:
     assert np.allclose(hess[:, :3], exact[:, :3], atol=1.0e-8)
     assert np.all(hess[3:, 3:] == 0.0)  # the MM-MM block is filled by the caller
 
+    calls.clear()
+    _, full = xtb._numerical_hessian_from_forces(
+        forces, q0, m0, step_ang=1.0e-4, mm_rows=[0, 2], move_charges=True)
+    assert len(calls) == 1 + 2 * 9  # the point charges of the basis move too
+    assert np.allclose(full, exact, atol=1.0e-8)
+
 
 def test_point_charge_self_hessian_matches_finite_differences() -> None:
     from mlmm.backends import xtb_embedcharge_correction as xtb

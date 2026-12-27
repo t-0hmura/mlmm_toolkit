@@ -181,6 +181,17 @@ Options:
                                   for orb, MACE-OMOL-0 / MACE-POLAR-1-M for
                                   mace, aimnet2 / aimnet2-nse for aimnet2).
                                   [default: (the selected backend's own model)]
+  --embedcharge-hessian [full|approx]
+                                  Finite-difference Hessian with --embedcharge.
+                                  'full' displaces the ML atoms and the MM
+                                  charges. 'approx' displaces only the ML atoms:
+                                  the MM-MM part leaves out how the ML region
+                                  responds to a moving MM charge, and the cost
+                                  does not grow with the number of MM atoms. DFT
+                                  and --calc-file support only 'full'. With
+                                  MACE-POLAR, --hessian-calc-mode Analytical
+                                  replaces both.  [default: (approx; full with
+                                  DFT and --calc-file)]
   --calc-file FILE                Python file exposing get_calculator(...) -> an
                                   ASE Calculator for the ML region (overrides
                                   --backend). Works with GFN-xTB, DFTB+ or any

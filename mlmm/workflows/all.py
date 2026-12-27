@@ -24,7 +24,7 @@ import click
 from mlmm.core.output import emit
 from mlmm.cli.common_options import (
     add_allow_charge_mult_mismatch_option,
-    add_backend_model_option,
+    add_backend_model_option, add_embedcharge_hessian_option,
     add_calc_file_option,
     add_compile_option,
     add_coord_type_option,
@@ -749,6 +749,7 @@ def _inject_coord_type_into_args_yaml(
     workers: Optional[int] = None,
     workers_per_node: Optional[int] = None,
     backend_model: Optional[str] = None,
+    embedcharge_hessian: Optional[str] = None,
     calc_file: Optional[str] = None,
     calc_factory: Optional[str] = None,
     freeze_atoms: Optional[Sequence[int]] = None,
@@ -779,6 +780,7 @@ def _inject_coord_type_into_args_yaml(
         and workers is None
         and workers_per_node is None
         and backend_model is None
+        and embedcharge_hessian is None
         and calc_file is None
         and freeze_atoms is None
         and dft_settings is None
@@ -805,6 +807,7 @@ def _inject_coord_type_into_args_yaml(
         or workers is not None
         or workers_per_node is not None
         or backend_model is not None
+        or embedcharge_hessian is not None
         or calc_file is not None
         or dft_settings is not None
         or has_generic_calc_alias
@@ -843,6 +846,8 @@ def _inject_coord_type_into_args_yaml(
         apply_backend_model_to_calc_cfg(calc_cfg, backend_model)
         apply_calc_file_to_calc_cfg(calc_cfg, calc_file, calc_factory)
         apply_precision_to_calc_cfg(calc_cfg, precision)
+        if embedcharge_hessian is not None:
+            calc_cfg["embedcharge_hessian"] = str(embedcharge_hessian).lower()
         if compile_model is not None:
             # As calc.compile_model; a different value in the given YAML is an error.
             from mlmm.core.compile_policy import apply_compile_option
@@ -5151,6 +5156,7 @@ def _configure_all_help_visibility(command: click.Command) -> None:
 @add_compile_option()
 @add_workers_options()
 @add_backend_model_option()
+@add_embedcharge_hessian_option()
 @add_calc_file_option()
 @add_deterministic_option()
 @add_allow_charge_mult_mismatch_option()
@@ -5226,6 +5232,7 @@ def cli(
     backend: Optional[str],
     embedcharge: bool,
     embedcharge_cutoff: Optional[float],
+    embedcharge_hessian: Optional[str],
     link_atom_method: Optional[str],
     mm_backend: Optional[str],
     use_cmap: Optional[bool],
@@ -5424,6 +5431,7 @@ def cli(
         or workers is not None
         or workers_per_node is not None
         or backend_model is not None
+        or embedcharge_hessian is not None
         or calc_file is not None
         or freeze_atoms_cli_explicit
     ):
@@ -5433,6 +5441,7 @@ def cli(
             backend=backend,
             precision=precision, compile_model=compile_model,
             workers=workers, workers_per_node=workers_per_node, backend_model=backend_model,
+            embedcharge_hessian=embedcharge_hessian,
             calc_file=(str(Path(calc_file).resolve()) if calc_file else None), calc_factory=calc_factory,
             freeze_atoms=(effective_freeze_atoms if freeze_atoms_cli_explicit else None),
         )

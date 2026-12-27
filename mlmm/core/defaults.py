@@ -149,6 +149,11 @@ MLMM_CALC_KW: Dict[str, Any] = {
     # Optional xTB point-charge correction.
     "embedcharge": False,
     "embedcharge_step": 1.0e-3,
+    # Finite-difference Hessian with electrostatic embedding. "full" displaces the
+    # ML atoms and the MM charges; "approx" displaces the ML atoms only and leaves
+    # out the change of the ML density in the MM-MM block. None: approx with the
+    # xTB correction and MACE-POLAR, full with DFT and --calc-file calculators.
+    "embedcharge_hessian": None,
     # None embeds every MM atom except those 1-2 bonds from the ML region
     # (ONIOM-EE, as in Gaussian); a float (Å) keeps only atoms that close.
     "embedcharge_cutoff": None,

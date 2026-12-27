@@ -1801,6 +1801,50 @@ class _EmbeddedCustomBackend(_ASEMLBackend):
         return list(self._mm_indices), self._mm_forces
 
 
+class _EmbeddedPolarBackend(_MACEBackend):
+    """MACE-POLAR that holds the MM point charges: one model evaluation per energy or force."""
+
+    supports_analytical_hessian = True
+
+    def __init__(self, backend: _MACEBackend, *, hessian_step: float, hessian_mode: str):
+        from mlmm.backends.mace_embedcharge import MACEPolarEmbedding
+
+        self.__dict__.update(backend.__dict__)
+        self._embedding = MACEPolarEmbedding(self._ase_calc, hessian_step=hessian_step)
+        self.smearing_width = self._embedding.smearing_width
+        self._hessian_mode = hessian_mode
+        self._charges: Optional[tuple] = None
+        self._mm_indices: List[int] = []
+        self._mm_forces: Optional[np.ndarray] = None
+
+    def set_embedding(self, coords, charges, indices) -> None:
+        self._charges = np.array(coords, dtype=float).reshape(-1, 3), np.array(charges, dtype=float)
+        self._mm_indices = [int(i) for i in indices]
+        self._mm_forces = None
+
+    def _arguments(self, atoms: Atoms) -> tuple:
+        return (atoms.get_chemical_symbols(), atoms.get_positions(), *self._charges,
+                self._model_charge, int(self._model_mult))
+
+    def eval(self, atoms: Atoms, need_grad: bool = True) -> Tuple[float, np.ndarray, Any]:
+        energy, forces = self._embedding.evaluate(*self._arguments(atoms))
+        self._mm_forces = forces[len(atoms):]
+        return energy, forces[:len(atoms)], None
+
+    def energy(self, atoms: Atoms) -> float:
+        return self._embedding.evaluate(*self._arguments(atoms), need_forces=False)[0]
+
+    def mm_forces(self):
+        return list(self._mm_indices), self._mm_forces
+
+    def embedded_hessian(self, atoms: Atoms, rows, frozen, *, analytical: bool) -> np.ndarray:
+        """Hessian on ``[atoms, point charges in rows]`` in eV/Å²."""
+        return self._embedding.hessian(
+            *self._arguments(atoms), rows=rows, frozen=frozen,
+            mode="analytical" if analytical else self._hessian_mode,
+        )
+
+
 _ANNOUNCED_MODEL_LOADS: set = set()
 
 
@@ -1991,6 +2035,7 @@ class _EmbedChargeCorrection:
         xtb_keep_files: bool = False,
         xtb_ncores: int = 4,
         hessian_step: float = 1.0e-3,
+        move_charges: bool = False,
     ):
         self.xtb_cmd = xtb_cmd
         self.xtb_acc = xtb_acc
@@ -1998,6 +2043,7 @@ class _EmbedChargeCorrection:
         self.xtb_keep_files = xtb_keep_files
         self.xtb_ncores = xtb_ncores
         self.hessian_step = hessian_step
+        self.move_charges = move_charges
 
     def compute_correction(
         self,
@@ -2072,6 +2118,7 @@ class _EmbedChargeCorrection:
             ncores=self.xtb_ncores,
             hessian_step=self.hessian_step,
             hessian_mm_rows=hessian_mm_rows,
+            move_charges=self.move_charges,
         )
 
         dF = None
@@ -2688,6 +2735,9 @@ class _MLHighOut:
     F: Optional[np.ndarray]
     H: Optional[torch.Tensor]
     timing: Dict[str, float | str]
+    # Blocks of the Hessian that involve MM point charges, when MODEL-high holds
+    # them: the matrix on [ML + link H, charges] and the real indices of the charges.
+    H_charges: Optional[Tuple[np.ndarray, List[int]]] = None
 
 
 @dataclass(frozen=True)
@@ -2870,6 +2920,7 @@ class MLMMCore:
         # Point-charge embedding correction
         embedcharge: bool = False,
         embedcharge_step: float = 1.0e-3,
+        embedcharge_hessian: Optional[str] = None,
         embedcharge_cutoff: Optional[float] = None,
         embedcharge_reference: Optional[str] = None,
         xtb_cmd: str = "xtb",
@@ -3178,6 +3229,8 @@ class MLMMCore:
 
         # Point-charge embedding correction
         self.embedcharge = bool(embedcharge)
+        if embedcharge_hessian not in (None, "full", "approx"):
+            raise ValueError(f"embedcharge_hessian must be 'full' or 'approx', got {embedcharge_hessian!r}")
         self.embedcharge_cutoff = embedcharge_cutoff
         self._embedding_indices: Optional[Tuple[int, ...]] = None
         self._embed_correction: Optional[_EmbedChargeCorrection] = None
@@ -3192,10 +3245,16 @@ class MLMMCore:
                 "calculator" if native_custom else "xtb"))) if self.embedcharge else "none"
         if self.embedding_method == "calculator":
             self._ml_backend = _EmbeddedCustomBackend(self._ml_backend)
-        if self.embedcharge and native_polar:
-            from mlmm.backends.mace_embedcharge import MACEPolarEmbedding
-            self._embed_correction = MACEPolarEmbedding(
-                mace_calculator, hessian_step=embedcharge_step,
+        if self.embedding_method in ("pyscf", "calculator") and embedcharge_hessian == "approx":
+            raise ValueError(
+                "embedcharge_hessian 'approx' needs the xTB correction or MACE-POLAR; "
+                f"{'DFT' if self.embedding_method == 'pyscf' else 'the --calc-file calculator'} "
+                "supports only 'full'."
+            )
+        if self.embedding_method == "mace-polar":
+            self._ml_backend = _EmbeddedPolarBackend(
+                self._ml_backend, hessian_step=embedcharge_step,
+                hessian_mode=embedcharge_hessian or "approx",
             )
         elif self.embedding_method == "xtb":
             self._embed_correction = _EmbedChargeCorrection(
@@ -3205,6 +3264,7 @@ class MLMMCore:
                 xtb_keep_files=xtb_keep_files,
                 xtb_ncores=xtb_ncores,
                 hessian_step=embedcharge_step,
+                move_charges=embedcharge_hessian == "full",
             )
 
         # MM backend selection: hessian_ff or openmm
@@ -3546,11 +3606,11 @@ class MLMMCore:
             )
 
     def _high_level_embeds_charges(self) -> bool:
-        """Whether MODEL-high itself holds the point charges (DFT, or a custom
-        calculator with ``embed()``) instead of a separate correction."""
+        """Whether MODEL-high itself holds the point charges (DFT, MACE-POLAR, or a
+        custom calculator with ``embed()``) instead of a separate correction."""
         return bool(getattr(self, "embedcharge", False)) and (
             getattr(self, "backend_name", None) == "dft"
-            or getattr(self, "embedding_method", None) == "calculator"
+            or getattr(self, "embedding_method", None) in ("calculator", "mace-polar")
         )
 
     def _configure_high_level_embedding(self, atoms_real: Atoms) -> None:
@@ -3567,7 +3627,8 @@ class MLMMCore:
             mm_indices,
         )
         if self.print_timing and not getattr(self, "_embedcharge_logged", False):
-            owner = "native PySCF" if self.backend_name == "dft" else "the calculator's own"
+            owner = {"dft": "native PySCF", "mace": "native MACE-POLAR"}.get(
+                self.backend_name, "the calculator's own")
             emit(
                 f"[embedcharge] {len(mm_indices)} MM point charges use {owner} embedding.",
                 narrative=True,
@@ -4043,8 +4104,24 @@ class MLMMCore:
             opaque = None
         local_timing["ml_backend"] = self.backend_name
 
-        H_high = None
-        if return_hessian:
+        H_high = H_charges = None
+        if return_hessian and hasattr(self._ml_backend, "embedded_hessian"):
+            analytical = self._ml_hessian_mode == "analytical"
+            self._require_supported_hessian_mode()
+            t0 = time.perf_counter()
+            indices, _ = self._ml_backend.mm_forces()
+            rows = [row for row, ridx in enumerate(indices) if ridx in self.full_to_hess_active]
+            embedded = self._ml_backend.embedded_hessian(
+                atoms_model_LH, rows, freeze_model, analytical=analytical)
+            n = 3 * len(atoms_model_LH)
+            H_high = torch.as_tensor(
+                embedded[:n, :n], dtype=self.H_dtype, device=self.ml_device,
+            ).reshape(n // 3, 3, n // 3, 3)
+            embedded[:n, :n] = 0.0
+            H_charges = embedded, [indices[row] for row in rows]
+            local_timing["ml_hessian_mode"] = "Analytical" if analytical else "FiniteDifference"
+            local_timing["ml_hessian_s"] = time.perf_counter() - t0
+        elif return_hessian:
             analytical = self._ml_hessian_mode == "analytical"
             self._require_supported_hessian_mode()
             t0 = time.perf_counter()
@@ -4076,7 +4153,7 @@ class MLMMCore:
             local_timing["ml_hessian_mode"] = "Analytical" if analytical else "FiniteDifference"
             local_timing["ml_hessian_s"] = time.perf_counter() - t0
 
-        return _MLHighOut(E=E_model_high, F=F_model_high, H=H_high, timing=local_timing)
+        return _MLHighOut(E=E_model_high, F=F_model_high, H=H_high, timing=local_timing, H_charges=H_charges)
 
     def _eval_mm_low(
         self,
@@ -4213,7 +4290,8 @@ class MLMMCore:
         # derived active maps at the evaluation boundary so direct API users
         # receive the same mask semantics as the higher-level adapters.
         self._update_active_dof_mappings()
-        if return_hessian and self._high_level_embeds_charges():
+        if (return_hessian and self._high_level_embeds_charges()
+                and not hasattr(self._ml_backend, "embedded_hessian")):
             self._require_supported_hessian_mode()
             return self._compute_high_level_embedded_hessian(coord_ang)
         timing: Dict[str, float | str] = {}
@@ -4275,6 +4353,7 @@ class MLMMCore:
         ml_energy = ml_out.E
         ml_forces = ml_out.F
         H_high = ml_out.H
+        H_charges = getattr(ml_out, "H_charges", None)
         mm_real_energy = mm_out.E_real
         mm_real_forces = mm_out.F_real
         mm_model_energy = mm_out.E_model
@@ -4388,6 +4467,13 @@ class MLMMCore:
                             [selection[row] for row in ml_rows]
                             + [embed_indices[row] for row in pc_rows],
                         ))
+
+            if H_charges is not None:
+                # The link-H curvature is in the ML block, with the other high-level forces.
+                embed_dH_infos.append(self._link_hessian_to_real(
+                    H_charges[0], None, self._link_jacobians(added_link_atoms, atoms_model_LH, atoms_real),
+                    atoms_model_LH, atoms_real, H_charges[1],
+                ))
 
             if self._embed_correction is not None and embed_indices:
                 # The correction sees the same ML region and link H as the MLIP.
@@ -4939,6 +5025,7 @@ class mlmm(PySiCalc):
         # Point-charge embedding correction
         embedcharge: bool = False,
         embedcharge_step: float = 1.0e-3,
+        embedcharge_hessian: Optional[str] = None,
         embedcharge_cutoff: Optional[float] = None,
         embedcharge_reference: Optional[str] = None,
         xtb_cmd: str = "xtb",
@@ -5006,6 +5093,7 @@ class mlmm(PySiCalc):
             frozen_mm_atoms=frozen_mm_atoms,
             embedcharge=embedcharge,
             embedcharge_step=embedcharge_step,
+            embedcharge_hessian=embedcharge_hessian,
             embedcharge_cutoff=embedcharge_cutoff,
             embedcharge_reference=embedcharge_reference,
             xtb_cmd=xtb_cmd,
