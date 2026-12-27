@@ -6,6 +6,14 @@ The format follows [Keep a Changelog](https://keepachangelog.com/).
 
 ## [Unreleased]
 
+## [0.10.2] — 2026-12-28
+
+### Fixed
+
+- `all -l` with one number (e.g. `-l -2`) gave the ligand a charge of 0 in the topology; the ML-region charge was correct. It now applies the number there too, and asks for the charge of each residue if the ML region has several kinds of non-standard residues.
+- `all --freeze-atoms` froze the wrong atoms, shifted by one, in the IRC.
+- `mm-parm` and `all` with ff19SB used the Lennard-Jones parameters of other force fields for the alpha carbon, sulfur and thiol hydrogen atoms. Rebuild topologies made with earlier versions to use the ff19SB values.
+
 ## [0.10.1] — 2026-12-27
 
 ### Fixed
