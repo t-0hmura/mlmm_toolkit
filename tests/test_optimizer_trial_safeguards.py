@@ -1110,7 +1110,7 @@ def test_reference_mismatch_is_diagnostic_for_exact_first_order_saddle(
     assert opt._last_exact_saddle_verified is True
     assert opt._last_exact_target_mode_index == 0
     assert opt._last_exact_target_mode_overlap == pytest.approx(0.0)
-    assert opt._last_exact_target_mode_is_negative is True
+    assert opt._last_exact_target_mode_is_negative is False
     np.testing.assert_allclose(recovery_mode, [1.0, 0.0, 0.0])
 
 
@@ -1211,7 +1211,7 @@ def test_higher_order_saddle_is_retained_with_negative_reference_mode(
     assert opt._last_exact_n_imaginary == 2
     assert opt._last_exact_saddle_verified is False
     assert opt._last_exact_target_mode_index == 0
-    assert opt._last_exact_target_mode_is_negative is True
+    assert opt._last_exact_target_mode_is_negative is False
     assert opt.higher_order_saddle_checks == 1
     assert opt.stop_requested is False
     np.testing.assert_allclose(recovery_mode, [1.0, 0.0, 0.0])
@@ -1323,7 +1323,7 @@ def test_exact_identity_keeps_full_path_until_first_physical_crossing(
     assert has_saddle is True
     assert opt._last_exact_saddle_verified is True
     assert opt._last_exact_target_mode_index == 0
-    assert opt._last_exact_target_mode_is_negative is True
+    assert opt._last_exact_target_mode_is_negative is False
     np.testing.assert_allclose(recovery_mode, [1.0, 0.0, 0.0])
 
 
@@ -1510,7 +1510,7 @@ def test_internal_exact_check_treats_reference_mismatch_as_diagnostic(
     assert opt._last_exact_n_imaginary == 1
     assert opt._last_exact_saddle_verified is True
     assert opt._last_exact_target_mode_index == 0
-    assert opt._last_exact_target_mode_is_negative is True
+    assert opt._last_exact_target_mode_is_negative is False
     np.testing.assert_allclose(recovery_mode, [1.0, 0.0, 0.0])
 
 

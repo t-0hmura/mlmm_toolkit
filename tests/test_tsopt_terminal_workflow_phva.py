@@ -216,7 +216,7 @@ def test_dlc_terminal_mode_validation(tmp_path, monkeypatch, mode, plateau):
     else:
         assert "Exact optimizer-space saddle validation: n_imag=1." in result.output
         assert report["safeguards"]["exact_saddle_checks"] == 1
-        assert len(hessian_calls) == 3  # seed, validator, and final Cartesian PHVA
+        assert len(hessian_calls) == 2  # seed and Cartesian Hessian for both terminal checks
 
 
 @pytest.mark.parametrize("widen", [False, True], ids=["reuse", "wider-final"])
@@ -387,8 +387,8 @@ def test_real_terminal_workflow_phva_scope_and_raw_order(tmp_path, monkeypatch, 
     assert report["energy_hartree"] == 0.0
     assert len(energy_calls) == 1
     assert report["reaction_mode_index"] == 0
-    assert report["reaction_mode_overlap"] == (None if widen else 0.91)
-    assert report["reaction_mode_source"] == ("lowest-imaginary" if widen else "mep-reference-overlap")
+    assert report["reaction_mode_overlap"] is None
+    assert report["reaction_mode_source"] == ("lowest-imaginary" if widen else "optimizer-followed")
     assert report["imaginary_mode_criterion"] == "frequency_cutoff_cm"
     assert report["imaginary_frequency_threshold_cm"] == -5.0
     projection = report["rigid_projection"]

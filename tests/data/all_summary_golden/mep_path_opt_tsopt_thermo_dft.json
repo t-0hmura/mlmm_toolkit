@@ -316,6 +316,10 @@
      "rmsd_direct": 0.0,
      "rmsd_swapped": 0.8625380222221168
     },
+    "endpoint_imaginary_modes": {
+     "P": 0,
+     "R": 0
+    },
     "endpoint_opt": {
      "connectivity": {
       "connectivity_validated": false,

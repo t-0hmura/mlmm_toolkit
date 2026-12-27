@@ -821,12 +821,14 @@ def _run_microiter_opt(
 
     # Ordered record of every micro (MM) relaxation outcome.
     micro_attempts: List[OptimizerOutcome] = []
+    last_zero_step_micro_coords = None
     micro_cycles_total = 0
 
     def _relax_micro() -> Tuple[OptimizerOutcome, int, Optional[str]]:
         """Run MM-only L-BFGS, copy the coordinates back, and record the attempt."""
 
-        nonlocal micro_cycles_total
+        nonlocal micro_cycles_total, last_zero_step_micro_coords
+        start_coords = geometry.cart_coords.copy()
         macro_coord_type = getattr(geometry, "coord_type", "cart")
         if macro_coord_type != "cart":
             from pysisyphus.Geometry import Geometry as _Geometry
@@ -868,6 +870,10 @@ def _run_microiter_opt(
         del _micro_opt
         if micro_clears_cuda_cache and torch.cuda.is_available():
             torch.cuda.empty_cache()
+        last_zero_step_micro_coords = (
+            start_coords if _micro_steps == 1 and outcome.converged is True
+            and np.array_equal(start_coords, geometry.cart_coords) else None
+        )
         micro_attempts.append(outcome)
         micro_cycles_total += _micro_steps
         return outcome, _micro_steps, detail
@@ -1103,17 +1109,18 @@ def _run_microiter_opt(
             total_macro_steps += 1
             final_micro_steps = 0
             if macro_converged and partition.has_micro_active and not macro_optimizer.stop_requested:
-                final_micro, final_micro_steps, micro_stop_detail = _relax_micro()
-                latest_micro_stalled = final_micro.stalled
-                latest_micro_stop_reason = final_micro.stop_reason or ""
-                if final_micro.converged is not True:
-                    macro_converged = False
-                    emit(
-                        f"[microiter] Final MM relaxation did not converge ({micro_stop_detail}).",
-                        narrative=True,
-                    )
-                    print()
-                    break
+                if not np.array_equal(geometry.cart_coords, last_zero_step_micro_coords):
+                    final_micro, final_micro_steps, micro_stop_detail = _relax_micro()
+                    latest_micro_stalled = final_micro.stalled
+                    latest_micro_stop_reason = final_micro.stop_reason or ""
+                    if final_micro.converged is not True:
+                        macro_converged = False
+                        emit(
+                            f"[microiter] Final MM relaxation did not converge ({micro_stop_detail}).",
+                            narrative=True,
+                        )
+                        print()
+                        break
 
                 geometry.freeze_atoms = macro_freeze
                 geometry.set_calculator(macro_calc)

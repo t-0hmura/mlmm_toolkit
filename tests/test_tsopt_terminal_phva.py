@@ -190,6 +190,9 @@ def _runner(tmp_path, monkeypatch, *, stalled):
     runner.analysis_active_atoms = [0]
     runner.source_path = None
     runner.initial_hessian = None
+    runner._raw_hessian_cache_cpu = None
+    runner._raw_hessian_coords_cpu = None
+    runner._raw_hessian_identity = None
 
     hessian_calls = []
     mode_exports = []
@@ -430,3 +433,30 @@ def test_raw_negative_count_does_not_override_selected_criterion(raw):
     assert tsopt._saddle_validation_from_count(2, raw) == "higher_order"
     assert tsopt._saddle_validation_from_count(0, raw) == "no_imaginary"
     assert tsopt._saddle_validation_from_count(None, raw) == "unavailable"
+
+
+@pytest.mark.parametrize("same_mm_hessian", [False, True])
+def test_dimer_zero_step_loose_pass_reuses_initial_guide_hessian(monkeypatch, tmp_path, same_mm_hessian):
+    runner, hessian_calls, _ = _runner(tmp_path, monkeypatch, stalled=False)
+    runner.max_total_cycles = 5
+    runner.thresh_loose = "gau_loose"
+    runner.calc_kwargs_partial = {"mm_hessian_mode": "none"}
+    runner.calc_kwargs_full = {"mm_hessian_mode": "none" if same_mm_hessian else "analytical"}
+    runner.flatten_max_iter = 0
+    monkeypatch.setattr(
+        tsopt, "_mode_direction_by_root",
+        lambda hessian, *_a, **_k: observed.append(hessian.clone()) or np.ones((1, 3)),
+    )
+    observed = []
+
+    def unchanged_loop(_threshold):
+        runner._cycles_spent += 1
+        return 1, True, True
+
+    runner._dimer_loop = unchanged_loop
+    runner.run()
+
+    assert runner.saddle_order_verified
+    assert len(hessian_calls) == (1 if same_mm_hessian else 2)
+    assert torch.equal(observed[0], observed[1])
+    assert runner.imaginary_frequencies_cm == [-100.0]

@@ -673,11 +673,12 @@ class Dimer(Calculator):
         lbfgs = small_lbfgs_closure(gamma_mult=True)
         try:
             N_first = self.N
+            movable = ~self._frozen_dof_mask(N_first.size) if self.freeze_atoms.size else slice(None)
             prev_step = None
             for i in range(self.rotation_max_cycles):  # lgtm [py/redundant-else]
                 N_cur = self.N
                 rot_force = self.rot_force
-                rms_rot_force = rms(rot_force)
+                rms_rot_force = rms(rot_force[movable])
                 if self.should_bias_f1:
                     C_real = self.C
                     C_bias = -self.bias_rotation_a * (self.N.dot(self.N_init)) ** 2

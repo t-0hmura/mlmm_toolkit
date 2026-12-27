@@ -645,6 +645,8 @@ class HessianOptimizer(Optimizer):
         if self.rfo_overlaps:
             self._prev_eigvec_max = prev_eigvec_max
 
+    _skip_cross_basis_update = False
+
     def reset(self):
         # Don't recalculate the hessian if we have to reset the optimizer
         hessian_init = self.hessian_init
@@ -655,6 +657,7 @@ class HessianOptimizer(Optimizer):
         ):
             hessian_init = "fischer"
         self.prepare_opt(hessian_init)
+        self._skip_cross_basis_update = getattr(self.geometry, "internal", None) is not None
 
     # def save_hessian(self):
     #     # Don't try to save Hessians of analytical potentials
@@ -832,6 +835,8 @@ class HessianOptimizer(Optimizer):
                 else self._restart_backend(self._prev_eigvec_min)
             ),
         }
+        if self._skip_cross_basis_update:
+            opt_restart_info["_skip_cross_basis_update"] = True
         return opt_restart_info
 
     def _check_restart_trust_norm(self, restart_info):
@@ -855,6 +860,7 @@ class HessianOptimizer(Optimizer):
             opt_restart_info["H"], opt_restart_info["H_backend"], "H_backend"
         )
         self.hessian_recalc_in = opt_restart_info["hessian_recalc_in"]
+        self._skip_cross_basis_update = opt_restart_info.get("_skip_cross_basis_update", False)
         self.predicted_energy_changes = opt_restart_info["predicted_energy_changes"]
         self.trust_radius = float(opt_restart_info["trust_radius"])
         self.rejections_at_floor = int(opt_restart_info["rejections_at_floor"])
@@ -1466,14 +1472,15 @@ class HessianOptimizer(Optimizer):
         self.forces.append(-gradient_full)
 
         can_update = (
-            # Allows gradient differences
-            len(self.forces) > 1
+            # The last step and gradient may belong to another basis of the same size.
+            not self._skip_cross_basis_update
+            and len(self.forces) > 1
             and (self.forces[-2].shape == gradient_full.shape)
             and len(self.coords) > 1
-            # Coordinates may have been rebuilt. Take care of that.
             and (self.coords[-2].shape == self.coords[-1].shape)
             and len(self.energies) > 1
         )
+        self._skip_cross_basis_update = False
         if can_update:
             unexpected_increase = False
             if self.trust_update:

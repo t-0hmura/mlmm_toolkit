@@ -486,7 +486,7 @@ class TSHessianOptimizer(HessianOptimizer):
         # modified by using a reference hessian.
         self.ts_modes = eigvecs[:, self.roots].T
         self.ts_mode_eigvals = eigvals[self.roots]
-        if self.reference_mode is not None and len(self.ts_modes) == 1:
+        if self.reference_mode is not None and len(getattr(self, "ts_modes", ())) == 1:
             initial_mode = self.ts_modes[0]
             if isinstance(initial_mode, torch.Tensor):
                 initial_mode = initial_mode.detach().cpu().numpy()
@@ -614,7 +614,7 @@ class TSHessianOptimizer(HessianOptimizer):
         before ``prepare_opt``), fall back to the Cartesian reference mapping.
         """
         n_eig = eigvecs if isinstance(eigvecs, int) else int(eigvecs.shape[0])
-        if self.reference_mode is not None and len(self.ts_modes):
+        if len(getattr(self, "ts_modes", ())):
             mode = self.ts_modes[0]
             if isinstance(mode, torch.Tensor):
                 mode = mode.detach().cpu().numpy()
@@ -743,7 +743,7 @@ class TSHessianOptimizer(HessianOptimizer):
                 internal_jacobian=jacobian, hessian_size=hessian_size,
             ),
         )
-        if physical_mode is not None:
+        if self._last_exact_target_mode_is_negative is True and physical_mode is not None:
             self._remember_exact_physical_mode(physical_mode)
 
     def _match_exact_physical_mode(self, freqs_cm, modes, neg_mask, eigenspace, mode_from_mw):
@@ -751,31 +751,39 @@ class TSHessianOptimizer(HessianOptimizer):
         self._last_exact_target_mode_overlap = None
         self._last_exact_target_mode_is_negative = None
         self._last_exact_target_mode_reanchored = False
-        if self.reference_mode is None or not np.any(neg_mask):
+        if self.reference_mode is None and not len(getattr(self, "ts_modes", ())):
             return None
 
-        # Match only resolved imaginary modes. Higher-order saddles re-anchor
-        # to the MEP tangent because roots can exchange in the negative subspace.
-        reanchor = np.count_nonzero(neg_mask) > len(self.roots)
-        reference = self._exact_identity_reference_for_eigenspace(
-            eigenspace, reanchor=reanchor,
+        # Individual roots can exchange within the negative subspace.
+        reanchor = self.reference_mode is not None and np.count_nonzero(neg_mask) > len(self.roots)
+        reference = (
+            self._exact_identity_reference_for_eigenspace(eigenspace, reanchor=reanchor)
+            if self.reference_mode is not None
+            else self._transported_target_mode_for_eigenspace(eigenspace)
         )
+        if reference is None:
+            return None
         candidates = []
-        for index in np.flatnonzero(neg_mask):
+        other_overlap = 0.0
+        for index in range(len(freqs_cm)):
             if abs(float(freqs_cm[index])) <= 1.0e-6:
                 continue
             mode = mode_from_mw(modes, int(index))
             if mode is not None:
                 candidate = np.asarray(mode, dtype=float)
                 overlap = abs(float(np.dot(reference, candidate)))
-                candidates.append((int(index), overlap, candidate))
+                if neg_mask[index]:
+                    candidates.append((int(index), overlap, candidate))
+                else:
+                    other_overlap = max(other_overlap, overlap)
         if not candidates:
+            self._last_exact_target_mode_is_negative = False
             return None
 
         index, overlap, physical_mode = max(candidates, key=lambda item: item[1])
         self._last_exact_target_mode_index = index
         self._last_exact_target_mode_overlap = overlap
-        self._last_exact_target_mode_is_negative = True
+        self._last_exact_target_mode_is_negative = overlap > 0.0 and overlap >= other_overlap
         self._last_exact_target_mode_reanchored = bool(reanchor)
         return physical_mode
 
@@ -839,7 +847,7 @@ class TSHessianOptimizer(HessianOptimizer):
             self._last_exact_target_mode_overlap = None
             self._last_exact_target_mode_is_negative = None
             self._last_exact_target_mode_reanchored = False
-            if self.reference_mode is not None:
+            if self.reference_mode is not None or len(getattr(self, "ts_modes", ())):
                 # Individual eigenvectors are not uniquely transportable inside
                 # a multi-negative subspace: near-degenerate roots can exchange
                 # identity even when cycle-to-cycle overlap is continuous.  At
@@ -847,7 +855,7 @@ class TSHessianOptimizer(HessianOptimizer):
                 # flattening to the immutable MEP tangent. At order zero/one,
                 # retain the path itself until the first physical crossing,
                 # then use overlap transport so genuine rotation is followed.
-                reanchor = negative_count > len(self.roots)
+                reanchor = self.reference_mode is not None and negative_count > len(self.roots)
                 reference = self._exact_identity_reference_for_eigenspace(
                     eigvecs,
                     reanchor=reanchor,
@@ -862,10 +870,13 @@ class TSHessianOptimizer(HessianOptimizer):
                     target_index = int(negative_indices[selected])
                     target_overlap = float(overlaps[selected])
                     physical_mode = eigvecs_np[:, target_index].copy()
-                    target_is_negative = True
+                    other_overlap = np.max(
+                        np.abs(eigvecs_np[:, eigvals_np >= -self.small_eigval_thresh].T @ reference), initial=0.0,
+                    )
+                    target_is_negative = target_overlap > 0.0 and target_overlap >= other_overlap
                     self._last_exact_target_mode_index = target_index
                     self._last_exact_target_mode_overlap = target_overlap
-                    self._last_exact_target_mode_is_negative = True
+                    self._last_exact_target_mode_is_negative = target_is_negative
                     self._last_exact_target_mode_reanchored = reanchor
 
             # The reference mode guides root selection and remains diagnostic;
@@ -1193,6 +1204,14 @@ class TSHessianOptimizer(HessianOptimizer):
         return energy, gradient, H, eigvals, eigvecs, True
 
     def _refresh_exact_saddle_model(self, gradient_full):
+        self._last_exact_cartesian_hessian = None
+        if getattr(self.geometry, "coord_type", "cart") not in ("cart", "cartesian"):
+            raw_hessian = self.geometry.cart_hessian
+            self._last_exact_cartesian_hessian = (
+                torch.as_tensor(raw_hessian).detach().to("cpu", copy=True),
+                self.geometry.within_partial_hessian,
+                self.geometry.energy,
+            )
         self.H = self.geometry.take_hessian()
         if self.using_active_dofs:
             self.H = self.active_hessian(self.H)
@@ -1908,7 +1927,7 @@ class TSHessianOptimizer(HessianOptimizer):
         for i, ovlp in enumerate(ovlps):
             self.log(f"\tTS mode {i:02d}: {array2string(ovlp, precision=3)}")
         max_ovlp_inds = np.argmax(ovlps, axis=1)
-        for i in range(len(self.ts_modes)):
+        for i in range(len(getattr(self, "ts_modes", ()))):
             max_ovlp_ind = int(max_ovlp_inds[i])
             self.log(
                 f"Mode {i}: highest overlap: {ovlps[i, max_ovlp_ind]:.6f} with mode "

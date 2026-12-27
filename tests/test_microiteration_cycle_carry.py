@@ -1605,3 +1605,68 @@ def test_micro_relaxes_with_all_criteria_then_rechecks_final_relaxation(
     assert [leaf.cycles for leaf in result["outcome"].micro_attempts] == [
         count for _, count in expected
     ]
+
+
+@pytest.mark.parametrize("driver", ["opt", "tsopt"])
+def test_terminal_candidate_reuses_identical_zero_step_mm_relaxation(
+    tmp_path, monkeypatch, driver,
+):
+    import torch
+    from pysisyphus.Geometry import Geometry
+    from pysisyphus.optimizers.LBFGS import LBFGS
+    from mlmm.workflows import freq, opt, tsopt
+
+    driver_mod = opt if driver == "opt" else tsopt
+    points = []
+
+    class Calc(_FakeCalc):
+        def get_forces(self, atoms, coords):
+            return {"energy": 0.0, "forces": np.zeros_like(coords)}
+
+        get_energy = get_forces
+
+    class MM(Calc):
+        def get_forces(self, atoms, coords):
+            points.append(coords.copy())
+            return super().get_forces(atoms, coords)
+
+    class Macro(_FakeMacroOptimizer):
+        def check_convergence(self):
+            return True, _FakeConvInfo()
+
+        def optimize(self):
+            return np.zeros(6)
+
+        def repropose_after_relaxation(self):
+            assert not getattr(self, "defer_terminal_saddle_validation", False)
+            return np.zeros(6)
+
+    coords = np.array([0., 0., 0., 2., 0., 0.])
+    geom = Geometry(["H", "H"], coords.copy(), coord_type="cart")
+    partition = _micro_active_partition()
+    _install_common_fakes(monkeypatch, driver_mod, LBFGS)
+    monkeypatch.setattr(driver_mod, "mlmm", Calc)
+    monkeypatch.setattr(driver_mod, "mlmm_mm_only", MM)
+    monkeypatch.setattr(
+        freq, "_calc_full_hessian_torch", lambda *a, **k: (torch.eye(6), None),
+    )
+    opt_cfg = {"max_cycles": 2, "thresh": "gau"}
+    micro_cfg = {"micro_max_cycles": 3, "micro_thresh": "gau"}
+    if driver == "opt":
+        monkeypatch.setattr(opt, "RFOptimizer", Macro)
+        result = opt._run_microiter_opt(
+            geom, Calc(), {}, {}, {}, opt_cfg, micro_cfg, tmp_path,
+            partition=partition, dump=False,
+        )
+    else:
+        monkeypatch.setattr(tsopt, "_calc_full_hessian_torch", lambda *a: torch.eye(6))
+        monkeypatch.setattr(tsopt, "resolve_partition_from_core", lambda *a: partition)
+        monkeypatch.setitem(tsopt.TSOPT_CLASS_MAP, "rsprfo", Macro)
+        result = tsopt._run_microiter_tsopt(geom, {}, {}, {}, opt_cfg, micro_cfg, tmp_path)
+
+    assert result["converged"] is True
+    assert result["cycles"] == 1
+    np.testing.assert_array_equal(geom.cart_coords, coords)
+    for point in points:
+        np.testing.assert_array_equal(point, coords)
+    assert len(points) == result["micro_cycles"] == 1
