@@ -23,7 +23,9 @@ Options:
                                   "GPP:-3,MMT:-1")
   --ligand-mult TEXT              Comma-separated mapping of
                                   residue=multiplicity or residue:multiplicity
-                                  (e.g., "HEM=1,NO:2")  [default: (1)]
+                                  (e.g., "GPP:1,MMT:1"). Automatic ligand
+                                  charges require multiplicity 1.  [default:
+                                  (1)]
   --keep-temp / --no-keep-temp    Keep temporary working directory (in current
                                   dir) for debugging.  [default: no-keep-temp]
   --add-ter / --no-add-ter        Insert TER before/after target residues and

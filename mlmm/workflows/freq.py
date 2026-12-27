@@ -560,6 +560,7 @@ def _write_mode_trj_and_pdb(geom,
     ref_ang = geom.coords3d * BOHR2ANG
     mode = mode_vec_3N.reshape(-1, 3).copy()
     mode /= np.linalg.norm(mode)
+    symbols = ["X" if atom.lower() in {"ep", "lp"} else atom for atom in geom.atoms]
 
     # _trj.xyz (concatenated XYZ-like trajectory)
     if ref_pdb is not None and ref_pdb.suffix.lower() == ".pdb":
@@ -568,26 +569,28 @@ def _write_mode_trj_and_pdb(geom,
         for i in range(n_frames):
             phase = np.sin(2.0 * np.pi * i / n_frames)
             frames.append(ref_ang + phase * amplitude_ang * mode)  # Å
-        as_read = xyz_frames_as_read(geom.atoms, frames)
+        as_read = xyz_frames_as_read(symbols, frames)
         with out_trj.open("w", encoding="utf-8") as f:
             if as_read is None:
                 for i, coords in enumerate(frames):
                     f.write(f"{len(geom.atoms)}\n{comment} frame={i+1}/{n_frames}\n")
-                    for sym, (x, y, z) in zip(geom.atoms, coords):
+                    for sym, (x, y, z) in zip(symbols, coords):
                         f.write(f"{sym:2s} {x: .8f} {y: .8f} {z: .8f}\n")
             else:
                 # One formatting call per frame; the rows are the same text.
                 row_fmt = "%-2s % .8f % .8f % .8f\n" * len(geom.atoms)
                 for i, coords in enumerate(frames):
                     values = []
-                    for sym, (x, y, z) in zip(geom.atoms, coords.tolist()):
+                    for sym, (x, y, z) in zip(symbols, coords.tolist()):
                         values += (sym, x, y, z)
                     f.write(f"{len(geom.atoms)}\n{comment} frame={i+1}/{n_frames}\n")
                     f.write(row_fmt % tuple(values))
         # Generate PDB using the input PDB as template (respects convert-files toggle)
         if is_convert_file_enabled():
             try:
-                # The frames are passed as the converter would read them back.
+                # Preserve the reference PDB's virtual-site labels in the overlay.
+                if as_read is not None and "X" in symbols:
+                    as_read = ([geom.atoms] * len(frames), as_read[1])
                 convert_xyz_to_pdb(out_trj, ref_pdb, out_pdb, frames=as_read)
             except Exception as exc:
                 # Fallback: generate MODEL/ENDMDL using ASE. Say so — the file
@@ -598,7 +601,7 @@ def _write_mode_trj_and_pdb(geom,
                     f"without the reference topology: {exc}",
                     err=True,
                 )
-                atoms0 = Atoms(geom.atoms, positions=ref_ang, pbc=False)
+                atoms0 = Atoms(symbols, positions=ref_ang, pbc=False)
                 for i in range(n_frames):
                     phase = np.sin(2.0 * np.pi * i / n_frames)
                     ai = atoms0.copy()
@@ -614,7 +617,7 @@ def _write_mode_trj_and_pdb(geom,
         traj_ang = ref_ang[None, :, :] + steps  # (T,N,3) in Å
         traj_bohr = traj_ang.reshape(n_frames, -1, 3) * ANG2BOHR
         comments = [f"{comment}  frame={i+1}/{n_frames}" for i in range(n_frames)]
-        trj_str = make_trj_str(geom.atoms, traj_bohr, comments=comments)
+        trj_str = make_trj_str(symbols, traj_bohr, comments=comments)
         out_trj.write_text(trj_str, encoding="utf-8")
     except Exception:
         with out_trj.open("w", encoding="utf-8") as f:
@@ -622,11 +625,11 @@ def _write_mode_trj_and_pdb(geom,
                 phase = np.sin(2.0 * np.pi * i / n_frames)
                 coords = ref_ang + phase * amplitude_ang * mode
                 f.write(f"{len(geom.atoms)}\n{comment} frame={i+1}/{n_frames}\n")
-                for sym, (x, y, z) in zip(geom.atoms, coords):
+                for sym, (x, y, z) in zip(symbols, coords):
                     f.write(f"{sym:2s} {x: .8f} {y: .8f} {z: .8f}\n")
 
     # .pdb (MODEL/ENDMDL via ASE)
-    atoms0 = Atoms(geom.atoms, positions=ref_ang, pbc=False)
+    atoms0 = Atoms(symbols, positions=ref_ang, pbc=False)
     for i in range(n_frames):
         phase = np.sin(2.0 * np.pi * i / n_frames)
         ai = atoms0.copy()
@@ -1406,13 +1409,15 @@ def cli(
         click.echo(f"ERROR: {exc.message}", err=True)
         prepared_input.cleanup()
         sys.exit(exc.exit_code)
-    freeze_atoms_final = apply_layer_freeze_constraints(
-        geom_cfg,
-        calc_cfg,
-        layer_info,
-        echo_fn=click.echo,
-    )
-    _align_three_layer_hessian_targets(calc_cfg, echo_fn=click.echo)
+    if active_dof_mode_value == "all":
+        # Keep the resolved ML region and explicit geometry freezes.
+        calc_cfg["use_bfactor_layers"] = False
+        for key in ("hess_cutoff", "movable_cutoff", "hess_mm_atoms",
+                    "movable_mm_atoms", "frozen_mm_atoms"):
+            calc_cfg[key] = None
+    else:
+        apply_layer_freeze_constraints(geom_cfg, calc_cfg, layer_info, echo_fn=click.echo)
+        _align_three_layer_hessian_targets(calc_cfg, echo_fn=click.echo)
 
     for key in ("input_pdb", "real_parm7", "model_pdb", "mm_fd_dir"):
         val = calc_cfg.get(key)
@@ -1445,7 +1450,8 @@ def cli(
     coord_kwargs.pop("coord_type", None)
     geometry = geom_loader(geom_input_path, coord_type=coord_type, **coord_kwargs)
 
-    masses_amu = np.array([atomic_masses[z] for z in geometry.atomic_numbers])
+    atomic_numbers = np.asarray(geometry.atomic_numbers)
+    masses_amu = atomic_masses[atomic_numbers]
     # Resolve post-evaluation Hessian placement/diagonalization separately from ML inference.
     device = hessian_device or _torch_device(calc_cfg.get("ml_device", "auto"))
     if device.type == "cpu":
@@ -1453,13 +1459,17 @@ def cli(
     masses_au_t = torch.as_tensor(masses_amu * AMU2AU, dtype=torch.float32, device=device)
 
     n_atoms = len(geometry.atoms)
-    all_indices = set(range(n_atoms))
-
     # Determine active atoms based on mode
     active_dof_mode_lower = str(freq_cfg.get("active_dof_mode", active_dof_mode)).lower()
     # One calculator answers the layer query and evaluates the Hessian/energy;
     # out_hess_torch matches the calculator _calc_full_hessian_torch would build.
     _freq_calc, layer_sets = _open_layer_calculator({**calc_cfg, "out_hess_torch": True})
+    calc_core = getattr(_freq_calc, "core", _freq_calc)
+    virtual_sites = set(getattr(calc_core, "_virtual_site_indices", ()))
+    all_indices = set(range(n_atoms)) - virtual_sites
+    physical_atoms = sorted(all_indices)
+    physical_numbers = atomic_numbers[physical_atoms]
+    physical_coords = geometry.coords3d[physical_atoms]
     active_indices = _active_atom_indices_from_layers(layer_sets, n_atoms, active_dof_mode_lower)
     ml_indices = layer_sets["ml"]
     movable_mm_indices = layer_sets["movable_mm"]
@@ -1469,7 +1479,7 @@ def cli(
 
     if active_dof_mode_lower == "all" or active_indices is None:
         active_indices = all_indices
-        emit("[active-dof] Using all atoms for frequency analysis.", detail=True)
+        emit("[active-dof] Using all physical atoms allowed by freeze_atoms.", detail=True)
     elif active_dof_mode_lower == "ml-only":
         emit(f"[active-dof] Using ML atoms only for frequency analysis (n={len(active_indices)}).", detail=True)
     elif active_dof_mode_lower == "partial":
@@ -1481,26 +1491,19 @@ def cli(
         emit(f"[active-dof] Defaulting to partial mode (n={len(active_indices)}).", detail=True)
 
     # Atoms not in active_indices become frozen for frequency analysis
-    freeze_for_freq = sorted(all_indices - active_indices)
+    active_indices = active_indices & all_indices
+    freeze_for_freq = all_indices - active_indices
     # Also include any explicitly frozen atoms from config
     explicit_freeze = set(calc_cfg.get("freeze_atoms") or [])
-    freeze_list = sorted(set(freeze_for_freq) | explicit_freeze)
-    _validate_hessian_basis_coverage(
-        set(active_indices),
-        layer_sets,
-        set(freeze_list),
-    )
+    freeze_set = freeze_for_freq | explicit_freeze
 
     try:
+        _validate_hessian_basis_coverage(active_indices, layer_sets, freeze_set)
         from mlmm.io.hessian_cache import (
             load_matching as _hess_load_matching,
             identity_from_context as _hess_identity,
         )
-        _freeze_set = {int(j) for j in freeze_list}
-        _requested_atoms = [
-            i for i in range(len(geometry.atomic_numbers))
-            if i not in _freeze_set
-        ]
+        _requested_atoms = sorted(active_indices - freeze_set)
 
         def _restore_active_dofs(active_dofs) -> None:
             # Stored partial Hessians follow the same PHVA route as fresh ones.
@@ -1522,7 +1525,7 @@ def cli(
             from thermoanalysis.QCData import PointGroupPrefetch
 
             _point_group_prefetch = PointGroupPrefetch(
-                geometry.atomic_numbers, geometry.coords3d * BOHR2ANG
+                physical_numbers.tolist(), physical_coords * BOHR2ANG
             )
         except Exception:
             _point_group_prefetch = None
@@ -1539,7 +1542,7 @@ def cli(
             _coverage_dofs = [
                 3 * atom + axis
                 for atom in sorted(
-                    (set(layer_sets["ml"]) | set(layer_sets["hess_mm"])) - explicit_freeze
+                    (set(layer_sets["ml"]) | set(layer_sets["hess_mm"])) - explicit_freeze - virtual_sites
                 )
                 for axis in range(3)
             ]
@@ -1611,13 +1614,10 @@ def cli(
             emit(f"[freq] Hessian saved → {_dump_path} (shape={_h_np.shape})", narrative=True)
             del _h_np
 
-        coords_bohr = geometry.coords3d
         _analysis_set = set(_analysis_atoms)
-        _effective_freeze = sorted(
-            i for i in range(len(geometry.atomic_numbers))
-            if i not in _analysis_set
-        )
-        _n_atoms = len(geometry.atomic_numbers)
+        # Virtual sites follow their parent atoms and cannot anchor rigid motions.
+        _effective_freeze = [i for i, atom in enumerate(physical_atoms) if atom not in _analysis_set]
+        _n_atoms = n_atoms
         _n_frozen = len(_effective_freeze)
         _n_active = len(_analysis_atoms)
         emit(
@@ -1630,8 +1630,8 @@ def cli(
         _rigid_projection = {}
         freqs_cm, modes_mw = _frequencies_cm_and_modes(
             H_analysis,
-            geometry.atomic_numbers,
-            coords_bohr,
+            physical_numbers,
+            physical_coords,
             device,
             freeze_idx=_effective_freeze if _effective_freeze else None,
             tr_projection=geom_cfg["tr_projection"],
@@ -1642,7 +1642,7 @@ def cli(
         _rigid_projection.update(
             {
                 "hessian_space": (
-                    "full" if not _effective_freeze else "active"
+                    "full" if _n_active == _n_atoms else "active"
                 ),
                 "hessian_shape": list(H_analysis.shape),
                 "raw_hessian_shape": list(_raw_hessian_shape),
@@ -1697,7 +1697,7 @@ def cli(
         active_dof_mask = None
         if n_write and modes_mw.shape[1] != 3 * _n_atoms:
             active_dof_mask = torch.as_tensor(
-                np.repeat(~np.isin(np.arange(_n_atoms), _effective_freeze), 3),
+                np.repeat(np.isin(np.arange(_n_atoms), _analysis_atoms), 3),
                 device=modes_mw.device,
             )
         for k, idx in enumerate(order[:n_write], start=1):
@@ -1741,19 +1741,19 @@ def cli(
             from thermoanalysis.config import WORKFLOW_THERMO_POLICY
 
             qc_data = {
-                "coords3d": geometry.coords3d * BOHR2ANG,
+                "coords3d": physical_coords * BOHR2ANG,
                 "wavenumbers": freqs_cm,
                 "scf_energy": float(energy_ha),
-                "masses": masses_amu,
+                "masses": masses_amu[physical_atoms],
                 "mult": int(calc_cfg["model_mult"]),
             }
             point_group, detected_symmetry_number, point_group_source = (
                 _point_group_prefetch.result(
-                    geometry.atomic_numbers, qc_data["coords3d"]
+                    physical_numbers.tolist(), qc_data["coords3d"]
                 )
                 if _point_group_prefetch is not None
                 else detect_point_group_and_symmetry_number(
-                    geometry.atomic_numbers,
+                    physical_numbers.tolist(),
                     qc_data["coords3d"],
                 )
             )
@@ -1776,10 +1776,6 @@ def cli(
             p_atm = float(thermo_cfg["pressure_atm"])
             p_pa = p_atm * 101325.0  # Pa
 
-            # The standalone-freq policy is library-default QRRHO with no
-            # imaginary inversion and NO positive-frequency floor. Pass every value
-            # explicitly and serialize the effective policy below; this reproduces
-            # the historical bare thermochemistry(qc, T, pressure=p) numbers.
             _thermo_policy = WORKFLOW_THERMO_POLICY
             tr = thermochemistry(
                 qc, T, pressure=p_pa, **_thermo_policy.thermochemistry_kwargs()
@@ -1823,7 +1819,7 @@ def cli(
                 f"Rotational symmetry no. = {symmetry_number:d} "
                 f"({symmetry_number_source})"
             )
-            if freeze_list:
+            if _effective_freeze:
                 emit("[NOTE] Thermochemistry uses active DOF (PHVA) due to frozen atoms.", narrative=True)
             click.echo(f"Number of Imaginary Freq = {n_imag:d}\n")
 

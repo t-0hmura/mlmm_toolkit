@@ -127,15 +127,15 @@ def test_terminal_path_keeps_solver_fact_and_diagnostics(
     def image(energy):
         return Image(energy=energy, set_calculator=lambda _calc: None)
 
-    def mep(converged):
-        energies = [0.0, 1.0, 0.2]  # finite, interior HEI
+    def mep(converged, peak):
+        energies = [0.0, peak, 0.2]
         return SimpleNamespace(
             images=[image(e) for e in energies], energies=energies,
             hei_idx=1, is_converged=converged,
         )
 
-    primary = mep(True)
-    terminal = mep(solver_converged)
+    primary = mep(True, 1.0)
+    terminal = mep(solver_converged, 1.2)
     responses = iter([primary, terminal] if route == "kink" else [terminal])
     mep_tags = []
 
@@ -154,7 +154,7 @@ def test_terminal_path_keeps_solver_fact_and_diagnostics(
         nonlocal n_bond
         n_bond += 1
         if route == "kink" and n_bond <= 4:
-            # Detect a kink; no left/right recursion; then hit max_seq_kink=1.
+            # A preceding kink plus this one reaches the two-kink limit.
             return False, "(no covalent changes detected)"
         if bond_failure:
             raise ValueError("injected bond diagnostic failure")
@@ -166,11 +166,12 @@ def test_terminal_path_keeps_solver_fact_and_diagnostics(
     kwargs = dict(
         geom_cfg={}, gs_cfg={}, stopt_cfg={}, single_opt_cfg={}, bond_cfg={},
         search_cfg={"max_depth": 0 if route == "depth" else 2,
-                    "max_seq_kink": 1, "kink_max_nodes": 1,
+                    "max_seq_kink": 2, "kink_max_nodes": 1,
                     "stitch_rmsd_thresh": 1e-4, "bridge_rmsd_thresh": 1e-4},
         refine_mode_kind="peak", mep_mode_kind="gsm", out_dir=tmp_path,
         ref_pdb_path=None, depth=1 if route == "depth" else 0,
         seg_counter=[0], branch_tag="pair_00", calc_cfg={}, dmf_cfg={},
+        kink_seq_count=1 if route == "kink" else 0,
         single_opt_kind="lbfgs",
     )
     if is_p:
@@ -183,6 +184,8 @@ def test_terminal_path_keeps_solver_fact_and_diagnostics(
     assert len(result.segments) == 1
     assert not result.required_outcomes
     segment = result.segments[0]
+    assert segment.peak_image is terminal.images[1]
+    assert result.energies[1] == 1.2
     assert segment.converged is solver_converged
     assert segment.summary == (
         "(bond-change evaluation failed)" if bond_failure else "Bond formed"

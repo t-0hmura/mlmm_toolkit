@@ -20,6 +20,8 @@ import sys
 import tempfile
 import time
 from dataclasses import dataclass
+from itertools import groupby
+from math import dist
 from pathlib import Path
 from typing import Dict, List, Optional, Set, Tuple
 
@@ -47,7 +49,7 @@ PEPTIDE_BOND_CUTOFF = 1.9
 HINT_MESSAGE = (
     "[HINT] When the build fails, please check:\n"
     "  - TER records are present between protein chains in the input PDB.\n"
-    "  - Ligand formal charges and spin multiplicities (defaults: 0 and 1) are set correctly via --ligand-charge/--ligand-mult.\n"
+    "  - Ligand formal charges are set correctly via --ligand-charge (default: 0). Automatic ligand charges require spin multiplicity 1.\n"
     "  - Hydrogens are present on the ligand (--add-h adds them to a ligand only when PDBFixer can download its CCD definition and the atom names match).\n"
 )
 
@@ -581,11 +583,18 @@ def parse_tleap_unknown_residues(leap_log: Path) -> Set[str]:
 # -------- helpers for TER insertion --------
 
 
-def insert_ter_around_special_residues(pdb_in: Path, pdb_out: Path, special_resnames: Set[str]) -> None:
+def insert_ter_around_special_residues(
+    pdb_in: Path,
+    pdb_out: Path,
+    special_resnames: Set[str],
+    *,
+    peptide_ligands: Optional[Set[str]] = None,
+) -> None:
     """
     Insert TER records before/after contiguous blocks of residues whose names are in
     `special_resnames` (e.g., ligand names from --ligand-charge, WATER_RES, and ION).
-    If such residues are consecutive, do not insert TER between them. Also insert
+    Peptide-bonded occurrences of listed ligands are excluded from these blocks.
+    If special residues are consecutive, do not insert TER between them. Also insert
     TERs between amino-acid residues that are adjacent in the file but not connected
     by a peptide C-N bond. Existing TER records are preserved and duplicate
     consecutive TERs are avoided.
@@ -593,6 +602,10 @@ def insert_ter_around_special_residues(pdb_in: Path, pdb_out: Path, special_resn
 
     def recname(line: str) -> str:
         return line[:6].strip()
+
+    def is_special(line: str) -> bool:
+        return (line[17:20].strip().upper() in special_resnames
+                and line[17:27] not in (peptide_ligands or ()))
 
     def residue_key(line: str) -> Tuple[str, str, str]:
         return (line[21], line[22:26], line[26:27])
@@ -651,11 +664,7 @@ def insert_ter_around_special_residues(pdb_in: Path, pdb_out: Path, special_resn
         if current_residue_lines is None:
             return
         if prev_residue_lines is not None:
-            prev_resname = prev_residue_lines[0][17:20].strip()
-            curr_resname = current_residue_lines[0][17:20].strip()
-            prev_special = prev_resname.upper() in special_resnames
-            curr_special = curr_resname.upper() in special_resnames
-            if (prev_special != curr_special and (prev_special or curr_special)) or peptide_break(
+            if is_special(prev_residue_lines[0]) != is_special(current_residue_lines[0]) or peptide_break(
                 prev_residue_lines,
                 current_residue_lines,
             ):
@@ -687,16 +696,93 @@ def insert_ter_around_special_residues(pdb_in: Path, pdb_out: Path, special_resn
                 out_lines.append(line)
 
     flush_current()
-    if prev_residue_lines is not None:
-        prev_resname = prev_residue_lines[0][17:20].strip()
-        if prev_resname.upper() in special_resnames:
-            write_ter_if_needed()
+    if prev_residue_lines is not None and is_special(prev_residue_lines[0]):
+        write_ter_if_needed()
 
     with open(pdb_out, "w") as w:
         w.writelines(out_lines)
 
 
-# -------- helper for amino-acid–like residue detection --------
+# -------- helpers for ligand parameterization --------
+
+
+def _validate_ligand_multiplicities(ligand_mult: Dict[str, int], unknown_names: Set[str]) -> None:
+    for name, multiplicity in ligand_mult.items():
+        if name in unknown_names and multiplicity > 1:
+            raise click.ClickException(
+                f"Residue {name} requests spin multiplicity {multiplicity}. AmberTools sqm "
+                "supports only singlets for automatic ligand charges. Derive open-shell "
+                "charges externally, build the topology with those charges, and pass it "
+                "to the compute subcommands via --parm."
+            )
+
+
+def _peptide_bonded_ligands(pdb: Path, ligand_names: Set[str]) -> Set[str]:
+    if not ligand_names:
+        return set()
+
+    def record_key(line):
+        record = line[:6].strip()
+        return ("residue", line[17:27]) if record in {"ATOM", "HETATM"} else (record, "")
+
+    bonded_ligands = set()
+
+    def mark_bond(first, second):
+        if first == second:
+            return
+        for residue in (first, second):
+            name = residue[:3].strip().upper()
+            if name in ligand_names:
+                bonded_ligands.add(residue)
+
+    previous_residue = None
+    previous_carbon = None
+    peptide_residues = set()
+    by_serial = {}
+    connections = []
+    links = []
+    with pdb.open() as stream:
+        for (record, residue), lines in groupby(stream, key=record_key):
+            if record == "LINK":
+                for line in lines:
+                    if {line[12:16].strip(), line[42:46].strip()} == {"C", "N"}:
+                        links.append((line[17:27], line[47:57]))
+            elif record == "CONECT":
+                for line in lines:
+                    connections.extend((line[6:11], line[i:i + 5]) for i in range(11, 31, 5))
+            elif record == "residue":
+                atoms = {}
+                for line in lines:
+                    name = line[12:16].strip()
+                    by_serial[line[6:11]] = (residue, name)
+                    if line[16:17] in (" ", "A") and name in {"N", "CA", "C"}:
+                        try:
+                            atoms[name] = tuple(float(line[i:i + 8]) for i in (30, 38, 46))
+                        except ValueError:
+                            continue
+                if residue[:3].strip().upper() in AMINO_ACIDS or {"N", "CA", "C"} <= atoms.keys():
+                    peptide_residues.add(residue)
+                    nitrogen = atoms.get("N")
+                    if (previous_carbon is not None and nitrogen is not None
+                            and previous_residue[4] == residue[4]
+                            and dist(previous_carbon, nitrogen) <= PEPTIDE_BOND_CUTOFF):
+                        mark_bond(previous_residue, residue)
+                    previous_carbon = atoms.get("C")
+                else:
+                    previous_carbon = None
+                previous_residue = residue
+            elif record in {"TER", "ENDMDL"}:
+                previous_residue = previous_carbon = None
+
+    for first, second in connections:
+        first_residue, first_atom = by_serial.get(first, ("", ""))
+        second_residue, second_atom = by_serial.get(second, ("", ""))
+        if {first_atom, second_atom} == {"C", "N"}:
+            links.append((first_residue, second_residue))
+    for first, second in links:
+        if first in peptide_residues and second in peptide_residues:
+            mark_bond(first, second)
+    return bonded_ligands
 
 
 def extract_first_residue_pdb(src_pdb: Path, resname: str, dst_pdb: Path) -> bool:
@@ -917,6 +1003,7 @@ def ambertools_route(
     pdb_output: Optional[Path] = None,
     charge_method: str = DEFAULT_CHARGE_METHOD,
     total_charge_shares: Optional[Dict[str, Optional[int]]] = None,
+    original_pdb: Optional[Path] = None,
 ) -> Tuple[Path, Path]:
     """
     AmberTools route:
@@ -931,6 +1018,12 @@ def ambertools_route(
       - Load parameters and re-run LEaP. LEaP writes complex.parm7/complex.inpcrd/
         complex.pdb; publish the requested files as one generation.
     """
+    ligand_names = set(ligand_charge) | set(total_charge_shares or {})
+    peptide_ligands = _peptide_bonded_ligands(pdb, ligand_names)
+    if original_pdb is not None:
+        # Hydrogen addition can omit explicit LINK or CONECT records.
+        peptide_ligands |= _peptide_bonded_ligands(original_pdb, ligand_names)
+
     leaprc_lines = LEAPRC_LINES if ff_set == "ff19SB" else LEAPRC_LINES_OLD
     if ff_set == "ff19SB":
         (tmpdir / FF19SB_LJ_FRCMOD_NAME).write_text(FF19SB_LJ_FRCMOD, encoding="ascii")
@@ -946,7 +1039,9 @@ def ambertools_route(
             for name in (*ligand_charge.keys(), *WATER_RES, *ION.keys())
         }
         fixed_pdb_with_ter = tmpdir / "fixed_withTER.pdb"
-        insert_ter_around_special_residues(fixed_pdb, fixed_pdb_with_ter, special_resnames)
+        insert_ter_around_special_residues(
+            fixed_pdb, fixed_pdb_with_ter, special_resnames, peptide_ligands=peptide_ligands,
+        )
         fixed_pdb = fixed_pdb_with_ter
 
     # Detect S–S candidates. With --no-auto-disulfide only residues already named
@@ -985,6 +1080,15 @@ def ambertools_route(
     need_params: Set[str] = parse_tleap_unknown_residues(log1)
     if rc1 != 0 and not need_params:
         raise RuntimeError(f"tleap pass 1 exited with code {rc1}; see {log1.name}.")
+    unknown_names = {rn.upper() for rn in need_params}
+    for residue in sorted(peptide_ligands):
+        if residue[:3].strip().upper() in unknown_names:
+            raise click.ClickException(
+                f"Residue {residue.strip()} is peptide-bonded to a neighbour and LEaP "
+                "has no parameters for it. Prepare a topology with the peptide bond "
+                "and supply it to the compute subcommands via --parm."
+            )
+    _validate_ligand_multiplicities(ligand_mult, unknown_names)
 
     # ``total_charge_shares`` holds the charge per residue name behind a
     # --ligand-charge given as one number (None: the number does not fix it).
@@ -1007,7 +1111,7 @@ def ambertools_route(
         return ambertools_route(
             pdb, out_prefix, {**ligand_charge, **shares}, ligand_mult, keep_temp,
             tmpdir, ff_set, add_ter, auto_disulfide,
-            pdb_output=pdb_output, charge_method=charge_method,
+            pdb_output=pdb_output, charge_method=charge_method, original_pdb=original_pdb,
         )
 
     # Parameterize unknown residues
@@ -1034,12 +1138,9 @@ def ambertools_route(
         if rn_key in AMINO_ACIDS:
             raise RuntimeError(
                 f"Nonstandard amino acid residue '{rn}' is not supported by mm_parm. "
-                "This workflow does not auto-parameterize amino-acid residues. Options: "
-                "(1) explicitly list the residue in --ligand-charge to force GAFF2 "
-                "parameterization; (2) edit the input structure to use a supported residue; or "
-                "(3) for a modified residue / covalent cross-link (which tleap cannot build "
-                "automatically), prepare the topology yourself with tleap (lib/frcmod + a `bond` "
-                "command for the cross-link) and supply it to the compute subcommands via --parm. "
+                "Use a residue supported by the selected force field or prepare a topology "
+                "with the required residue parameters and bonds, then supply it to the "
+                "compute subcommands via --parm. "
                 "For 4-point water (OPC/TIP4P), use --mm-backend openmm without --embedcharge. "
                 "For electrostatic embedding or the default MM backend, use 3-point water such as OPC3."
             )
@@ -1050,9 +1151,7 @@ def ambertools_route(
     # A --ligand-charge/--ligand-mult entry for a residue tleap already knows is
     # simply never read. Silence there reads as "applied", and a mistyped residue
     # name is exactly how a user ends up parameterizing the wrong net charge.
-    _unused_lig = sorted(
-        (set(ligand_charge) | set(ligand_mult)) - {r.upper() for r in need_params}
-    )
+    _unused_lig = sorted((set(ligand_charge) | set(ligand_mult)) - unknown_names)
     if _unused_lig:
         click.echo(
             "[mm-parm] WARNING: --ligand-charge/--ligand-mult "
@@ -1247,6 +1346,7 @@ def run_pipeline(args: Args) -> None:
                 pdb_output=final_pdb_out,
                 charge_method=args.charge_method,
                 total_charge_shares=args.total_charge_shares,
+                original_pdb=local_pdb if args.add_h else None,
             )
         except Exception as e:
             # Fallback export of H-added PDB on failure
@@ -1335,7 +1435,7 @@ def run_pipeline(args: Args) -> None:
     show_default="1",
     help=(
         'Comma-separated mapping of residue=multiplicity or residue:multiplicity '
-        '(e.g., "HEM=1,NO:2")'
+        '(e.g., "GPP:1,MMT:1"). Automatic ligand charges require multiplicity 1.'
     ),
 )
 @click.option(

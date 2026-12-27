@@ -816,7 +816,7 @@ def thermochemistry(
     [5] suggests inverting imaginary frequencies above -20 cm⁻¹.
     """
     if invert_imags < 0.0:
-        to_invert = np.logical_and(invert_imags <= wavenumbers, wavenumbers <= 0.0)
+        to_invert = np.logical_and(invert_imags <= wavenumbers, wavenumbers < 0.0)
         if to_invert.sum() > 0:
             print(f"Inverted {to_invert.sum()} imaginary frequencies.")
         wavenumbers[to_invert] *= -1

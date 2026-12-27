@@ -69,11 +69,8 @@ class ThermoPolicy:
         }
 
 
-# Standalone ``mlmm freq``: library-default QRRHO with a 100 cm^-1 rotor
-# cutoff, unit frequency/ZPE scaling, NO imaginary inversion and NO
-# positive-frequency floor. Reproduces the historical bare
-# ``thermochemistry(qc, T, pressure=p)`` numbers exactly.
-WORKFLOW_THERMO_POLICY = ThermoPolicy()
+# The standalone frequency workflow uses the magnitude of weak imaginary modes.
+WORKFLOW_THERMO_POLICY = ThermoPolicy(invert_imag_from_cm=-5.0)
 
 # Bundled ``Geometry.get_thermoanalysis``: the historical behaviour that inverts
 # small imaginaries down to -15 cm^-1 and floors positive frequencies below

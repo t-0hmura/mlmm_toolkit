@@ -1475,6 +1475,8 @@ def cli(
                 else int(configured_max_cycle)
             )
             mf.conv_tol = float(dft_kw["conv_tol"])
+            if xc.lower().endswith("-v") or "vv10" in xc.lower():
+                mf.nlc = "vv10"
             if isinstance(_pyscf_cfg, dict):
                 _apply_attributes(mf, _pyscf_cfg.get("mf", {}), "pyscf.mf")
             mf.grids.level = int(dft_kw["grid_level"])
@@ -1484,9 +1486,6 @@ def cli(
                 mf.chkfile = None
             except Exception:
                 logger.debug("Failed to disable chkfile", exc_info=True)
-            if xc.lower().endswith("-v") or "vv10" in xc.lower():
-                mf.nlc = "vv10"
-
             if mm_coords is not None:
                 if using_lowmem:
                     mf = _attach_gpu_lowmem_point_charges(

@@ -1,9 +1,7 @@
 """The two retained thermochemistry policies are explicit and serialized.
 
-Both entry points keep their historical numerical behaviour:
-
 * standalone ``mlmm freq``  -> QRRHO, rotor cutoff 100 cm^-1,
-  frequency scale 1, ZPE scale 1, NO imaginary inversion, NO positive floor;
+  frequency scale 1, ZPE scale 1, inverts imaginaries from -5 cm^-1, no positive floor;
 * bundled ``Geometry.get_thermoanalysis`` -> the same, but inverts imaginaries
   from -15 cm^-1 and floors positive frequencies below 25 cm^-1.
 
@@ -81,7 +79,7 @@ def test_policy_field_values_are_the_retained_defaults():
         rotor_cutoff_cm=ROTOR_CUT_DEFAULT,
         frequency_scale=1.0,
         zpe_scale=1.0,
-        invert_imag_from_cm=0.0,
+        invert_imag_from_cm=-5.0,
         positive_frequency_floor_cm=0.0,
     )
     assert GEOMETRY_THERMO_POLICY == ThermoPolicy(
@@ -102,13 +100,22 @@ def test_policy_is_immutable():
 def test_serialized_dict_uses_stable_field_keys():
     for policy in (WORKFLOW_THERMO_POLICY, GEOMETRY_THERMO_POLICY):
         assert set(policy.as_dict().keys()) == SERIALIZED_KEYS
-    assert WORKFLOW_THERMO_POLICY.as_dict()["invert_imag_from_cm"] == 0.0
+    assert WORKFLOW_THERMO_POLICY.as_dict()["invert_imag_from_cm"] == -5.0
     assert WORKFLOW_THERMO_POLICY.as_dict()["positive_frequency_floor_cm"] == 0.0
     assert GEOMETRY_THERMO_POLICY.as_dict()["invert_imag_from_cm"] == -15.0
     assert GEOMETRY_THERMO_POLICY.as_dict()["positive_frequency_floor_cm"] == 25.0
 
 
 # ---- identical frequencies reproduce each entry point's pre-change numbers --
+
+
+@pytest.mark.parametrize("magnitude", [0.1, 4.0, 5.0])
+def test_workflow_thermo_treats_both_signs_of_small_frequencies_equally(magnitude):
+    settings = WORKFLOW_THERMO_POLICY.thermochemistry_kwargs()
+    reference = _run([-5.001, 0.0, magnitude, 1600.0], **settings)
+    reflected = _run([-5.001, 0.0, -magnitude, 1600.0], **settings)
+    np.testing.assert_array_equal(reflected.wavenumbers, [magnitude, 1600.0])
+    _assert_thermo_equal(reference, reflected)
 
 
 def _assert_thermo_equal(a, b):
@@ -143,8 +150,7 @@ def test_minus10_retained_by_workflow_inverted_by_geometry():
     wn = [-10.0, 200.0]  # vibrational-only (size != 3N -> no rigid-mode drop)
 
     workflow = _run(wn, **WORKFLOW_THERMO_POLICY.thermochemistry_kwargs())
-    # No inversion, no floor: the -10 stays imaginary and is discarded, only 200
-    # survives as a real vibration.
+    # The -10 mode is outside the inversion window.
     np.testing.assert_array_equal(
         np.asarray(workflow.wavenumbers, dtype=float), np.array([200.0])
     )

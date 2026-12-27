@@ -272,6 +272,10 @@
      "right_role": "reactant",
      "tie_rule": "on equal energy (eL == eR) the left endpoint is the reactant"
     },
+    "endpoint_imaginary_modes": {
+     "P": 0,
+     "R": 0
+    },
     "endpoint_opt": {
      "product": {
       "converged": true,
