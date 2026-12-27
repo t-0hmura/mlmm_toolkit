@@ -197,8 +197,11 @@ result_all/
 | `-q, --charge` | 整数 | `None` | ML 領域の電荷。ML 領域から求める。明示すると求めた値より優先し、警告を出す |
 | `-m, --multiplicity` | 整数 | `1` | ML 領域のスピン多重度（2S+1） |
 | `-b, --backend` | 文字列 | `uma` | ML 領域の計算バックエンド（`uma`, `orb`, `mace`, `aimnet2`, `dft`） |
-| `-r, --radius` | 浮動小数点数 | `2.6` | 中心原子からの抽出の半径（Å）。`0` では `-c` と `--selected-resn` の残基だけを残す |
-| `--selected-resn` | 文字列 | `""` | 半径による拡張なしで入れる残基。ID（`'123'`、`'A:123A'`）、名前（`'SAM'`）、chain 付きの名前（`'A:SAM'`、`'A:SAM:123'`） |
+| `--selection` | `rule` / `radius` | `rule` | `-c` の周りの残基の選び方（[残基を選ぶ規則](extract.md#残基を選ぶ規則)）。`-r`・`--radius-het2het`・`--exclude-backbone` のどれかを渡すと `radius` |
+| `--max-atoms, --max` | 整数 | `500` | `--selection rule` での ML 領域の最大の原子数（計算のときに付くリンク水素を含まない） |
+| `--min-atoms, --min` | 整数 | `0` | `--selection rule` での ML 領域の最小の原子数 |
+| `-r, --radius` | 浮動小数点数 | `2.6` | `--selection radius` での、中心原子からの抽出の半径（Å）。`0` では `-c` と `--selected-resn` の残基だけを残す |
+| `--selected-resn` | 文字列 | `""` | 周りの残基は選ばずに入れる残基。ID（`'123'`、`'A:123A'`）、名前（`'SAM'`）、chain 付きの名前（`'A:SAM'`、`'A:SAM:123'`） |
 | `--auto-mm-ff-set` | `ff19sb` / `ff14sb` | `ff19sb` | トポロジーの力場: ff19SB と OPC3 水、または ff14SB と TIP3P 水 |
 | `--auto-mm-add-ter/--no-auto-mm-add-ter` | フラグ | `True` | トポロジーを作る前に、リガンド・水・イオンのブロックの前後と、つながっていないペプチドの間に TER を入れる |
 | `--auto-mm-disulfide/--no-auto-mm-disulfide` | フラグ | `True` | SG–SG の距離で見つけたシステインを結合し、名前を CYX にする。無効のときは、名前がすでに CYX の残基だけを結合する |
@@ -254,7 +257,7 @@ result_all/
 
 `ΔΔG‡ = (G_TS − G_R)_mutant − (G_TS − G_R)_WT`
 
-* 2 つの系で、ML 領域に入れる残基と層の決め方をそろえ、狙った変異だけが違うようにします。半径で別々に選ぶと、境界の残基が片方の ML 領域にだけ入ることがあるので、2 つの `ml_region.pdb` を比べてください。
+* 2 つの系で、ML 領域に入れる残基と層の決め方をそろえ、狙った変異だけが違うようにします。別々に選ぶと、境界の残基が片方の ML 領域にだけ入ることがあるので、2 つの `ml_region.pdb` を比べてください。
 * プロトン化の決め方、電荷の決め方、力場、バックエンドとモデル、精度、拘束、熱化学の条件をそろえます。変異で ML 領域のプロトン化の状態や形式電荷が変わる場合は ML 領域の電荷も違うので、両方に同じ `-q` を当てはめないでください。
 
 2 つの実行は、入力と出力先のほかは同じオプションにします。R が化学的な反応物になるよう、それぞれの系の R と P を与えます（Endpoint モード）。`G_TS − G_R` は `post_segments[].gibbs_mlip.barrier_kcal` です。

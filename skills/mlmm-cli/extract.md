@@ -59,7 +59,10 @@ print(d["total_charge"], d["n_atoms_extracted"], d["n_link_hydrogens"])
 
 ## Pitfalls and recovery
 
-- Defaults: `--add-linkh` off, `--include-h2o` on (`--no-include-h2o` for a
+- Defaults: `--selection rule` (the residues that touch a center and their
+  salt-bridge, metal, and hydrogen-bond partners, up to `--max-atoms` 500;
+  `-r`, `--radius-het2het`, or `--exclude-backbone` switches to
+  `--selection radius`), `--add-linkh` off, `--include-h2o` on (`--no-include-h2o` for a
   dry pocket), `--exclude-backbone` off (on for cluster-style truncated
   backbones).
 - For a reusable standalone ML/MM workflow, follow `mm-parm → extract →

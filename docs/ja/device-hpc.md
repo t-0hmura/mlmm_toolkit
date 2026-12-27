@@ -60,7 +60,7 @@ mlmm freq -i r_complex_layered.pdb --parm7 real.parm7 -q -1 --hess-device cpu
 
 ### VRAM 節約のヒント
 
-1. **ML 領域を小さくする:** `mlmm extract` で小さい `--radius` を使います。詳しくは [モデルを削る](model-setup.md#モデルを削る) を参照してください。
+1. **ML 領域を小さくする:** `mlmm extract` で小さい `--max-atoms` を使います。詳しくは [モデルを削る](model-setup.md#モデルを削る) を参照してください。
 2. **hessian_ff（デフォルト）を使う:** hessian_ff は CPU で動くため、GPU に MM の分のメモリを取りません。
 3. **VRAM を監視する:** `print_vram` はデフォルトで `true` で、Hessian の計算中に VRAM 使用量のピークを表示します。
 

@@ -313,12 +313,14 @@ IRC は `execution_status` と `scientific_status` を出し、方向ごとの�
 | `ion_total_charge` | float | イオン電荷合計 |
 | `unknown_residue_charges` | object | 残基名（例 `SAM`）をキーとする電荷。同じ名前の残基で電荷が異なる場合は、その名前の残基ごとのラベル（例 `A:1 SAM`）をキーとする。 |
 | `center` | string | 基質指定（`-c` の値）: PDB パス、残基 ID リスト（例 `'A:123,B:456'`）、または残基名リスト（例 `'GPP,MMT'`） |
-| `radius` | float | 抽出半径 (Å) |
+| `selection` | string | `"rule"`。`--selection rule` のときだけ書く |
+| `max_atoms` / `min_atoms` | int / int | 原子数の範囲。`--selection rule` のときだけ書く |
+| `radius` | float | 抽出半径 (Å)。`--selection radius` のときだけ書く |
 | `input_files` | string[] | 入力 PDB パス |
 | `n_atoms_raw` | int | 主鎖の除外や切り詰めの前の、選んだ残基の原子数（入力構造全体ではない） |
 | `n_link_hydrogens` | int | 切断結合に付加したリンク H 原子数 |
 | `files` | object | 出力ファイル名とパスの対応。同名のファイルがある場合は、JSON ファイルのディレクトリからの相対パスをキーにします。 |
-| `exclude_backbone` | bool | 実行時の `--exclude-backbone` の値 |
+| `exclude_backbone` | bool | 実行時の `--exclude-backbone` の値。`--selection radius` のときだけ書く |
 | `include_h2o` | bool | 実行時の `--include-h2o` の値 |
 | `ligand_charge_input` | string | 与えた `-l/--ligand-charge` の引数 |
 | `ion_charges` | array | イオン残基の `[残基名, 電荷]` ペアのリスト |

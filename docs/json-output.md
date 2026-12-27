@@ -339,12 +339,14 @@ are listed in [`summary.json` (`path-search` / `all`)](#summary-json-path-search
 | `ion_total_charge` | float | Ion charge sum |
 | `unknown_residue_charges` | object | Charge by residue name (e.g. `SAM`). If residues with the same name have different charges, the keys for that name are residue labels (e.g. `A:1 SAM`). |
 | `center` | string | Substrate specification (the `-c` value): PDB path, residue-ID list (e.g. `'A:123,B:456'`), or residue-name list (e.g. `'GPP,MMT'`) |
-| `radius` | float | Extraction radius (angstrom) |
+| `selection` | string | `"rule"`; written only with `--selection rule` |
+| `max_atoms` / `min_atoms` | int / int | Atom range; written only with `--selection rule` |
+| `radius` | float | Extraction radius (angstrom); written only with `--selection radius` |
 | `input_files` | string[] | Input PDB paths |
 | `n_atoms_raw` | int | Atoms in the selected residues before backbone/truncation filtering (not the whole input structure) |
 | `n_link_hydrogens` | int | Link H atoms added at severed bonds |
 | `files` | object | Output paths keyed by filename. For repeated filenames, keys are paths relative to the JSON file's directory. |
-| `exclude_backbone` | bool | Value of `--exclude-backbone` for the run |
+| `exclude_backbone` | bool | Value of `--exclude-backbone` for the run; written only with `--selection radius` |
 | `include_h2o` | bool | Value of `--include-h2o` for the run |
 | `ligand_charge_input` | string | The `-l/--ligand-charge` argument as given |
 | `ion_charges` | array | List of `[resname, charge]` pairs for ion residues encountered |

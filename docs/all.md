@@ -197,8 +197,11 @@ The number in a TS label of the diagrams (TS1, TS2, ...) is the number of its se
 | `-q, --charge` | integer | `None` | Charge of the ML region. It is derived from the ML region; an explicit value overrides it with a warning |
 | `-m, --multiplicity` | integer | `1` | Spin multiplicity (2S+1) of the ML region |
 | `-b, --backend` | text | `uma` | Backend of the ML region (`uma`, `orb`, `mace`, `aimnet2`, `dft`) |
-| `-r, --radius` | float | `2.6` | Extraction cutoff (Å) around the center atoms. `0` keeps only the `-c` and `--selected-resn` residues |
-| `--selected-resn` | text | `""` | Residues to include without radius expansion: IDs (`'123'`, `'A:123A'`), names (`'SAM'`), or chain-qualified names (`'A:SAM'`, `'A:SAM:123'`) |
+| `--selection` | `rule` / `radius` | `rule` | How `-c` chooses residues ([How residues are chosen](extract.md#how-residues-are-chosen)); `radius` when `-r`, `--radius-het2het`, or `--exclude-backbone` is given |
+| `--max-atoms, --max` | integer | `500` | Largest ML region with `--selection rule`, without the link hydrogens that the calculation adds |
+| `--min-atoms, --min` | integer | `0` | Smallest ML region with `--selection rule` |
+| `-r, --radius` | float | `2.6` | Extraction cutoff (Å) around the center atoms with `--selection radius`. `0` keeps only the `-c` and `--selected-resn` residues |
+| `--selected-resn` | text | `""` | Residues to include without the residues around them: IDs (`'123'`, `'A:123A'`), names (`'SAM'`), or chain-qualified names (`'A:SAM'`, `'A:SAM:123'`) |
 | `--auto-mm-ff-set` | `ff19sb` / `ff14sb` | `ff19sb` | Force field of the topology: ff19SB with OPC3 water, or ff14SB with TIP3P |
 | `--auto-mm-add-ter/--no-auto-mm-add-ter` | flag | `True` | Insert TER records around ligand, water, and ion blocks and between disconnected peptides before building the topology |
 | `--auto-mm-disulfide/--no-auto-mm-disulfide` | flag | `True` | Bond cysteines found by their SG–SG distance and rename them CYX; when off, only residues already named CYX are bonded |
@@ -254,7 +257,7 @@ Within one path, every structure has the same atoms in the same order. A mutant 
 
 `ΔΔG‡ = (G_TS − G_R)_mutant − (G_TS − G_R)_WT`
 
-* Select the same ML-region residues and the same layer rules for both systems, so that the mutation is the only designed difference. Two independent radius-based selections can differ, because a boundary residue may enter one ML region and not the other; compare the two `ml_region.pdb` files.
+* Select the same ML-region residues and the same layer rules for both systems, so that the mutation is the only designed difference. Two independent selections can differ, because a boundary residue may enter one ML region and not the other; compare the two `ml_region.pdb` files.
 * Use the same protonation rules, charge assignment, force field, backend and model, precision, restraints, and thermochemistry settings. If the mutation changes a protonation state or a formal charge in the ML region, the ML-region charges differ; do not force the same `-q` on both.
 
 The two runs use the same options except for the input and the output directory. Give R and P of each system (Endpoint mode), so that R is the chemical reactant; `G_TS − G_R` is `post_segments[].gibbs_mlip.barrier_kcal`:

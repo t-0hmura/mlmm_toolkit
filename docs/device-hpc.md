@@ -60,7 +60,7 @@ Use `--hess-device cpu` when:
 
 ### General VRAM tips
 
-1. **Reduce the ML region size:** Use `mlmm extract` with a smaller `--radius`. See [Make the model smaller](model-setup.md#make-the-model-smaller).
+1. **Reduce the ML region size:** Use `mlmm extract` with a smaller `--max-atoms`. See [Make the model smaller](model-setup.md#make-the-model-smaller).
 2. **Use hessian_ff (default):** The hessian_ff backend runs on CPU, avoiding an additional MM allocation on the GPU.
 3. **Monitor VRAM:** `print_vram` defaults to `true` and prints the peak VRAM usage during Hessian computation.
 

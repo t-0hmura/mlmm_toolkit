@@ -14,7 +14,7 @@
 | `ML-region charge is unresolved` / `[all] ML-region charge could not be resolved` | `-q/--charge` または `-l/--ligand-charge` を明示してください | {ref}`電荷 / スピンの問題 <ja-charge--spin>` |
 | 計算は通るが状態やエネルギーが不自然 | ML 領域の電荷と多重度を見直してください | {ref}`電荷 / スピンの問題 <ja-charge--spin>` |
 | **計算 / 収束** | | |
-| 実行時に CUDA のメモリ不足（`torch.cuda.OutOfMemoryError`） | 固定 MM の層を確かめる、ML 領域を小さくする（`--radius`）、Hessian の範囲を絞る（`--hessian-cutoff`）、`Analytical` を選んでいたらデフォルトの `FiniteDifference` に戻す、VRAM の大きい GPU に移る | {ref}`CUDA メモリ不足 <ja-cuda-oom>` |
+| 実行時に CUDA のメモリ不足（`torch.cuda.OutOfMemoryError`） | 固定 MM の層を確かめる、ML 領域を小さくする（`--max-atoms`）、Hessian の範囲を絞る（`--hessian-cutoff`）、`Analytical` を選んでいたらデフォルトの `FiniteDifference` に戻す、VRAM の大きい GPU に移る | {ref}`CUDA メモリ不足 <ja-cuda-oom>` |
 | TS 最適化が収束しない（`TS optimization did not converge`）、または収束後の n_imag が 1 でない | まず TS 候補を確かめ、次にオプティマイザを切り替えてください（`tsopt --opt-mode` / `all --opt-mode-post`）。n_imag ≥ 2 なら `--flatten` を付けます | {ref}`TS 最適化 <ja-troubleshooting-ts>`、{ref}`TS が得られないとき <ja-ts-search-fails>` |
 | IRC が正常に終了しない | まず最適化後の端点を確かめ、次にステップを小さくしてください：`irc --step-size` または `all --irc-step-size` | {ref}`IRC <ja-troubleshooting-irc>` |
 | エネルギーが平坦なのに最適化が終わらない（MLIP のノイズフロアの可能性） | `--max-cycles` に任せるか、`opt` か `all` に `--stop-plateau` を付けて早期停止を有効にしてください。止まるのが早すぎる・遅すぎるときは `--stop-plateau-thresh` / `--stop-plateau-window` を調整します | {ref}`プラトーでの停止 <ja-optimizer-stalls-with-flat-energy--forces-just-above-threshold-mlip-force-noise-floor>` |
@@ -63,8 +63,8 @@
 ### ML 領域が小さい・触媒残基が入らない
 
 - **症状**：切り出した ML 領域が想定より小さい、または触媒残基が含まれない。
-- **原因**：この部位には半径（`-r/--radius`、デフォルト 2.6 Å）が小さすぎます。
-- **対処**：`--radius` を大きくするか（例：2.6 → 3.5 Å）、`--selected-resn 'A:TYR:44'` で残基を足してください。この残基からは距離の探索を始めません。`-c` に足すと、`-r` が 0 より大きければ残基が丸ごと残ります。詳しくは {ref}`モデルを広げる <ja-model-setup-larger>` を参照してください。指定できる形は {ref}`残基の指定 <ja-selected-resn-takes-ids>` にあります。chain の欄が空の PDB では、`'44'` のように名前か番号だけを使います。ML 領域の原子を自分で選び、その PDB を [`--model-pdb`](model-setup.md#自分で組んだモデルを使う) で渡すこともできます。
+- **原因**：`--max-atoms`（デフォルト 500）に収めるために外れた、または、規則で選ぶ 2 つの配位圏の外にある。半径で選ぶときは、この部位には `-r` が小さすぎる。
+- **対処**：端末にその残基が `removed` と出ていれば `--max-atoms` を上げ、出ていなければ `--selected-resn 'A:TYR:44'` で残基を足してください。この残基の周りの残基は選びません。`-c` に足すと丸ごと残ります。半径で選ぶときは `-r` を大きくします（例：2.6 → 3.5 Å）。詳しくは {ref}`モデルを広げる <ja-model-setup-larger>` を参照してください。指定できる形は {ref}`残基の指定 <ja-selected-resn-takes-ids>` にあります。chain の欄が空の PDB では、`'44'` のように名前か番号だけを使います。ML 領域の原子を自分で選び、その PDB を [`--model-pdb`](model-setup.md#自分で組んだモデルを使う) で渡すこともできます。
 
 ### エネルギーや障壁が ML 領域の大きさで変わる
 
@@ -201,7 +201,7 @@ IPOPT/MUMPS が並列版 BLIS を使う環境では、入れ子の並列化で�
 次を順に試してください。
 
 1. **固定 MM を確かめる**：`define-layer` で遠い原子が B = 20.0 になっているか確かめてください。固定 MM が小さすぎると、可動 MM とその Hessian が大きくなります。[`--movable-cutoff`](model-setup.md#可動-mm-の殻を薄くする) を小さくすると固定 MM が広がります。
-2. **ML 領域を小さくする**：`extract` の `--radius` を小さくするか、`--model-pdb` で[小さい ML 領域](model-setup.md#ml-領域を小さくする)を渡します。
+2. **ML 領域を小さくする**：`extract` の `--max-atoms` を小さくするか、`--model-pdb` で[小さい ML 領域](model-setup.md#ml-領域を小さくする)を渡します。
 3. **Hessian の範囲を絞る**：`opt`、`tsopt`、`freq`、`sp` の [`--hessian-cutoff`](model-setup.md#hessian-の範囲を絞る) で、Hessian に入る可動 MM の原子を減らします。
 4. **Hessian の計算方式を比べる**：有限差分は ML の自動微分のメモリを抑えることが多いものの、どちらの方式も動く原子の密な Hessian を作ります。対象の系で実行時間とピークメモリを比べ、`Analytical` を選んでいたらデフォルトの `FiniteDifference` に戻してください。
 5. **メモリの大きい GPU に移る**：本番の前に、同じモデル・Hessian の方式・動く範囲のまま、移る先の GPU で短く試してください。

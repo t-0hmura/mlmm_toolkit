@@ -14,7 +14,7 @@ Find your symptom in the quick table, then read the fix in the section it points
 | `ML-region charge is unresolved` / `[all] ML-region charge could not be resolved` | Set `-q/--charge` or `-l/--ligand-charge` explicitly | {ref}`Charge / spin <charge--spin>` |
 | Energies or states look wrong after a run | Re-check the charge and multiplicity of the ML region | {ref}`Charge / spin <charge--spin>` |
 | **Calculation & convergence** | | |
-| CUDA out of memory (`torch.cuda.OutOfMemoryError`) | Check the Frozen-MM layer, shrink the ML region (`--radius`), narrow the Hessian (`--hessian-cutoff`), return to the default `FiniteDifference` if you selected `Analytical`, or move to a larger GPU | {ref}`CUDA OOM <cuda-oom-torchcudaoutofmemoryerror>` |
+| CUDA out of memory (`torch.cuda.OutOfMemoryError`) | Check the Frozen-MM layer, shrink the ML region (`--max-atoms`), narrow the Hessian (`--hessian-cutoff`), return to the default `FiniteDifference` if you selected `Analytical`, or move to a larger GPU | {ref}`CUDA OOM <cuda-oom-torchcudaoutofmemoryerror>` |
 | TS optimization does not converge (`TS optimization did not converge`), or n_imag is not 1 after it | Check the TS candidate first, then switch the optimizer (`tsopt --opt-mode` / `all --opt-mode-post`); for n_imag ≥ 2, add `--flatten` | {ref}`TS optimization <troubleshooting-ts>`, {ref}`When the TS search fails <ts-search-fails>` |
 | IRC does not terminate properly | Check the optimized endpoints first, then reduce the step: `irc --step-size` or `all --irc-step-size` | {ref}`IRC <troubleshooting-irc>` |
 | Optimizer stalls at a flat energy (possible MLIP noise floor) | Let `--max-cycles` bound the run, or add `--stop-plateau` to `opt` or `all`; tune `--stop-plateau-thresh` / `--stop-plateau-window` if it stops too early or too late | {ref}`Plateau stop <optimizer-stalls-with-flat-energy--forces-just-above-threshold-mlip-force-noise-floor>` |
@@ -63,8 +63,8 @@ Before a long run, check that:
 ### The ML region is too small or misses catalytic residues
 
 - **Symptom**: the extracted ML region is smaller than expected, or catalytic residues are missing.
-- **Cause**: the radius (`-r/--radius`, default 2.6 Å) is too small for this site.
-- **Fix**: raise `--radius` (for example 2.6 → 3.5 Å), or add the residue with `--selected-resn 'A:TYR:44'`, which adds it without starting a distance search from it; adding it to `-c` keeps it whole when `-r` is above 0. See [Make the model larger](model-setup.md#make-the-model-larger). The accepted forms are in {ref}`Residue selectors <selected-resn-takes-ids>`; in a PDB with an empty chain column, use the name or the number alone, such as `'44'`. You can also [select the ML atoms yourself](model-setup.md#use-a-model-you-built-yourself) and pass the PDB with `--model-pdb`.
+- **Cause**: the residue was removed to stay within `--max-atoms` (default 500), or it lies outside the two spheres that the rules choose. With the radius selection, `-r` is too small for this site.
+- **Fix**: raise `--max-atoms` when the console lists the residue as `removed`, or add the residue with `--selected-resn 'A:TYR:44'`, which adds it without the residues around it; adding it to `-c` keeps it whole. With the radius selection, raise `-r` (for example 2.6 → 3.5 Å). See [Make the model larger](model-setup.md#make-the-model-larger). The accepted forms are in {ref}`Residue selectors <selected-resn-takes-ids>`; in a PDB with an empty chain column, use the name or the number alone, such as `'44'`. You can also [select the ML atoms yourself](model-setup.md#use-a-model-you-built-yourself) and pass the PDB with `--model-pdb`.
 
 ### Energies or barriers shift with the size of the ML region
 
@@ -207,7 +207,7 @@ First check the TS candidate: a successful TS optimization gives one imaginary m
 Try in order:
 
 1. **Check Frozen-MM**: `define-layer` should put distal atoms at B = 20.0. If the Frozen-MM region is too small, the Movable-MM region and its Hessian grow. A smaller [`--movable-cutoff`](model-setup.md#thin-the-movable-mm-shell) enlarges Frozen-MM.
-2. **Shrink the ML region**: a smaller `--radius` in `extract`, or a [smaller ML region](model-setup.md#shrink-the-ml-region) given with `--model-pdb`.
+2. **Shrink the ML region**: a smaller `--max-atoms` in `extract`, or a [smaller ML region](model-setup.md#shrink-the-ml-region) given with `--model-pdb`.
 3. **Narrow the Hessian**: [`--hessian-cutoff`](model-setup.md#narrow-the-hessian) of `opt`, `tsopt`, `freq`, and `sp` keeps fewer Movable-MM atoms in the Hessian.
 4. **Compare Hessian modes**: finite differences often lower the ML autograd memory, but both modes form a dense Hessian over the active atoms; compare runtime and peak memory on the target system, and return to the default `FiniteDifference` if you selected `Analytical`.
 5. **Use a bigger GPU**: before the production run, test the same model, Hessian mode, and active region on the larger GPU.
