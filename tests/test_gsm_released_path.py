@@ -4,8 +4,11 @@ The numbers come from the pysisyphus copy of mlmm-toolkit 0.7.0. A change of the
 change of the path optimization, not an optimization of the code.
 """
 
+import importlib
+
 import numpy as np
 
+from pysisyphus.cos.ChainOfStates import ChainOfStates
 from pysisyphus.cos.GrowingString import GrowingString
 from pysisyphus.Geometry import Geometry
 from pysisyphus.optimizers.StringOptimizer import StringOptimizer
@@ -84,4 +87,21 @@ def test_cartesian_string_keeps_the_released_path(tmp_path):
 
     assert opt.is_converged
     assert opt.cur_cycle == CYCLE
-    np.testing.assert_allclose(energies, ENERGIES, rtol=0, atol=1.0e-7)
+    # Rounding differs between CPUs by up to about 1e-6.
+    np.testing.assert_allclose(energies, ENERGIES, rtol=0, atol=1.0e-5)
+
+
+def test_first_climbing_tangent_starts_from_a_random_vector(tmp_path, monkeypatch):
+    cos_module = importlib.import_module(ChainOfStates.__module__)
+    original = cos_module.geom_lanczos
+    guesses = []
+
+    def record(geom, *args, guess=None, **kwargs):
+        guesses.append(guess is not None)
+        return original(geom, *args, guess=guess, **kwargs)
+
+    monkeypatch.setattr(cos_module, "geom_lanczos", record)
+    run_string(tmp_path)
+
+    assert guesses[0] is False  # later ones start from the previous tangent
+    assert len(guesses) > 2 and all(guesses[1:])
