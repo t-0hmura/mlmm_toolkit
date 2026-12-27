@@ -617,17 +617,34 @@ def _restore_model_after_autograd_hessian(
         param.requires_grad_(requires_grad)
 
 
-def _autograd_hessian_with_mutation_guard(energy_fn, flat0: torch.Tensor) -> torch.Tensor:
+def _active_hessian_dofs(n_atoms, frozen, device):
+    frozen = set(frozen)
+    return torch.tensor(
+        [i for i in range(3 * n_atoms) if i // 3 not in frozen],
+        dtype=torch.long, device=device,
+    )
+
+
+def _autograd_active_hessian(energy, flat, frozen):
+    if not len(frozen):
+        return torch.autograd.functional.hessian(energy, flat, vectorize=False)
+    active = _active_hessian_dofs(flat.numel() // 3, frozen, flat.device)
+    full = flat.new_zeros((flat.numel(), flat.numel()))
+    if active.numel():
+        reference = flat.detach()
+        full[active[:, None], active] = torch.autograd.functional.hessian(
+            lambda values: energy(reference.index_copy(0, active, values)),
+            reference[active], vectorize=False,
+        )
+    return full
+
+
+def _autograd_hessian_with_mutation_guard(energy_fn, flat0: torch.Tensor, frozen=()) -> torch.Tensor:
     """Evaluate a Hessian while permitting ORB's saved-tensor mutations."""
     graph = getattr(torch.autograd, "graph", None)
     mutation_guard = getattr(graph, "allow_mutation_on_saved_tensors", nullcontext)
     with mutation_guard():
-        return torch.autograd.functional.hessian(
-            energy_fn,
-            flat0,
-            vectorize=False,
-            create_graph=False,
-        )
+        return _autograd_active_hessian(energy_fn, flat0, frozen)
 
 
 
@@ -689,6 +706,8 @@ class _MLBackend(abc.ABC):
         """Whether every displacement batch must hold the same number of structures."""
         return False
 
+    _center_fd_coordinates = False
+
     def hessian_fd(
         self,
         atoms: Atoms,
@@ -721,6 +740,9 @@ class _MLBackend(abc.ABC):
         budget = deterministic_batch_budget(device) if active_dof_idx and predict_batch is not None else None
         H = torch.zeros((dof, dof), device=device, dtype=dtype)
         coord0 = atoms.get_positions().copy()
+        if self._center_fd_coordinates and active_dof_idx and not atoms.pbc.any():
+            atoms = atoms.copy()
+            coord0 -= 0.5 * (coord0.min(axis=0) + coord0.max(axis=0))
         completed = 0
         if predict_batch is not None:
             for start, completed, columns in batched_fd_columns(
@@ -946,7 +968,10 @@ class _UMABackend(_MLBackend):
     def _atomic_data(self, atoms: Atoms):
         # fairchem/OMol interprets atoms.info["spin"] as multiplicity (2S+1);
         # zero is its unspecified token. `model_mult` is already a multiplicity.
-        atoms.info.update({"charge": self.model_charge, "spin": self.model_mult})
+        atoms.info.update({
+            "charge": self.model_charge,
+            "spin": self.model_mult if self.uma_task_name == "omol" else 0,
+        })
         # When the inference path uses fp64, hand AtomicData the matching
         # target dtype so it does not down-cast positions to fp32 only to be
         # re-upcasted (and emit the fairchem `Upcasting atomic coordinates`
@@ -1045,7 +1070,11 @@ class _UMABackend(_MLBackend):
 
         return forces
 
-    def hessian_analytical(self, opaque: Any, n_atoms: int, *, dtype: torch.dtype) -> torch.Tensor:
+    @property
+    def _center_fd_coordinates(self):
+        return getattr(self, "precision", "fp64") != "fp64"
+
+    def hessian_analytical(self, opaque: Any, n_atoms: int, *, dtype: torch.dtype, frozen=()) -> torch.Tensor:
         batch = opaque
         try:
             with _uma_analytical_head_scope(self.predictor.model):
@@ -1065,7 +1094,7 @@ class _UMABackend(_MLBackend):
                 # Analytical autograd Hessians allocate O(N²) tensors. Convert a
                 # CUDA allocation failure into an actionable user-facing error.
                 try:
-                    H_flat = torch.autograd.functional.hessian(energy_fn, pos.view(-1), vectorize=False)
+                    H_flat = _autograd_active_hessian(energy_fn, pos.view(-1), frozen)
                 except torch.cuda.OutOfMemoryError as _oom:
                     if self._device.type == "cuda":
                         torch.cuda.empty_cache()
@@ -1305,6 +1334,7 @@ class _OrbBackend(_ASEMLBackend):
         self._model_charge = model_charge
         self._model_mult = model_mult
         self._orb_precision = precision
+        self._center_fd_coordinates = precision.startswith("float32")
         self._compiled = bool(compile_model)
 
     @property
@@ -1333,7 +1363,7 @@ class _OrbBackend(_ASEMLBackend):
         return forces
 
     def hessian_analytical(
-        self, opaque: Any, n_atoms: int, *, dtype: torch.dtype
+        self, opaque: Any, n_atoms: int, *, dtype: torch.dtype, frozen=()
     ) -> torch.Tensor:
         """Compute ORB's analytical Hessian with double-backward safeguards."""
         atoms = opaque.copy()
@@ -1401,7 +1431,7 @@ class _OrbBackend(_ASEMLBackend):
             donated_before = None
         state = _prepare_model_for_autograd_hessian(self._model_obj)
         try:
-            hessian = _autograd_hessian_with_mutation_guard(energy_fn, flat0)
+            hessian = _autograd_hessian_with_mutation_guard(energy_fn, flat0, frozen)
         except (torch.cuda.OutOfMemoryError, RuntimeError) as exc:
             if "out of memory" in str(exc).lower():
                 raise RuntimeError(
@@ -1473,6 +1503,12 @@ class _MACEBackend(_ASEMLBackend):
             for prefix in ("", "mace-")
             for size in ("s", "m", "l")
         }
+
+        if model_lower in ("small", "medium", "large"):
+            raise ValueError(
+                f"MACE model name '{mace_model}' is ambiguous. Use 'off:{model_lower}' "
+                f"(MACE-OFF23, organic molecules) or 'mp:{model_lower}' (MACE-MP, materials)."
+            )
 
         # Resolve model name to the appropriate factory
         if model_lower in polar_aliases:
@@ -1589,7 +1625,7 @@ class _MACEBackend(_ASEMLBackend):
         return hasattr(self._ase_calc, "get_hessian")
 
     def hessian_analytical(
-        self, opaque: Any, n_atoms: int, *, dtype: torch.dtype
+        self, opaque: Any, n_atoms: int, *, dtype: torch.dtype, frozen=()
     ) -> torch.Tensor:
         """Return MACE's native analytical Hessian in eV/Å²."""
         atoms = opaque.copy()
@@ -1611,14 +1647,24 @@ class _MACEBackend(_ASEMLBackend):
             )
             if internal:
                 batch = calc._atoms_to_batch(atoms)
-                result = calc.models[0](
-                    calc._clone_batch(batch).to_dict(),
-                    compute_hessian=True,
-                    compute_stress=False,
-                    training=getattr(calc, "use_compile", False),
-                )
-                hessian = result["hessian"].detach()
-                del result
+                graph = calc._clone_batch(batch).to_dict()
+                if len(frozen):
+                    positions = graph["positions"]
+                    active = _active_hessian_dofs(n_atoms, frozen, positions.device)
+                    hessian = positions.new_zeros((3 * n_atoms, 3 * n_atoms))
+                    if active.numel():
+                        with torch.enable_grad():
+                            forces = calc.models[0](
+                                graph, compute_force=True, compute_stress=False, training=True,
+                            )["forces"].flatten()
+                            for i in active.tolist():
+                                (row,) = torch.autograd.grad(-forces[i], positions, retain_graph=True)
+                                hessian[i, active] = row.flatten()[active]
+                else:
+                    hessian = calc.models[0](
+                        graph, compute_hessian=True, compute_stress=False,
+                        training=getattr(calc, "use_compile", False),
+                    )["hessian"].detach()
             else:
                 hessian = calc.get_hessian(atoms=atoms)
         except (torch.cuda.OutOfMemoryError, RuntimeError) as exc:
@@ -1640,6 +1686,7 @@ class _AIMNet2Backend(_ASEMLBackend):
 
     # A force request also fills the ASE energy cache in one inference.
     _forces_first = True
+    _center_fd_coordinates = True
 
     def __init__(
         self,
@@ -1710,6 +1757,8 @@ class _CustomBackend(_ASEMLBackend):
     for the file/factory contract.
     """
 
+    _forces_first = True
+
     def __init__(
         self,
         *,
@@ -1749,6 +1798,8 @@ class _EmbeddedCustomBackend(_ASEMLBackend):
     whose charges are Gaussians names their width (Å) in
     ``embedding_smearing_width``.
     """
+
+    _forces_first = True
 
     def __init__(self, backend: _CustomBackend):
         self._ase_calc = backend._ase_calc
@@ -3674,55 +3725,40 @@ class MLMMCore:
             return False
         return bool(loader(path, self._checkpoint_model_atoms(atoms)))
 
-    def _compute_high_level_embedded_hessian(self, coord_ang: np.ndarray) -> Dict:
-        """Differentiate the complete conservative ML/MM force vector."""
+    def _finite_difference_embedded_high(self, atoms, atoms_real, indices, rows, frozen):
+        """Differentiate MODEL-high on the basis of ML atoms, link H and active charges."""
+        n_atoms = len(atoms)
+        backend = self._ml_backend
+        charges = self._get_mm_charges(indices)
+        reference_charges = atoms_real.get_positions()[indices]
+        reference = np.vstack((atoms.get_positions(), reference_charges))
+        basis = [*range(n_atoms), *(n_atoms + row for row in rows)]
+        hessian = np.zeros((3 * len(basis),) * 2)
+        frozen = set(frozen)
+        step = _ML_HESSIAN_FD_STEP_ANG
 
-        start = time.perf_counter()
-        coord0 = np.asarray(coord_ang, dtype=float).reshape(self._n_real, 3)
-        base = self.compute(coord0, return_forces=True, return_hessian=False)
-        active_atoms = list(self.hess_active_atoms)
-        n_active = len(active_atoms)
-        hessian = np.zeros((3 * n_active, 3 * n_active), dtype=self.H_np_dtype)
-        eps = 1.0e-3
-        for column_atom, real_atom in enumerate(active_atoms):
+        def forces(moved):
+            displaced = atoms.copy()
+            displaced.positions = moved[:n_atoms]
+            backend.set_embedding(moved[n_atoms:], charges, indices)
+            _, model_forces, _ = backend.eval(displaced, need_grad=True)
+            _, charge_forces = backend.mm_forces()
+            return np.vstack((model_forces, charge_forces))[basis].ravel()
+
+        for column, atom in enumerate(basis):
+            if atom in frozen:
+                continue
             for axis in range(3):
-                plus = coord0.copy()
-                minus = coord0.copy()
-                plus[real_atom, axis] += eps
-                minus[real_atom, axis] -= eps
-                f_plus = np.asarray(
-                    self.compute(plus, return_forces=True, return_hessian=False)["forces"]
-                )[active_atoms].reshape(-1)
-                f_minus = np.asarray(
-                    self.compute(minus, return_forces=True, return_hessian=False)["forces"]
-                )[active_atoms].reshape(-1)
-                hessian[:, 3 * column_atom + axis] = -(f_plus - f_minus) / (2.0 * eps)
-        # Restore the stateful scanner and checkpoint identity to the requested
-        # geometry rather than leaving the last negative displacement active.
-        base = self.compute(coord0, return_forces=True, return_hessian=False)
-        if self.symmetrize_hessian:
-            hessian = 0.5 * (hessian + hessian.T)
-        compact = torch.as_tensor(
-            hessian, dtype=self.H_dtype, device=self.ml_device
-        ).reshape(n_active, 3, n_active, 3)
-        if self.return_partial_hessian:
-            base["hessian"] = compact
-            base["within_partial_hessian"] = self._build_within_partial_hessian()
-        else:
-            full = torch.zeros(
-                (self._n_real, 3, self._n_real, 3),
-                dtype=self.H_dtype,
-                device=self.ml_device,
-            )
-            idx = torch.as_tensor(active_atoms, dtype=torch.long, device=self.ml_device)
-            if idx.numel():
-                full[idx[:, None], :, idx[None, :], :] = compact.permute(0, 2, 1, 3)
-            base["hessian"] = full
-        timing = dict(base.get("timing", {}))
-        timing["ml_hessian_mode"] = "full-force-finite-difference"
-        timing["hessian_total_s"] = time.perf_counter() - start
-        base["timing"] = timing
-        return self._finalize_result_constraints(base)
+                plus, minus = reference.copy(), reference.copy()
+                plus[atom, axis] += step
+                minus[atom, axis] -= step
+                f_plus = forces(plus)
+                f_minus = forces(minus)
+                hessian[:, 3 * column + axis] = (f_minus - f_plus) / (2.0 * step)
+        # Restore the PySCF scanner and ASE results to the requested geometry.
+        backend.set_embedding(reference_charges, charges, indices)
+        energy, model_forces, _ = backend.eval(atoms, need_grad=True)
+        return hessian, energy, model_forces
 
     def _build_within_partial_hessian(self) -> Dict[str, np.ndarray | int | str]:
         """Build metadata for a partial (Hessian-target-only) Hessian."""
@@ -4092,6 +4128,7 @@ class MLMMCore:
         *,
         need_forces: bool,
         return_hessian: bool,
+        atoms_real: Optional[Atoms] = None,
     ) -> _MLHighOut:
         local_timing: Dict[str, float | str] = {}
         if need_forces or return_hessian:
@@ -4105,14 +4142,20 @@ class MLMMCore:
         local_timing["ml_backend"] = self.backend_name
 
         H_high = H_charges = None
-        if return_hessian and hasattr(self._ml_backend, "embedded_hessian"):
+        native_embedding_hessian = getattr(self._ml_backend, "embedded_hessian", None)
+        if return_hessian and (native_embedding_hessian is not None or
+                               (atoms_real is not None and self._high_level_embeds_charges())):
             analytical = self._ml_hessian_mode == "analytical"
             self._require_supported_hessian_mode()
             t0 = time.perf_counter()
             indices, _ = self._ml_backend.mm_forces()
             rows = [row for row, ridx in enumerate(indices) if ridx in self.full_to_hess_active]
-            embedded = self._ml_backend.embedded_hessian(
-                atoms_model_LH, rows, freeze_model, analytical=analytical)
+            if native_embedding_hessian is not None:
+                embedded = native_embedding_hessian(atoms_model_LH, rows, freeze_model, analytical=analytical)
+            else:
+                embedded, E_model_high, F_model_high = self._finite_difference_embedded_high(
+                    atoms_model_LH, atoms_real, indices, rows, freeze_model,
+                )
             n = 3 * len(atoms_model_LH)
             # A copy: on the CPU the tensor would share the block that is cleared next.
             H_high = torch.tensor(
@@ -4138,8 +4181,13 @@ class MLMMCore:
                 H_high = hessian_cpu.to(device=device, copy=True)
                 emit("[hessian] Reused cached high-level ML Hessian.", narrative=True)
             elif analytical:
+                kwargs = {}
+                if len(freeze_model) and isinstance(
+                    self._ml_backend, (_UMABackend, _OrbBackend, _MACEBackend),
+                ):
+                    kwargs["frozen"] = freeze_model
                 H_high = self._ml_backend.hessian_analytical(
-                    opaque, len(atoms_model_LH), dtype=self.H_dtype,
+                    opaque, len(atoms_model_LH), dtype=self.H_dtype, **kwargs,
                 )
             else:
                 H_high = self._ml_backend.hessian_fd(
@@ -4291,10 +4339,6 @@ class MLMMCore:
         # derived active maps at the evaluation boundary so direct API users
         # receive the same mask semantics as the higher-level adapters.
         self._update_active_dof_mappings()
-        if (return_hessian and self._high_level_embeds_charges()
-                and not hasattr(self._ml_backend, "embedded_hessian")):
-            self._require_supported_hessian_mode()
-            return self._compute_high_level_embedded_hessian(coord_ang)
         timing: Dict[str, float | str] = {}
         hess_total_start: Optional[float] = time.perf_counter() if return_hessian else None
         hess_vram_base_alloc: Optional[float] = None
@@ -4316,6 +4360,10 @@ class MLMMCore:
         self._configure_high_level_embedding(atoms_real)
 
         need_forces = return_forces or return_hessian
+        high_level_options = {}
+        if (return_hessian and self._high_level_embeds_charges()
+                and not hasattr(self._ml_backend, "embedded_hessian")):
+            high_level_options["atoms_real"] = atoms_real
         use_parallel = (self.ml_device.type == "cuda") and (getattr(self.calc_real_low, "device", None) == "cpu")
         if use_parallel:
             with ThreadPoolExecutor(max_workers=2) as executor:
@@ -4325,6 +4373,7 @@ class MLMMCore:
                     freeze_model,
                     need_forces=need_forces,
                     return_hessian=return_hessian,
+                    **high_level_options,
                 )
                 fut_mm = executor.submit(
                     self._eval_mm_low,
@@ -4341,6 +4390,7 @@ class MLMMCore:
                 freeze_model,
                 need_forces=need_forces,
                 return_hessian=return_hessian,
+                **high_level_options,
             )
             mm_out = self._eval_mm_low(
                 atoms_real,

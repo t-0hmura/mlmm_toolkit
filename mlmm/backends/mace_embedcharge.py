@@ -12,8 +12,38 @@ from ase import Atoms
 
 def _grad(output, inputs):
     """Gradients of ``output`` with the graph kept; zeros for inputs it does not depend on."""
+    if not output.requires_grad:
+        return [torch.zeros_like(x) for x in inputs]
     values = torch.autograd.grad(output, inputs, retain_graph=True, allow_unused=True)
     return [torch.zeros_like(x) if g is None else g for g, x in zip(values, inputs)]
+
+
+def _monopole_field(basis, source_feats, cache):
+    from graph_longrange.external_source_realspace import (
+        batch_bipartite_pairs, charges_features_from_bipartite_graph,
+    )
+
+    src, src_batch = cache["src_positions"], cache["src_batch"]
+    tgt, tgt_batch = cache["tgt_positions"], cache["tgt_batch"]
+    if basis.projection_max_l == 1:
+        tgt = tgt.repeat_interleave(4, dim=0)
+        tgt[1::4] += basis.x
+        tgt[2::4] += basis.y
+        tgt[3::4] += basis.z
+        tgt_batch = tgt_batch.repeat_interleave(4)
+    scalar = charges_features_from_bipartite_graph(
+        source_feats[..., 0].flatten(),
+        src, tgt, batch_bipartite_pairs(src_batch, tgt_batch), len(tgt),
+        basis.total_width_factors.unsqueeze(0),
+    )
+    if basis.projection_max_l == 0:
+        return basis.l0_factors * scalar
+    radial = basis.num_radial
+    result = tgt.new_zeros((len(tgt) // 4, 4 * radial))
+    result[:, :radial] = basis.l0_factors * scalar[0::4]
+    for axis, displaced in enumerate((2, 3, 1)):
+        result[:, radial + axis::3] = basis.l1_factors * (scalar[displaced::4] - scalar[0::4])
+    return result
 
 
 class MACEPolarEmbedding:
@@ -51,6 +81,27 @@ class MACEPolarEmbedding:
         self._features = GTOElectrostaticExternalSourceFeatures.from_features(
             self.model.electric_potential_descriptor, external_scale=0.5,
         )
+        self._use_realspace_monopoles()
+
+    def _use_realspace_monopoles(self):
+        # The external region has monopoles. Keep the ML dipoles and the
+        # receive-side field basis, which still need their displaced charges.
+        features = self._features
+        if hasattr(features, "_forward_dynamic_source_target_realspace"):
+            basis = features.base.realspace_features
+            features._forward_dynamic_source_target_realspace = (
+                lambda source_feats, cache: _monopole_field(basis, source_feats, cache)
+            )
+        cross = self._energy.cross
+        if hasattr(cross, "_forward_realspace"):
+            realspace = cross._forward_realspace
+
+            def monopole_cross(source_feats, source_positions, source_batch, target_feats,
+                               target_positions, target_batch, num_graphs):
+                return realspace(source_feats, source_positions, source_batch, target_feats[..., :1],
+                                 target_positions, target_batch, num_graphs)
+
+            cross._forward_realspace = monopole_cross
 
     @contextmanager
     def _connected(self):
@@ -165,14 +216,14 @@ class MACEPolarEmbedding:
         return h
 
     @contextmanager
-    def _recorded(self, independent_field=False):
+    def _recorded(self, independent_field_below=None):
         """Record the potential of the charges at the ML atoms, optionally as an independent variable."""
         external_field = self._features._external_field
         record = {}
 
         def field(geometry):
             value = external_field(geometry)
-            if independent_field:
+            if independent_field_below is not None and value.numel() < independent_field_below:
                 record.update(geometry=geometry, field=value.detach().requires_grad_(True))
                 return record["field"]
             record.update(geometry=geometry, field=value)
@@ -230,8 +281,8 @@ class MACEPolarEmbedding:
     def _analytical_hessian(self, symbols, coordinates, mm_coordinates, charges, charge, multiplicity, rows, free):
         """Second derivatives by autograd, with the potential V of the charges as an independent variable.
 
-        E(x, V(x, y), y): x are the ML atoms, y the charges in ``rows``. The number
-        of backward passes through the model is that of x and V, not of y.
+        E(x, V(x, y), y): x are the ML atoms, y the charges in ``rows``.
+        Differentiate through the field V explicitly when it has fewer components than y.
         """
         graph, x, env, mm_pos, batch = self._inputs(
             symbols, coordinates, mm_coordinates, charges, charge, multiplicity, True)
@@ -240,15 +291,26 @@ class MACEPolarEmbedding:
         ny = y.numel()
         with self._connected():
             self._set_sources(env, mm_pos.detach().index_put((index,), y), batch)
-            with self._recorded(independent_field=True) as record:
+            with self._recorded(independent_field_below=ny) as record:
                 energy = self._model_energy(graph)
             v, geometry = record["field"], record["geometry"]
             nv = v.numel()
-            ex, ev = torch.autograd.grad(energy, (x, v), create_graph=True)
             h = x.new_zeros((nx + ny, nx + ny))
+            ml_dofs = [3 * atom + axis for atom in free for axis in range(3)]
+            if ny <= nv:
+                gx, gy = torch.autograd.grad(energy, (x, y), create_graph=True, allow_unused=True)
+                for i in ml_dofs:
+                    hx, hy = _grad(gx.reshape(-1)[i], (x, y))
+                    h[i, :nx], h[i, nx:] = hx.flatten(), hy.flatten()
+                if gy is not None:
+                    for j, component in enumerate(gy.flatten()):
+                        hx, hy = _grad(component, (x, y))
+                        h[nx + j, :nx], h[nx + j, nx:] = hx.flatten(), hy.flatten()
+                return h.detach().cpu().numpy()
+            ex, ev = torch.autograd.grad(energy, (x, v), create_graph=True)
             # Rows [V] of the second derivatives: A = E_VV and C = [E_Vx, E_Vy].
             a, c = x.new_zeros((nv, nv)), x.new_zeros((nv, nx + ny))
-            for i in (3 * atom + axis for atom in free for axis in range(3)):
+            for i in ml_dofs:
                 gx, gy = _grad(ex.reshape(-1)[i], [x, y])
                 h[i, :nx], h[i, nx:] = gx.reshape(-1), gy.reshape(-1)
             for k in range(nv):

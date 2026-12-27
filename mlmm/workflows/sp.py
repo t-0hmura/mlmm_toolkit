@@ -560,8 +560,14 @@ def cli(
 
         # Energy + forces
         t0 = time.perf_counter()
-        energy_au = float(geom.energy)
+        if sp_cfg["hess"]:
+            mode = sp_cfg.get("hessian_calc_mode") or calc_cfg.get(
+                "hessian_calc_mode", "FiniteDifference"
+            )
+            click.echo(f"[sp] computing active-coordinate ONIOM Hessian (mode={mode}) ...")
+            _h_obj = geom.hessian
         gradient_au = np.asarray(geom.gradient, dtype=float)
+        energy_au = float(geom.energy)
         forces_au = -gradient_au.reshape(-1, 3)
         elapsed_ef = time.perf_counter() - t0
         click.echo(f"[sp] energy = {energy_au:.10f} a.u.  |force|_max = {np.max(np.abs(forces_au)):.4e} a.u./bohr  ({elapsed_ef:.2f} s)")
@@ -572,15 +578,10 @@ def cli(
         # Optional Hessian
         hessian_path: Optional[Path] = None
         if sp_cfg["hess"]:
-            mode = sp_cfg.get("hessian_calc_mode") or calc_cfg.get(
-                "hessian_calc_mode", "FiniteDifference"
-            )
-            click.echo(f"[sp] computing active-coordinate ONIOM Hessian (mode={mode}) ...")
             t0 = time.perf_counter()
             # geom.hessian may be a CUDA torch.Tensor (UMA analytical path);
             # detach + cpu first so np.asarray doesn't trip the "can't convert
             # cuda:0 device type tensor to numpy" TypeError.
-            _h_obj = geom.hessian
             if hasattr(_h_obj, "detach"):
                 _h_obj = _h_obj.detach().cpu()
             H_np = np.asarray(_h_obj, dtype=float)

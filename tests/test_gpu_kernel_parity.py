@@ -371,6 +371,8 @@ def test_uma_backend_exposes_forces_tensor():
 class _HarmonicFdBackend:
     """Forces -2 x, offered through ``eval`` and, when ``native``, also ``forces_tensor``."""
 
+    _center_fd_coordinates = False
+
     def __init__(self, *, native, parallel_predict=False):
         self.calls = {"forces_tensor": 0, "eval": 0}
         self.parallel_predict = parallel_predict

@@ -26,6 +26,12 @@ class NonbondedEnergies:
 class NonbondedTerm(nn.Module):
     """No-PBC AMBER nonbonded term."""
 
+    _COEFFICIENT_NAMES = tuple(
+        f"{prefix}_{kind}_coeff"
+        for prefix in ("pair", "pair14")
+        for kind in ("coul", "a12", "b6", "b10")
+    )
+
     def __init__(
         self,
         natom: int,
@@ -63,8 +69,18 @@ class NonbondedTerm(nn.Module):
         self.register_buffer("pair14_inv_scee", pair14_inv_scee)
         self.register_buffer("pair14_inv_scnb", pair14_inv_scnb)
 
-        # Precompute pair constants once so repeated coordinate updates on the
-        # same topology skip atom-type/table lookups.
+        for name in self._COEFFICIENT_NAMES:
+            self.register_buffer(name, None, persistent=False)
+
+    def __getattr__(self, name):
+        value = super().__getattr__(name)
+        if value is None and name in self._COEFFICIENT_NAMES:
+            self._cache_pair_params()
+            return self._buffers[name]
+        return value
+
+    def _cache_pair_params(self):
+        # The fast native kernel reads the topology tables directly.
         p_coul, p_a12, p_b6, p_b10 = self._build_pair_params(
             self.pair_i,
             self.pair_j,
@@ -77,14 +93,22 @@ class NonbondedTerm(nn.Module):
             inv_scee=self.pair14_inv_scee,
             inv_scnb=self.pair14_inv_scnb,
         )
-        self.register_buffer("pair_coul_coeff", p_coul)
-        self.register_buffer("pair_a12_coeff", p_a12)
-        self.register_buffer("pair_b6_coeff", p_b6)
-        self.register_buffer("pair_b10_coeff", p_b10)
-        self.register_buffer("pair14_coul_coeff", p14_coul)
-        self.register_buffer("pair14_a12_coeff", p14_a12)
-        self.register_buffer("pair14_b6_coeff", p14_b6)
-        self.register_buffer("pair14_b10_coeff", p14_b10)
+        self._buffers.update(zip(
+            self._COEFFICIENT_NAMES,
+            (p_coul, p_a12, p_b6, p_b10, p14_coul, p14_a12, p14_b6, p14_b10),
+        ))
+
+    def _load_from_state_dict(self, state_dict, prefix, *args, **kwargs):
+        for name in self._COEFFICIENT_NAMES:
+            state_dict.pop(prefix + name, None)
+            self._buffers[name] = None
+        super()._load_from_state_dict(state_dict, prefix, *args, **kwargs)
+
+    def _save_to_state_dict(self, destination, prefix, keep_vars):
+        super()._save_to_state_dict(destination, prefix, keep_vars)
+        for name in self._COEFFICIENT_NAMES:
+            coefficient = getattr(self, name)
+            destination[prefix + name] = coefficient if keep_vars else coefficient.detach()
 
     def _build_pair_params(
         self,

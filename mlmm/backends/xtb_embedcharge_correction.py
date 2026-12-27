@@ -326,7 +326,7 @@ def _delta_embed_minus_vac(
     symbols, coords_q_ang, mm_coords_ang, mm_charges,
     charge, multiplicity, need_forces,
     xtb_cmd, xtb_acc, xtb_workdir, xtb_keep_files, ncores,
-    charges_out=None,
+    charges_out=None, vacuum_result=None, vacuum_out=None,
 ):
     """Compute dE = E(embed) - E(vac), dF = F(embed) - F(vac).
 
@@ -354,7 +354,10 @@ def _delta_embed_minus_vac(
         with_embedding=False, mm_coords_ang=np.zeros((0, 3), dtype=np.float64),
         mm_charges=np.zeros((0,), dtype=np.float64),
     )
-    if ncores < 2:
+    if vacuum_result is not None:
+        embed_e, embed_fq, embed_fm = _run_xtb_state(**embed_kw, **common_kw)
+        vac_e, vac_fq = vacuum_result
+    elif ncores < 2:
         embed_e, embed_fq, embed_fm = _run_xtb_state(**embed_kw, **common_kw)
         vac_e, vac_fq, _ = _run_xtb_state(**vac_kw, **common_kw)
     else:
@@ -364,6 +367,8 @@ def _delta_embed_minus_vac(
             embed_e, embed_fq, embed_fm = fut_embed.result()
             vac_e, vac_fq, _ = fut_vac.result()
 
+    if vacuum_out is not None:
+        vacuum_out.append((vac_e, vac_fq))
     de_ev = float(embed_e - vac_e)
     if not need_forces:
         return de_ev, None, None
@@ -498,6 +503,7 @@ def delta_embedcharge_minus_noembed(
 
     req_force = bool(need_forces) or bool(need_hessian)
     qm_charges = [] if need_hessian else None
+    vacuum_at_reference = [] if need_hessian and move_charges else None
     de_ev, df_q, df_m = _delta_embed_minus_vac(
         symbols=q_symbols, coords_q_ang=q_coords,
         mm_coords_ang=m_coords, mm_charges=m_charges,
@@ -505,7 +511,7 @@ def delta_embedcharge_minus_noembed(
         need_forces=req_force,
         xtb_cmd=xtb_cmd, xtb_acc=xtb_acc,
         xtb_workdir=xtb_workdir, xtb_keep_files=xtb_keep_files,
-        ncores=run_ncores, charges_out=qm_charges,
+        ncores=run_ncores, charges_out=qm_charges, vacuum_out=vacuum_at_reference,
     )
 
     df_full = None
@@ -525,6 +531,8 @@ def delta_embedcharge_minus_noembed(
                 xtb_cmd=xtb_cmd, xtb_acc=xtb_acc,
                 xtb_workdir=xtb_workdir, xtb_keep_files=xtb_keep_files,
                 ncores=run_ncores,
+                vacuum_result=(vacuum_at_reference[0] if vacuum_at_reference
+                               and np.array_equal(cur_q, q_coords) else None),
             )
             return _assemble_full_force(_fq, _fm)
 
