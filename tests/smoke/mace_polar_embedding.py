@@ -55,13 +55,11 @@ def core_gate():
         atoms_real,_,atoms_ml,_,_ = core._prep_3_layer_atoms(coords)
         indices = list(core.embedding_point_charge_indices(atoms_real))
         assert indices == [8,9], indices
-        de = core._embed_correction.compute_correction(atoms_ml.get_chemical_symbols(),
+        high = core._ml_backend._embedding.evaluate(atoms_ml.get_chemical_symbols(),
              atoms_ml.positions,coords[indices],core._get_mm_charges(indices),0,1)[0]
         classical = core.embedding_coulomb(atoms_real,indices,need_forces=False)[0]
-        core.embedcharge = False
-        gas = core.compute(coords)["energy"]
-        core.embedcharge = True
-        np.testing.assert_allclose(embedded["energy"]-gas,de-classical,atol=1e-8)
+        low = core._eval_mm_low(*core._prep_3_layer_atoms(coords)[:2],need_forces=False,return_hessian=False)
+        np.testing.assert_allclose(embedded["energy"],low.E_real+high-low.E_model-classical,atol=1e-8)
         # Check ML, link host and MM-charge derivatives on the assembled PES.
         errors = []
         for component in [0,1,12,13,24,25,27,28]:
@@ -72,14 +70,27 @@ def core_gate():
             errors.append(abs(fd-embedded["forces"].flat[component]))
         if max(errors) > 1e-4:
             raise AssertionError(f"ONIOM/link/MM force mismatch: {max(errors)}")
-        result = core.compute(coords,return_forces=True,return_hessian=True)
-        hessian = result["hessian"]
-        if isinstance(hessian,torch.Tensor):
-            hessian = hessian.detach().cpu().numpy()
-        if not np.isfinite(hessian).all():
-            raise AssertionError("Non-finite assembled embedding Hessian")
+        hessians = {}
+        for mode in ("full","approx","analytical"):
+            core._ml_backend._hessian_mode = mode if mode != "analytical" else "approx"
+            core._ml_hessian_mode = "analytical" if mode == "analytical" else "fd"
+            hessian = core.compute(coords,return_forces=True,return_hessian=True)["hessian"]
+            hessians[mode] = torch.as_tensor(hessian).detach().cpu().numpy().reshape(30,30)
+        # The assembled Hessian, link H included, against the forces of the same PES.
+        fd = np.zeros((30,30))
+        for i in range(30):
+            plus,minus = coords.copy(),coords.copy()
+            plus.flat[i] += 1e-3
+            minus.flat[i] -= 1e-3
+            fd[:,i] = -(core.compute(plus,return_forces=True)["forces"]-core.compute(minus,return_forces=True)["forces"]).reshape(-1)/2e-3
+        for mode,tolerance in (("full",1e-3),("analytical",5e-3),("approx",5e-2)):
+            error = float(np.abs(hessians[mode]-fd).max())
+            errors.append(error)
+            if not error < tolerance:
+                raise AssertionError(f"{mode} embedding Hessian differs from the forces: {error}")
         return {"method":core.embedding_method,"link_atoms":len(core.mlmm_links),
-                 "force_error_ev_angstrom":max(errors),"hessian_shape":list(hessian.shape)}
+                 "force_error_ev_angstrom":max(errors[:-3]),
+                 "hessian_error_ev_angstrom2":dict(zip(("full","analytical","approx"),errors[-3:]))}
     finally:
         core.cleanup()
 
@@ -103,9 +114,9 @@ def main():
         atoms.calc = calc
         gas = atoms.get_potential_energy()
         x = np.concatenate((ml,mm))
-        def evaluate(coords, q=charges, **kw):
-            return adapter.compute_correction(symbols,coords[:3],coords[3:],q,0,1,**kw)
-        e,f,_ = evaluate(x,need_forces=True)
+        def evaluate(coords, q=charges):
+            return adapter.evaluate(symbols,coords[:3],coords[3:],q,0,1)
+        e,f = evaluate(x)
         fd = np.zeros_like(x)
         step = 1e-4
         for i in range(x.size):
@@ -117,26 +128,27 @@ def main():
         if error > 1e-5:
             raise AssertionError(f"ML/MM energy-force mismatch: {error}")
         np.testing.assert_allclose(f.sum(0),0,atol=1e-8)
-        zero_e,zero_f,_ = evaluate(x,q=np.zeros(2),need_forces=True)
-        np.testing.assert_allclose(zero_e,0,atol=1e-10)
-        np.testing.assert_allclose(zero_f,0,atol=1e-9)
+        zero_e,zero_f = evaluate(x,q=np.zeros(2))
+        np.testing.assert_allclose(zero_e,gas,atol=1e-9)
+        np.testing.assert_allclose(zero_f[3:],0,atol=1e-9)
         np.testing.assert_allclose(evaluate(x+100)[0],e,atol=1e-9)
         atoms.calc.reset()
         np.testing.assert_allclose(atoms.get_potential_energy(),gas,atol=1e-10)
-        record = {"model":"polar-1-"+size,"delta_energy_ev":e,"force_error_ev_angstrom":error}
+        record = {"model":"polar-1-"+size,"delta_energy_ev":e-gas,"force_error_ev_angstrom":error}
         if size == "m":
-            _,_,h = evaluate(x,need_hessian=True)
-            adapter.hessian_step *= .5
-            _,_,h_half = evaluate(x,need_hessian=True)
-            error_h = float(np.max(np.abs(h-h_half)))
+            inputs = symbols,x[:3],x[3:],charges,0,1
+            h,exact = (adapter.hessian(*inputs,mode=mode) for mode in ("full","analytical"))
+            error_h = float(np.max(np.abs(h-exact)))
             if error_h > 1e-3:
-                raise AssertionError(f"Mixed Hessian step sensitivity: {error_h}")
+                raise AssertionError(f"Finite differences and autograd disagree: {error_h}")
             if not np.any(np.abs(h[:9,9:]) > 1e-6):
                 raise AssertionError("Missing ML-MM mixed Hessian block")
-            partial = evaluate(x,need_hessian=True,hessian_mm_rows=[1])[2]
+            approx = adapter.hessian(*inputs,mode="approx")
+            np.testing.assert_allclose(approx[:9],h[:9],atol=1e-6)
+            partial = adapter.hessian(*inputs,rows=[1],mode="full")
             dofs = list(range(9))+[12,13,14]
-            np.testing.assert_allclose(partial,h_half[np.ix_(dofs,dofs)],atol=1e-9)
-            record["hessian_step_error_ev_angstrom2"] = error_h
+            np.testing.assert_allclose(partial,h[np.ix_(dofs,dofs)],atol=1e-9)
+            record["hessian_error_ev_angstrom2"] = error_h
         records.append(record)
     core = core_gate()
     args.output.write_text(json.dumps({"status":"passed","models":records,"oniom_link_test":core},indent=2)+"\n")

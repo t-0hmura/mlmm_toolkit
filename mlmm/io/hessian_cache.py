@@ -203,6 +203,7 @@ def _potential_identity(calc_cfg: Mapping) -> Dict[str, Any]:
         "link_atom_method",
         "embedcharge",
         "embedcharge_cutoff",
+        "embedcharge_hessian",
         "use_cmap",
         "model_charge",
         "model_mult",

@@ -1106,6 +1106,7 @@ def filter_calc_for_echo(calc_cfg: Dict[str, Any]) -> Dict[str, Any]:
             if k.startswith("xtb_"):
                 cfg.pop(k)
         cfg.pop("embedcharge_step", None)
+        cfg.pop("embedcharge_hessian", None)
         cfg.pop("embedcharge_cutoff", None)
 
     return cfg

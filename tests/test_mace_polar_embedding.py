@@ -1,4 +1,4 @@
-"""Adapter lifetime and mixed ML/MM derivatives without optional model downloads."""
+"""MACE-POLAR embedding without model downloads: one evaluation per force, and the three Hessians."""
 import sys
 from types import SimpleNamespace
 
@@ -8,115 +8,178 @@ import torch
 
 from mlmm.backends.mace_embedcharge import MACEPolarEmbedding
 
+ML = np.array([[.1, .2, .3], [.9, .1, .2]])
+MM = np.array([[3., 1., .4], [-2., 2., .1], [.5, -2.5, 1.]])
+ARGS = ["O", "H"], ML, MM, [.3, -.2, .5], 0, 1
+
+
+class Cross(torch.nn.Module):
+    """Interaction of the ML charges with the external charges."""
+    def forward(self, *, source_feats, source_positions, target_feats, target_positions, target_batch):
+        radius = torch.linalg.vector_norm(source_positions[:, None] - target_positions[None], dim=2)
+        return (source_feats[:, None] * target_feats[None, :, 0] / radius).sum()
+
 
 class Source(torch.nn.Module):
     def __init__(self, scale=1.):
         super().__init__()
-        self.scale, self.external = scale, None
+        self.scale, self.external, self.cross = scale, None, Cross()
+
     @classmethod
     def from_energy(cls, energy):
         return cls()
+
     @classmethod
     def from_features(cls, features, external_scale):
         return cls(external_scale)
+
     def set_external_sources(self, features, positions, batch):
         self.external = (features, positions, batch)
+
     def clear_external_sources(self):
         self.external = None
 
+    def _external_field(self, geometry):
+        features, positions, _ = self.external
+        radius = torch.linalg.vector_norm(geometry["node_positions"][:, None] - positions[None], dim=2)
+        return (features[None, :, 0] / radius).sum(1)
+
 
 class PolarMACE(torch.nn.Module):
+    """ML charges that change with the potential of the external charges by ``response``."""
     atomic_multipoles_max_l = 1
-    def __init__(self):
+
+    def __init__(self, response):
         super().__init__()
         self.parameter = torch.nn.Parameter(torch.tensor(1., dtype=torch.float64))
         self.coulomb_energy = Source()
         self.coulomb_energy.density_smearing_width = 1.5
         self.electric_potential_descriptor = Source()
-        self.fail = False
+        self.response, self.fail, self.calls = response, False, 0
+
     def forward(self, graph, **kwargs):
+        self.calls += 1
         if self.fail:
             raise RuntimeError("model failure")
         x = graph["positions"]
-        energy = .2*(x*x).sum()
-        source = self.coulomb_energy.external
-        if source is not None:
-            features, positions, _ = source
-            radius = torch.linalg.vector_norm(x[:,None]-positions[None,:], dim=2)
-            energy = energy + (features[:,0]/radius).sum()
+        energy = .1 * torch.linalg.vector_norm(x[0] - x[-1]) ** 3
+        source = self.coulomb_energy
+        if source.external is not None:
             assert self.electric_potential_descriptor.scale == .5
-            assert self.electric_potential_descriptor.external is not None
+            features, positions, batch = source.external
+            potential = self.electric_potential_descriptor._external_field({"node_positions": x})
+            charges = .3 + self.response * potential
+            energy = energy + .1 * potential.sum() + self.response * (potential ** 2).sum()
+            energy = energy + source.cross(source_feats=charges, source_positions=x, target_feats=features,
+                                           target_positions=positions, target_batch=batch)
         return {"energy": energy.reshape(1)}
 
 
 @pytest.fixture
-def adapter(monkeypatch):
+def embedding(monkeypatch):
     monkeypatch.setitem(sys.modules, "graph_longrange.external_source_energy",
-                         SimpleNamespace(GTOElectrostaticExternalSourceEnergy=Source))
+                        SimpleNamespace(GTOElectrostaticExternalSourceEnergy=Source))
     monkeypatch.setitem(sys.modules, "graph_longrange.external_source_features",
-                         SimpleNamespace(GTOElectrostaticExternalSourceFeatures=Source))
-    model = PolarMACE()
-    calculator = SimpleNamespace(models=[model], _atoms_to_batch=lambda atoms:
-                                  SimpleNamespace(to_dict=lambda: {}))
-    return MACEPolarEmbedding(calculator)
+                        SimpleNamespace(GTOElectrostaticExternalSourceFeatures=Source))
+
+    def build(response=.2):
+        model = PolarMACE(response)
+        return MACEPolarEmbedding(SimpleNamespace(
+            models=[model], _atoms_to_batch=lambda atoms: SimpleNamespace(to_dict=lambda: {})))
+    return build
 
 
-def test_mixed_hessian_reaction_forces_and_active_mm_mapping(adapter):
-    symbols = ["O", "H"]
-    x = np.array([[.1,.2,.3], [.9,.1,.2], [3.,1.,.4], [-2.,2.,.1]])
-    charges = np.array([.3,-.2])
-    def evaluate(coords, **kw):
-        return adapter.compute_correction(symbols, coords[:2], coords[2:], charges,
-                                            0, 1, need_forces=True, **kw)
-    e, f, h = evaluate(x, need_hessian=True)
-    fd = np.zeros_like(x)
-    step = 1e-5
+def test_one_model_evaluation_gives_the_energy_and_all_forces(embedding):
+    polar = embedding()
+    energy, forces = polar.evaluate(*ARGS)
+    assert polar.model.calls == 1
+    x = np.concatenate((ML, MM))
+    numerical = np.zeros_like(x)
     for i in range(x.size):
-        plus, minus = x.copy(), x.copy()
-        plus.flat[i] += step
-        minus.flat[i] -= step
-        fd.flat[i] = -(evaluate(plus)[0]-evaluate(minus)[0])/(2*step)
-    np.testing.assert_allclose(f, fd, atol=1e-9)
-    np.testing.assert_allclose(f.sum(0), 0, atol=1e-12)
-    assert np.any(np.abs(h[:6,6:]) > 1e-4)
-    active = evaluate(x, need_hessian=True, hessian_mm_rows=[1])[2]
-    dofs = [0,1,2,3,4,5,9,10,11]
-    np.testing.assert_allclose(active, h[np.ix_(dofs,dofs)], atol=1e-12)
-    assert e != 0
+        values = []
+        for step in (1e-5, -1e-5):
+            moved = x.copy()
+            moved.flat[i] += step
+            values.append(polar.evaluate(ARGS[0], moved[:2], moved[2:], *ARGS[3:], need_forces=False)[0])
+        numerical.flat[i] = (values[1] - values[0]) / 2e-5
+    np.testing.assert_allclose(forces, numerical, atol=1e-8)
+    polar.model.calls = 0
+    polar.hessian(*ARGS, rows=[0], mode="approx")
+    assert polar.model.calls == 2 * 3 * 2 + 1  # two ML atoms displaced, and one evaluation for the MM block
+    polar.model.calls = 0
+    polar.hessian(*ARGS, rows=[0], mode="full")
+    assert polar.model.calls == 2 * 3 * 3
+    polar.model.calls = 0
+    polar.hessian(*ARGS, rows=[0], mode="analytical")
+    assert polar.model.calls == 1
 
 
-def test_zero_charges_and_translation_reproduce_vacuum(adapter):
-    x = np.array([[.1,.2,.3], [3.,1.,.4]])
-    args = (["He"], x[:1], x[1:], [0.], 0, 1)
-    e, f, h = adapter.compute_correction(*args, need_hessian=True)
-    assert e == 0
-    np.testing.assert_array_equal(f, np.zeros((2,3)))
-    np.testing.assert_array_equal(h, np.zeros((6,6)))
-    e1, f1, _ = adapter.compute_correction(["He"],x[:1],x[1:],[.3],0,1,need_forces=True)
-    e2, f2, _ = adapter.compute_correction(["He"],x[:1]+100,x[1:]+100,[.3],0,1,need_forces=True)
-    assert e1 == pytest.approx(e2, abs=1e-12)
-    np.testing.assert_allclose(f1,f2,atol=1e-12)
+@pytest.mark.parametrize("response", [0., .2])
+def test_the_three_hessians(embedding, response):
+    polar = embedding(response)
+    full, approx, exact = (polar.hessian(*ARGS, mode=mode) for mode in ("full", "approx", "analytical"))
+    np.testing.assert_allclose(exact, full, atol=2e-7)
+    np.testing.assert_allclose(approx[:6], full[:6], atol=2e-7)  # ML-ML and ML-MM
+    same = np.kron(np.eye(3), np.ones((3, 3))) > 0
+    assert not approx[6:, 6:][~same].any()
+    if response:
+        assert np.abs(full[6:, 6:][~same]).max() > 1e-4  # the response that approx leaves out
+    else:
+        np.testing.assert_allclose(approx, full, atol=2e-7)
 
 
-def test_modules_restored_and_sources_cleared_on_success_and_failure(adapter):
-    originals = adapter.model.coulomb_energy, adapter.model.electric_potential_descriptor
-    args = (["He"],np.zeros((1,3)),np.ones((1,3)),[.3],0,1)
-    adapter.compute_correction(*args)
-    assert (adapter.model.coulomb_energy,adapter.model.electric_potential_descriptor)==originals
-    assert adapter._energy.external is adapter._features.external is None
-    adapter.model.fail = True
-    with pytest.raises(RuntimeError,match="model failure"):
-        adapter.compute_correction(*args)
-    assert (adapter.model.coulomb_energy,adapter.model.electric_potential_descriptor)==originals
-    assert adapter._energy.external is adapter._features.external is None
+@pytest.mark.parametrize("mode", ["full", "approx", "analytical"])
+def test_hessian_rows_and_frozen_atoms(embedding, mode):
+    polar = embedding()
+    whole = polar.hessian(*ARGS, mode=mode)
+    part = polar.hessian(*ARGS, rows=[2, 0], mode=mode)
+    dofs = [*range(6), 12, 13, 14, 6, 7, 8]
+    np.testing.assert_allclose(part, whole[np.ix_(dofs, dofs)], atol=1e-10)
+    np.testing.assert_array_equal(part, part.T)
+    frozen = polar.hessian(*ARGS, frozen=[0], mode=mode)
+    assert not frozen[:3].any() and not frozen[:, :3].any()
+    np.testing.assert_allclose(frozen[3:, 3:], whole[3:, 3:], atol=1e-10)
+    for rows in ([3], [0, 0], [-1]):
+        with pytest.raises(ValueError, match="rows"):
+            polar.hessian(*ARGS, rows=rows, mode=mode)
 
 
-def test_adapter_reports_the_width_of_the_model_charges(adapter):
-    assert adapter.smearing_width == 1.5
+def test_translation_and_zero_charges(embedding):
+    polar = embedding()
+    energy, forces = polar.evaluate(*ARGS)
+    moved, moved_forces = polar.evaluate(ARGS[0], ML + 100, MM + 100, *ARGS[3:])
+    assert moved == pytest.approx(energy, abs=1e-10)
+    np.testing.assert_allclose(moved_forces, forces, atol=1e-10)
+    _, zero = polar.evaluate(*ARGS[:3], [0., 0., 0.], 0, 1)
+    np.testing.assert_array_equal(zero[2:], np.zeros((3, 3)))
+    with pytest.raises(ValueError, match="matching lengths"):
+        polar.evaluate(*ARGS[:3], [.1], 0, 1)
 
 
-def test_empty_mm_region_is_exact_zero(adapter):
-    e, f, h = adapter.compute_correction(["He"],np.zeros((1,3)),[],[],0,1,need_hessian=True)
-    assert e == 0
-    np.testing.assert_array_equal(f,np.zeros((1,3)))
-    np.testing.assert_array_equal(h,np.zeros((3,3)))
+def test_modules_restored_and_sources_cleared_on_success_and_failure(embedding):
+    polar = embedding()
+    model = polar.model
+    originals = model.coulomb_energy, model.electric_potential_descriptor
+
+    def check():
+        assert (model.coulomb_energy, model.electric_potential_descriptor) == originals
+        assert polar._energy.external is polar._features.external is None
+        assert "_external_field" not in vars(polar._features)
+        assert not polar._energy.cross._forward_pre_hooks
+
+    polar.evaluate(*ARGS)
+    check()
+    for mode in ("approx", "analytical"):
+        polar.hessian(*ARGS, mode=mode)
+        check()
+    model.fail = True
+    with pytest.raises(RuntimeError, match="model failure"):
+        polar.evaluate(*ARGS)
+    check()
+    with pytest.raises(RuntimeError, match="model failure"):
+        polar.hessian(*ARGS, mode="analytical")
+    check()
+
+
+def test_the_width_of_the_model_charges(embedding):
+    assert embedding().smearing_width == 1.5

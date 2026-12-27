@@ -386,14 +386,15 @@ def _assemble_full_force(df_q, df_m):
 
 def _numerical_hessian_from_forces(
     eval_full_forces, coords_q_ang, mm_coords_ang, step_ang, force0_ev_ang=None,
-    mm_rows=None,
+    mm_rows=None, move_charges=False,
 ):
-    """Central-difference Hessian from embedding force deltas, moving the QM atoms only.
+    """Central-difference Hessian from embedding force deltas.
 
     The Hessian is returned on the ``[QM, mm_rows]`` basis (all point charges
-    when ``mm_rows`` is None). The MM-QM block comes from the point-charge rows
-    of the QM columns (the QM-MM block is its transpose); the MM-MM block is
-    left zero for the caller.
+    when ``mm_rows`` is None). With ``move_charges``, the QM atoms and the point
+    charges of the basis are displaced. Otherwise only the QM atoms are: the
+    MM-QM block comes from the point-charge rows of the QM columns (the QM-MM
+    block is its transpose), and the MM-MM block is left zero for the caller.
     """
     q0 = np.asarray(coords_q_ang, dtype=np.float64).reshape(-1, 3)
     m0 = np.asarray(mm_coords_ang, dtype=np.float64).reshape(-1, 3)
@@ -412,16 +413,18 @@ def _numerical_hessian_from_forces(
 
     hess = np.zeros((dofs.size, dofs.size), dtype=np.float64)
     nqdof = 3 * nq
-    for k in range(nqdof):
-        qp = q0.copy()
-        qm = q0.copy()
-        a, c = k // 3, k % 3
-        qp[a, c] += step
-        qm[a, c] -= step
-        f_plus = np.asarray(eval_full_forces(qp, m0), dtype=np.float64).reshape(-1)[dofs]
-        f_minus = np.asarray(eval_full_forces(qm, m0), dtype=np.float64).reshape(-1)[dofs]
+    x0 = np.vstack([q0, m0])
+    for k in range(dofs.size if move_charges else nqdof):
+        xp = x0.copy()
+        xm = x0.copy()
+        xp.flat[dofs[k]] += step
+        xm.flat[dofs[k]] -= step
+        f_plus = np.asarray(eval_full_forces(xp[:nq], xp[nq:]), dtype=np.float64).reshape(-1)[dofs]
+        f_minus = np.asarray(eval_full_forces(xm[:nq], xm[nq:]), dtype=np.float64).reshape(-1)[dofs]
         hess[:, k] = (-f_plus + f_minus) / (2.0 * step)
 
+    if move_charges:
+        return f0, 0.5 * (hess + hess.T)
     hess[:nqdof, :nqdof] = 0.5 * (hess[:nqdof, :nqdof] + hess[:nqdof, :nqdof].T)
     hess[:nqdof, nqdof:] = hess[nqdof:, :nqdof].T
     return f0, hess
@@ -465,6 +468,7 @@ def delta_embedcharge_minus_noembed(
     ncores=4,
     hessian_step=1.0e-3,
     hessian_mm_rows=None,
+    move_charges=False,
 ):
     """Return xTB point-charge embedding correction in eV / eV/Å / eV/Å² units.
 
@@ -524,18 +528,20 @@ def delta_embedcharge_minus_noembed(
             )
             return _assemble_full_force(_fq, _fm)
 
-        # Only the QM atoms move: the point-charge forces of those runs give the
-        # QM-MM block, and the MM-MM block uses the xTB charges of the QM atoms,
-        # so the cost does not grow with the number of point charges.
+        # Without move_charges only the QM atoms move: the point-charge forces of
+        # those runs give the QM-MM block, and the MM-MM block uses the xTB charges
+        # of the QM atoms, so the cost does not grow with the number of point charges.
         _f0, dh_full = _numerical_hessian_from_forces(
             eval_full_forces=_eval_full_forces,
             coords_q_ang=q_coords, mm_coords_ang=m_coords,
             step_ang=step, force0_ev_ang=df_full, mm_rows=hessian_mm_rows,
+            move_charges=move_charges,
         )
-        rows = list(range(nm)) if hessian_mm_rows is None else [int(row) for row in hessian_mm_rows]
-        blocks = _point_charge_self_hessian(q_coords, qm_charges[0], m_coords[rows], m_charges[rows])
-        for j, block in enumerate(blocks):
-            p = 3 * (nq + j)
-            dh_full[p:p + 3, p:p + 3] = block
+        if not move_charges:
+            rows = list(range(nm)) if hessian_mm_rows is None else [int(row) for row in hessian_mm_rows]
+            blocks = _point_charge_self_hessian(q_coords, qm_charges[0], m_coords[rows], m_charges[rows])
+            for j, block in enumerate(blocks):
+                p = 3 * (nq + j)
+                dh_full[p:p + 3, p:p + 3] = block
 
     return float(de_ev), df_full, dh_full

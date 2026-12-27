@@ -29,8 +29,8 @@ Options:
                                   code matches only residues with a blank
                                   insertion code. Chain-qualified forms include
                                   'A:SAM' (all matches in chain A) / 'A:SAM:123'
-                                  (one residue). Each match starts radius
-                                  expansion.  [required]
+                                  (one residue). The model is built around all
+                                  matches.  [required]
   -o, --output TEXT               Output path(s). Use .cif or .mmcif for mmCIF
                                   output. Nonempty PDB outputs get a .cif
                                   companion with original IDs for mmCIF input or
@@ -42,7 +42,7 @@ Options:
                                   the first MODEL of a PDB. For several inputs,
                                   one path writes a multi-model file, and one
                                   path per input writes separate files.
-  --selection [radius|rule]       How residues are chosen. 'radius': residues
+  --selection [rule|radius]       How residues are chosen. 'radius': residues
                                   with an atom within -r/--radius of a center
                                   atom. 'rule': residues with a heavy atom
                                   within 3.5 Å of a center heavy atom and waters
@@ -53,7 +53,8 @@ Options:
                                   and O of one residue with N, H and CA of the
                                   next) on the side in contact, and fits the
                                   model to --min-atoms and --max-atoms.
-                                  [default: radius]
+                                  [default: (rule; radius when -r, --radius-
+                                  het2het or --exclude-backbone is given)]
   --max-atoms, --max INTEGER RANGE
                                   Largest model for --selection rule (all output
                                   atoms, link H included with --add-linkh).
@@ -64,7 +65,7 @@ Options:
                                   Lys, Arg, His, other charged amino acids and
                                   ions), first-sphere polar, first-sphere
                                   chargeable; within each group the farthest
-                                  from the centers goes first.  [default: 300;
+                                  from the centers goes first.  [default: 500;
                                   x>=1]
   --min-atoms, --min INTEGER RANGE
                                   Smallest model for --selection rule. Below it,
