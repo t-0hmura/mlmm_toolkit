@@ -6,6 +6,14 @@ The format follows [Keep a Changelog](https://keepachangelog.com/).
 
 ## [Unreleased]
 
+## [0.10.2] — 2026-12-28
+
+### Fixed
+
+- `all -l` with one number (e.g. `-l -2`): the charge of the ligand was 0 in the MM topology. It is now applied; with several kinds of non-standard residues, give the charge of each (e.g. `-l 'SAM:1,GPP:-3'`).
+- `all --freeze-atoms`: the IRC froze the wrong atoms, shifted by one.
+- ff19SB (default): Lennard-Jones parameters of the alpha carbon, sulfur and thiol hydrogen were replaced by those of other force fields. Rebuild the topology to use the corrected values.
+
 ## [0.10.1] — 2026-12-27
 
 ### Fixed

@@ -193,7 +193,7 @@ The number in a TS label of the diagrams (TS1, TS2, ...) is the number of its se
 | --- | --- | --- | --- |
 | `-i, --input` | path(s) | (required) | Two or more full structures in reaction order, or one structure with `-s` or `--tsopt` (`.pdb`, `.cif`, `.mmcif`, or `.xyz` with `--ref-pdb`). Give several files after one `-i`, or repeat `-i` |
 | `-c, --center` | text | `None` | Residues the ML region is built around, normally the substrate and catalytic residues: residue names (`'SAM,GPP'`), residue IDs (`'123,124'`, `'A:123,B:456'`), or a PDB file. Omit to take the ML region from the input B-factors or `--model-pdb` |
-| `-l, --ligand-charge` | text | `None` | Charges of non-standard residues (e.g. `'SAM:1,GPP:-3'`), or their total charge as one number. Used for both the ML-region charge and the topology |
+| `-l, --ligand-charge` | text | `None` | Charges of non-standard residues (e.g. `'SAM:1,GPP:-3'`), or their total charge as one number if they are all of one kind. Used for both the ML-region charge and the topology |
 | `-q, --charge` | integer | `None` | Charge of the ML region. It is derived from the ML region; an explicit value overrides it with a warning |
 | `-m, --multiplicity` | integer | `1` | Spin multiplicity (2S+1) of the ML region |
 | `-b, --backend` | text | `uma` | Backend of the ML region (`uma`, `orb`, `mace`, `aimnet2`, `dft`) |
