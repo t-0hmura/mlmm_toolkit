@@ -70,7 +70,7 @@ mlmm irc -i ts.pdb --parm7 real.parm7 --model-pdb ml_region.pdb \
 
 1. **ML/MM の系の組み立て**: `-i` から TS の構造を、`--parm7` から Amber のトポロジーを、`--model-pdb` から {ref}`ML 領域 <ja-mlmm-options>` を読みます。`-q` と `-m` は ML 領域の電荷とスピン多重度です。
 2. **出発の方向**: TS で Hessian を計算するか `--read-hess` のファイルから読み、剛体運動を [`freq`](freq.md#固定境界での剛体モード) と同じように除いてから、`--root` 番目（デフォルト `0`）の固有ベクトルを反応モードとします。そのモードが虚振動でなければ、エラーで止まります。
-3. **EulerPC による積分**: 各分岐（順方向、次に逆方向）は TS から始まります。各ステップでは、質量加重の最急降下方向に沿って Euler 予測子で進み、続いて DWI（距離加重補間）面の上で修正 Bulirsch–Stoer 修正子をかけます。予測子の勾配は、Bofill 式で更新する現在の Hessian を使った 2 次の Taylor 展開で見積もります。分岐は、TS の近くを出た後に RMS 勾配が 1 × 10⁻³ hartree/bohr を下回ったとき、エネルギーが上がったとき、1 ステップのエネルギー変化が 1 × 10⁻⁶ hartree 以下になったとき、または `--max-cycles`（デフォルト 125）に達したときに止まります。
+3. **EulerPC による積分**: 各分岐（順方向、次に逆方向）は TS から始まります。各ステップでは、質量加重の最急降下方向に沿って Euler 予測子で進み、続いて DWI（距離加重補間）面の上で修正 Bulirsch–Stoer 修正子をかけます。予測子の勾配は、Bofill 式で更新する現在の Hessian を使った 2 次の Taylor 展開で見積もります。分岐は、TS の近くを出た後に RMS 勾配が 1 × 10⁻³ hartree/bohr を、勾配の最大成分が 3 × 10⁻³ hartree/bohr を下回ったとき、エネルギーが上がったとき、1 ステップのエネルギー変化が 1 × 10⁻⁶ hartree 以下になったとき、または `--max-cycles`（デフォルト 125）に達したときに止まります。平らな面（勾配が 2 つの閾値を下回るか、エネルギー変化が 1 × 10⁻⁶ hartree 以下）で予測子がステップ長に届かないときも止まり、`result.json` の `forward_integration_stop_reason` / `backward_integration_stop_reason` に記録します。
 4. **経路の書き出し**: 各分岐、TS を通る経路全体、端の構造を書き出します。PDB/mmCIF の入力か `--ref-pdb` があるときは、軌跡と 2 つの端点の候補を PDB にも変換します。
 
 ---
@@ -82,7 +82,7 @@ IRC が収束しなくても、端点の最適化で狙った R と P に着け�
 | 確かめること | 見る場所 |
 | --- | --- |
 | 出発点が TS か | 端末の `Transition vector is mode 0 with wavenumber … cm⁻¹.` の行の波数が負 |
-| 各分岐の止まり方 | `result.json` の `forward_integration_converged` / `backward_integration_converged`。RMS 勾配が閾値を下回ったときは `true`、エネルギーで止まったときやサイクルの上限では `false` |
+| 各分岐の止まり方 | `result.json` の `forward_integration_converged` / `backward_integration_converged`。勾配が 2 つの閾値を下回ったときは `true`、エネルギーや予測子で止まったとき、サイクルの上限では `false` |
 | 経路に沿って変わる結合 | `result.json` の `bond_changes`（`finished_first` から `finished_last` への `formed` と `broken`） |
 | どちらの端が R でどちらが P か | `forward_first.xyz` と `backward_last.xyz` を [`opt`](opt.md) で最適化し、意図した R と P と比べる。順方向 / 逆方向の別では決まらない |
 
@@ -162,7 +162,7 @@ ML/MM の計算コマンドに共通のオプションは {ref}`ML/MM の共通�
 ## 使用上の注意点
 
 * **すぐ止まる分岐**: 分岐がサイクルの上限より前に 3 フレーム以下で終わると、端末に `[irc] IRC stopped after only a few frames in …` の警告が出ます。ステップが大きすぎると EulerPC が不安定になることがあるので、ほかの設定を変える前に、小さい `--step-size`（例: `0.05`）で再試行してください。
-* **`--never-stop` はデフォルト無効**: 有効にすると、物理的な端点を過ぎてもサイクルの上限まで進みます。数値的な失敗や外部からの中断では止まります。軌跡を確かめて端点を最適化し、先の経路が役に立つときだけ `--max-cycles` を増やしてください。
+* **`--never-stop` はデフォルト無効**: 有効にすると、物理的な端点を過ぎてもサイクルの上限まで進みます。ただし、平らな面で予測子がステップ長に届かないとき、数値的な失敗、外部からの中断では止まります。軌跡を確かめて端点を最適化し、先の経路が役に立つときだけ `--max-cycles` を増やしてください。
 * **`--root` は 0 から数える**: TS 最適化が成功すると、反応モードの虚振動が 1 つ出るので、n_imag = 1 の TS では `--root 0`（ただ 1 つの負の固有値）のままにしてください。`1`、`2` などは、反応モードより固有値の小さい（より負の）疑似モードがあると分かっているときだけ使います。
 * **Cartesian 座標**: YAML の `geom.coord_type` にかかわらず、`irc` は Cartesian 座標を使います。
 * **`--read-hess` のファイル**: [`freq`](freq.md) と同じ `.npy` ファイルで、単位は Hartree/bohr²、全原子か Hessian の計算に入る原子だけの分を持ちます。同じ構造・電荷・多重度・計算設定で求めた Hessian を渡してください。`irc.hessian_init: calc`（デフォルト）が必要です。ファイルを使ったときは、`result.json["rigid_projection"]["hessian_source"]` が `"file"` になります。

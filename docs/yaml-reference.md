@@ -672,7 +672,7 @@ irc:
  displ: energy # Displacement construction method
  displ_energy: 0.001 # Energy-based displacement scaling
  displ_length: 0.1 # Length-based displacement fallback
- rms_grad_thresh: 0.001 # RMS gradient convergence threshold
+ rms_grad_thresh: 0.001 # RMS gradient convergence threshold; the largest component must be within 3x this value
  hard_rms_grad_thresh: null # Hard RMS gradient stop
  energy_thresh: 0.000001 # Energy change threshold
  energy_increase_thresh: 0.0   # Stop on any one-step rise in ordinary mode

@@ -628,7 +628,7 @@ irc:
  displ: energy # 変位構築方法
  displ_energy: 0.001 # エネルギーベースの変位スケーリング
  displ_length: 0.1 # 長さベースの変位フォールバック
- rms_grad_thresh: 0.001 # RMS 勾配の収束閾値
+ rms_grad_thresh: 0.001 # RMS 勾配の収束閾値。最大成分の閾値はこの値の 3 倍
  hard_rms_grad_thresh: null # ハード RMS 勾配停止閾値
  energy_thresh: 0.000001 # エネルギー変化閾値
  energy_increase_thresh: 0.0   # 通常のモードでは、1 ステップでもエネルギーが上がると停止

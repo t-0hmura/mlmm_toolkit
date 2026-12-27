@@ -178,7 +178,7 @@ Options:
   --irc-pos-def / --no-irc-pos-def
                                   Require pos-def Hessian at IRC convergence
                                   (blocks shoulder false-convergence).
-                                  [default: (no-irc-pos-def (rms-only
+                                  [default: (no-irc-pos-def (gradient-only
                                   criterion))]
   --func-basis TEXT               High-level method as FUNCTIONAL/BASIS;
                                   HF/BASIS is accepted.  [default:

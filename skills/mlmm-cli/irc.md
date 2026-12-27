@@ -39,7 +39,7 @@ not know which end is the reactant or the product. Judge it in three steps:
    wavenumber.
 2. Each requested direction records its frame count (`n_frames_forward`,
    `n_frames_backward`) and `*_integration_stop_reason`.
-   `*_integration_converged` describes whether the RMS-gradient stationarity
+   `*_integration_converged` describes whether the gradient stationarity
    criterion fired, so `--never-stop` leaves it false. This field and
    `*_downhill_departure_valid` are diagnostics only. After a max-cycle or
    predictor-step stop, optimize the endpoints
