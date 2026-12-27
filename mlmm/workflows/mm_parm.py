@@ -51,6 +51,33 @@ HINT_MESSAGE = (
     "  - Hydrogens are present on the ligand (--add-h adds them to a ligand only when PDBFixer can download its CCD definition and the atom names match).\n"
 )
 
+# The files loaded after leaprc.protein.ff19SB redefine the Lennard-Jones
+# parameters of these four atom types (XC is the alpha carbon). ff19SB values
+# are loaded last; LEaP skips a type without a MASS line.
+FF19SB_LJ_FRCMOD_NAME = "ff19SB_lj.frcmod"
+FF19SB_LJ_FRCMOD = """Lennard-Jones parameters of ff19SB (parm19.dat and frcmod.ff19SB)
+MASS
+XC 12.01         0.360
+S  32.06         2.900
+SH 32.06         2.900
+HS 1.008         0.135
+
+BOND
+
+ANGLE
+
+DIHE
+
+IMPROPER
+
+NONB
+  XC          1.9080  0.1094
+  S           1.9825  0.2824
+  SH          1.9825  0.2824
+  HS          0.6112  0.0124
+
+"""
+
 # ff19SB/OPC3 + nucleic/lipid/GLYCAM + GAFF2
 LEAPRC_LINES = [
     "source leaprc.protein.ff19SB",
@@ -63,6 +90,7 @@ LEAPRC_LINES = [
     "source leaprc.water.opc3",
     "source leaprc.gaff2",
     "loadamberparams frcmod.ionslm_126_opc3",
+    f"loadamberparams {FF19SB_LJ_FRCMOD_NAME}",
 ]
 
 # AmberTools leaprc set for ff14SB/TIP3P
@@ -888,6 +916,7 @@ def ambertools_route(
     *,
     pdb_output: Optional[Path] = None,
     charge_method: str = DEFAULT_CHARGE_METHOD,
+    total_charge_shares: Optional[Dict[str, Optional[int]]] = None,
 ) -> Tuple[Path, Path]:
     """
     AmberTools route:
@@ -903,6 +932,8 @@ def ambertools_route(
         complex.pdb; publish the requested files as one generation.
     """
     leaprc_lines = LEAPRC_LINES if ff_set == "ff19SB" else LEAPRC_LINES_OLD
+    if ff_set == "ff19SB":
+        (tmpdir / FF19SB_LJ_FRCMOD_NAME).write_text(FF19SB_LJ_FRCMOD, encoding="ascii")
 
     # PDB as-is, optional TER insertion
     fixed_pdb = copy_pdb_no_fix(pdb, tmpdir)
@@ -954,6 +985,30 @@ def ambertools_route(
     need_params: Set[str] = parse_tleap_unknown_residues(log1)
     if rc1 != 0 and not need_params:
         raise RuntimeError(f"tleap pass 1 exited with code {rc1}; see {log1.name}.")
+
+    # ``total_charge_shares`` holds the charge per residue name behind a
+    # --ligand-charge given as one number (None: the number does not fix it).
+    # Only the residues tleap does not know need it; build again as if the
+    # charges had been given by name.
+    shares = {
+        rn.upper(): total_charge_shares[rn.upper()]
+        for rn in need_params
+        if rn.upper() in (total_charge_shares or {})
+    }
+    if shares:
+        if None in shares.values():
+            names = sorted(total_charge_shares)
+            raise RuntimeError(
+                "--ligand-charge as one number does not give the charge of each "
+                f"residue ({', '.join(names)}). Give it by residue name, e.g. "
+                f"-l '{','.join(f'{name}:<charge>' for name in names)}'."
+            )
+        _invalidate_tleap_complex_outputs(tmpdir)
+        return ambertools_route(
+            pdb, out_prefix, {**ligand_charge, **shares}, ligand_mult, keep_temp,
+            tmpdir, ff_set, add_ter, auto_disulfide,
+            pdb_output=pdb_output, charge_method=charge_method,
+        )
 
     # Parameterize unknown residues
     lig_defs: List[Tuple[str, Path, Path]] = []
@@ -1100,6 +1155,7 @@ class Args:
     ff_set: str  # "ff19SB" or "ff14SB"
     out_prefix_given: bool  # whether user explicitly provided --out-prefix
     charge_method: str = DEFAULT_CHARGE_METHOD  # "abcg2" or "bcc" (antechamber -c)
+    total_charge_shares: Optional[Dict[str, Optional[int]]] = None  # see ambertools_route
 
 
 def run_pipeline(args: Args) -> None:
@@ -1190,6 +1246,7 @@ def run_pipeline(args: Args) -> None:
                 auto_disulfide=args.auto_disulfide,
                 pdb_output=final_pdb_out,
                 charge_method=args.charge_method,
+                total_charge_shares=args.total_charge_shares,
             )
         except Exception as e:
             # Fallback export of H-added PDB on failure

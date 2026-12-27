@@ -11,7 +11,7 @@ from copy import deepcopy
 from dataclasses import dataclass, replace
 from pathlib import Path
 from types import MappingProxyType
-from typing import List, Sequence, Optional, Tuple, Dict, Any
+from typing import List, Sequence, Optional, Set, Tuple, Dict, Any
 import shutil
 import tempfile
 
@@ -1167,6 +1167,46 @@ def _mm_charge_mapping(expr: Optional[str]) -> Dict[str, int]:
         raise click.ClickException(f"[all] Invalid --ligand-charge mapping for mm_parm: {exc}")
 
 
+def _mm_total_charge_shares(
+    ligand_charge: Optional[str],
+    extract_summary: Optional[Mapping[str, Any]],
+    ml_region_pdb: Path,
+    modified_residue: str = "",
+) -> Dict[str, Optional[int]]:
+    """Charge per residue name behind a ``--ligand-charge`` given as one number.
+
+    The number is the total of the non-standard residues of the ML region.
+    ``None`` marks residues whose own charge it does not fix.
+    """
+    try:
+        total = float(ligand_charge)
+    except (TypeError, ValueError):
+        return {}
+    if total == 0.0:
+        return {}
+    summary = extract_summary
+    if summary is None:
+        structure = load_structure(str(ml_region_pdb), "ml_region")
+        summary = compute_charge_summary(
+            structure,
+            {residue.get_full_id() for residue in structure.get_residues()},
+            set(),
+            total,
+            amino_acids=amino_acids_with_modified_residues(modified_residue),
+        )
+    charges: Dict[str, Set[float]] = {}
+    for label, charge in (summary.get("unknown_residue_charges") or {}).items():
+        # The label is the residue name, or "A:301 GPP" when copies differ.
+        name = label.split()[min(1, len(label.split()) - 1)].upper()
+        charges.setdefault(name, set()).add(float(charge))
+    shares = {name: values for name, values in charges.items() if values != {0.0}}
+    if len(shares) == 1:
+        ((name, values),) = shares.items()
+        if len(values) == 1 and next(iter(values)).is_integer():
+            return {name: int(next(iter(values)))}
+    return dict.fromkeys(shares)
+
+
 def _mm_mult_mapping(expr: Optional[str]) -> Dict[str, int]:
     """Return a ligand-multiplicity mapping for mm_parm when ``expr`` uses RES=M or RES:M syntax."""
     if not expr:
@@ -1187,6 +1227,7 @@ def _build_mm_parm7(
     keep_temp: bool,
     auto_disulfide: bool = True,
     name: Optional[str] = None,
+    total_charge_shares: Optional[Dict[str, Optional[int]]] = None,
 ) -> Tuple[Path, Path]:
     """Run mm_parm on ``pdb`` and return (parm7, rst7), named ``<name or pdb stem>``."""
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -1204,6 +1245,7 @@ def _build_mm_parm7(
         ph=7.0,
         ff_set=str(ff_set),
         out_prefix_given=True,
+        total_charge_shares=total_charge_shares,
     )
     try:
         _mm_run(args)
@@ -6744,6 +6786,14 @@ def cli(
             auto_disulfide=mm_auto_disulfide,
             # Public name follows the user's input, not the element-repair copy.
             name=_original_input_paths[0].stem,
+            total_charge_shares=_mm_total_charge_shares(
+                ligand_charge,
+                ex_res.get("charge_summary")
+                if not skip_extract and model_pdb_override is None
+                else None,
+                ml_region_pdb,
+                modified_residue or "",
+            ),
         )
         _echo_detail(f"[all] mm_parm outputs → parm7: {real_parm7_path.name}, rst7: {real_rst7_path.name}")
 
