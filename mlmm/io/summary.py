@@ -1467,6 +1467,13 @@ def write_summary_log(dest: Path, payload: Dict[str, Any]) -> None:
                     lines.append(f"      WARNING      : {warning[0]}")
                     lines.extend(f"      {line}" for line in warning[1:])
             lines.extend(_format_thermo_symmetry(seg.get("thermo_symmetry")))
+            counts = seg.get("endpoint_imaginary_modes")
+            if counts:
+                values = ", ".join(
+                    f"{role}={count if count is not None else 'unavailable'}"
+                    for role, count in counts.items()
+                )
+                lines.append(f"    Endpoint imaginary modes: {values}")
             if seg.get("irc_plot"):
                 lines.append(
                     f"    IRC plot         : {_shorten_path(seg.get('irc_plot'), root_out_path)}"

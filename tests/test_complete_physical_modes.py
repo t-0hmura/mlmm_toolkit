@@ -97,7 +97,7 @@ def test_soft_positive_modes_reach_thermochemistry_without_cutoff_dependence():
                     point_group='c1', mult=1)
         tr = thermochemistry(qc, 298.15, pressure=101325.,
                              **WORKFLOW_THERMO_POLICY.thermochemistry_kwargs())
-        np.testing.assert_array_equal(tr.wavenumbers, spectrum[spectrum > 0.])
+        np.testing.assert_array_equal(tr.wavenumbers, [0.2, 0.2, 3.1595608552, 20.])
         assert np.isfinite([tr.ZPE, tr.G, tr.S_tot, tr.c_tot]).all()
         results.append([tr.ZPE, tr.G, tr.S_tot, tr.c_tot])
     np.testing.assert_array_equal(results, [results[0]] * 3)

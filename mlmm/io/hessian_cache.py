@@ -442,6 +442,9 @@ def _identity_without_coords(identity: Mapping) -> Dict[str, Any]:
         system = dict(system)
         system.pop("cart_coords_bohr", None)
         canon["system"] = system
+    # Derivative construction does not affect a quasi-Newton starting seed.
+    if canon.get("artifact", {}).get("source") == "irc_endpoint_quasi_newton":
+        canon.get("evaluator", {}).get("potential", {}).pop("hessian_calc_mode", None)
     return canon
 
 

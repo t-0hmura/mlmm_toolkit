@@ -311,6 +311,7 @@ class _DriverGeom:
     def __init__(self, n: int, freeze):
         self.atoms = tuple("X" for _ in range(n))
         self.freeze_atoms = list(freeze)
+        self.cart_coords = np.zeros(3 * n)
         self.calculator = None
 
     def set_calculator(self, calc):

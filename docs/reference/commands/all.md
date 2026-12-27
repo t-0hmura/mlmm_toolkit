@@ -114,8 +114,9 @@ Options:
   --auto-mm-keep-temp             Keep the mm_parm temporary working directory
                                   (for debugging).
   --auto-mm-ligand-mult TEXT      Spin multiplicity mapping forwarded to mm_parm
-                                  (e.g., 'GPP:2,SAM:1'). If omitted, mm_parm
-                                  defaults to 1 for all ligands.  [default: (1)]
+                                  (e.g., 'GPP:1,SAM:1'). Automatic ligand
+                                  charges require multiplicity 1.  [default:
+                                  (1)]
   --auto-mm-disulfide / --no-auto-mm-disulfide
                                   Forwarded to mm_parm: detect disulfides from
                                   SG-SG geometry across CYS/CYX and bond them

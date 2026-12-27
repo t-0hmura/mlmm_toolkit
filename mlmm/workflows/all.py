@@ -1668,6 +1668,9 @@ def _read_irc_outcome(irc_dir: Path) -> Dict[str, Any]:
             if key in data:
                 outcome[key] = data[key]
         outcome[f"n_frames_{direction}"] = data.get(f"n_frames_{direction}")
+    for key in ("energy_first_hartree", "energy_last_hartree"):
+        if key in data:
+            outcome[key] = data[key]
     files = data.get("files") if isinstance(data.get("files"), dict) else {}
     outcome["traj"] = files.get("finished_irc")
     return outcome
@@ -3151,6 +3154,8 @@ def _irc_and_match(seg_idx: int,
     trajectory_destination = irc_dir / "finished_irc_trj.xyz"
     plot_destination = irc_dir / "irc_plot.png"
     pdb_destination = irc_dir / "finished_irc.pdb"
+    result_manifest = InvocationManifest()
+    result_manifest.declare("irc.result", [irc_dir / "result.json"])
     manifest.declare(trajectory_key, [trajectory_destination])
     manifest.declare(plot_key, [plot_destination])
     manifest.declare(pdb_key, [pdb_destination])
@@ -3214,38 +3219,45 @@ def _irc_and_match(seg_idx: int,
     if not np.isfinite(c_first).all() or not np.isfinite(c_last).all():
         raise click.ClickException("IRC endpoint candidates contain nonfinite coordinates.")
 
-    # Create geometries from IRC endpoints
-    _irc_calc_kwargs = _stage_calc_kwargs(
-        resolved_calc_template,
-        input_pdb=ref_pdb_for_seg,
-        real_parm7=real_parm7,
-        model_pdb=model_pdb,
-        charge=q_int,
-        spin=spin,
-        use_bfactor_layers=detect_layer,
-    )
-    # One heavy ML/MM core serves this segment's IRC endpoints; the parent owns
-    # its release at the phase
-    # boundary via the returned lease.
-    calc = _mlmm_calc(**_irc_calc_kwargs)
-    lease = CalculatorLease(calc)
-    if session is not None:
-        session.resources.add(lease.release)
+    g_left = _path_search._new_geom_from_coords(
+        elems, c_first / BOHR2ANG, coord_type="cart", freeze_atoms=[])
+    g_right = _path_search._new_geom_from_coords(
+        elems, c_last / BOHR2ANG, coord_type="cart", freeze_atoms=[])
+    irc_outcome = _read_irc_outcome(irc_dir)
+    current_result = result_manifest.claim_optional("irc.result") is not None
+    first_energy = _finite_float(irc_outcome.pop("energy_first_hartree", None))
+    last_energy = _finite_float(irc_outcome.pop("energy_last_hartree", None))
+    ts_energy = _finite_float(getattr(g_ts, "_tsopt_result", {}).get("energy_hartree"))
+    lease = None
     try:
-
-        g_left = _path_search._new_geom_from_coords(
-            elems, c_first / BOHR2ANG, coord_type="cart", freeze_atoms=[])
-        g_right = _path_search._new_geom_from_coords(
-            elems, c_last / BOHR2ANG, coord_type="cart", freeze_atoms=[])
-        if g_ts.calculator is None:
+        if (
+            ts_scf_checkpoint is not None or not current_result
+            or any(energy is None for energy in (first_energy, last_energy, ts_energy))
+        ):
+            _irc_calc_kwargs = _stage_calc_kwargs(
+                resolved_calc_template,
+                input_pdb=ref_pdb_for_seg,
+                real_parm7=real_parm7,
+                model_pdb=model_pdb,
+                charge=q_int,
+                spin=spin,
+                use_bfactor_layers=detect_layer,
+            )
+            calc = _mlmm_calc(**_irc_calc_kwargs)
+            lease = CalculatorLease(calc)
+            if session is not None:
+                session.resources.add(lease.release)
             lease.attach(g_ts)
-        if ts_scf_checkpoint is not None:
-            calc.load_scf_checkpoint(ts_scf_checkpoint, g_ts)
-        _ = float(g_ts.energy)
-        lease.attach(g_left)
-        lease.attach(g_right)
-        _ = float(g_left.energy)
-        _ = float(g_right.energy)
+            lease.attach(g_left)
+            lease.attach(g_right)
+            if ts_scf_checkpoint is not None:
+                calc.load_scf_checkpoint(ts_scf_checkpoint, g_ts)
+            for geom in (g_ts, g_left, g_right):
+                _ = float(geom.energy)
+        else:
+            g_left.energy = first_energy
+            g_right.energy = last_energy
+            g_ts.energy = ts_energy
 
         left_tag = "forward"
         right_tag = "backward"
@@ -3304,11 +3316,12 @@ def _irc_and_match(seg_idx: int,
             # The child's per-direction propagation result. Raw endpoint
             # stationarity is diagnostic; finite retained candidates proceed to
             # endpoint optimization regardless of the recorded stop reason.
-            "irc_outcome": _read_irc_outcome(irc_dir),
+            "irc_outcome": irc_outcome,
             "scf_checkpoint": ts_scf_checkpoint,
         }
     except BaseException:
-        lease.release()
+        if lease is not None:
+            lease.release()
         raise
 
 
@@ -3659,41 +3672,26 @@ def _run_tsopt_on_hei(hei_pdb: Path,
         g_ts._tsopt_continuation = tsopt_continuation
         g_ts._tsopt_topology_pdb = Path(topology_pdb)
 
-        # Ensure calculator to have energy on g_ts
-        _ts_calc_kwargs = _stage_calc_kwargs(
-            resolved_calc_template,
-            input_pdb=topology_pdb,
-            real_parm7=real_parm7,
-            model_pdb=model_pdb,
-            charge=charge,
-            spin=spin,
-            use_bfactor_layers=detect_layer,
-        )
-        calc = _mlmm_calc(**_ts_calc_kwargs)
-        g_ts.set_calculator(calc)
-        _ = float(g_ts.energy)
-
-        # release this probe core before returning.  The caller's next
-        # phase builds its own leased core and attaches ``g_ts`` to it
-        # (``_irc_and_match`` -> ``if g_ts.calculator is None: lease.attach``);
-        # leaving this one attached both defeats that lease and keeps two heavy
-        # ML/MM cores resident across the TSOPT->IRC handoff.  Detach by direct
-        # assignment, not ``set_calculator(None)``, which would ``clear`` the
-        # energy just computed.  Mirrors ``CalculatorLease.release``.
-        g_ts.calculator = None
-        _close = getattr(calc, "close", None)
-        if callable(_close):
+        energy = _finite_float(tsopt_result.get("energy_hartree"))
+        if energy is not None:
+            g_ts.energy = energy
+        elif not tsopt_continuation.get("continue_irc"):
+            # A stopped TS still needs an energy for its diagnostic trajectory.
+            calc_kwargs = _stage_calc_kwargs(
+                resolved_calc_template,
+                input_pdb=topology_pdb,
+                real_parm7=real_parm7,
+                model_pdb=model_pdb,
+                charge=charge,
+                spin=spin,
+                use_bfactor_layers=detect_layer,
+            )
+            lease = CalculatorLease(_mlmm_calc(**calc_kwargs))
             try:
-                _close()
-            except Exception as exc:  # pragma: no cover - defensive
-                logger.debug("TS probe calculator close failed: %s", exc)
-        del calc
-        gc.collect()
-        try:
-            if torch.cuda.is_available():
-                torch.cuda.empty_cache()
-        except Exception as exc:  # pragma: no cover - defensive
-            logger.debug("CUDA cache release unavailable: %s", exc)
+                lease.attach(g_ts)
+                _ = float(g_ts.energy)
+            finally:
+                lease.release()
 
         return ts_pdb, final_xyz if final_xyz.exists() else None, g_ts
     finally:
@@ -4252,8 +4250,8 @@ def _run_opt_for_state(
         endpoint_converged = _read_opt_endpoint_converged(opt_dir)
         if endpoint_converged is None:
             raise click.ClickException(f"[endpoint-opt] No valid terminal opt result under {opt_dir}")
+        endpoint_payload = json.loads(result_path.read_text(encoding="utf-8"))
         if outcome is not None:
-            endpoint_payload = json.loads(result_path.read_text(encoding="utf-8"))
             outcome.update(
                 {
                     "optimization_status": endpoint_payload.get("optimization_status"),
@@ -4272,6 +4270,10 @@ def _run_opt_for_state(
         g_opt = geom_loader(final_geom_path, coord_type="cart")
         if not np.isfinite(g_opt.cart_coords).all():
             raise click.ClickException(f"[endpoint-opt] Nonfinite final coordinates under {opt_dir}")
+        endpoint_energy = _finite_float(endpoint_payload.get("energy_hartree"))
+        if endpoint_energy is not None:
+            g_opt.energy = endpoint_energy
+            return g_opt, final_geom_path, endpoint_converged
         calc_input_pdb = final_pdb if final_pdb.exists() else pdb_path
         _opt_calc_kwargs = _stage_calc_kwargs(
             resolved_calc_template,
@@ -4744,8 +4746,8 @@ def _configure_all_help_visibility(command: click.Command) -> None:
     "mm_ligand_mult",
     type=str,
     default=None, show_default="1",
-    help=("Spin multiplicity mapping forwarded to mm_parm (e.g., 'GPP:2,SAM:1'). "
-          "If omitted, mm_parm defaults to 1 for all ligands.")
+    help=("Spin multiplicity mapping forwarded to mm_parm (e.g., 'GPP:1,SAM:1'). "
+          "Automatic ligand charges require multiplicity 1.")
 )
 @click.option("--auto-mm-disulfide/--no-auto-mm-disulfide", "mm_auto_disulfide",
               default=True, show_default=True,
@@ -7365,9 +7367,7 @@ def cli(
         if ts_only:
             eL = float(gL.energy)
             eR_raw = float(gR.energy)
-            # The higher-energy IRC endpoint is presented as the reactant (left
-            # wins a tie). This is an energy-order convention, not an established
-            # chemical direction; see docs/all.md.
+            # Set provisional roles for endpoint optimization and diagnostics.
             flipped = eL < eR_raw
             g_react_irc, g_prod_irc = (gR, gL) if flipped else (gL, gR)
             endpoint_assignment = {
@@ -7416,6 +7416,9 @@ def cli(
                     key=f"post.{seg_idx:02d}.scf_checkpoint.{role}",
                 )
             scf_checkpoints["TS"] = Path(working_scf_checkpoint)
+
+        if calculator_lease is not None and working_scf_checkpoint is None:
+            calculator_lease.release()
 
         endpoint_opt_dir = seg_dir / "endpoint_opt"
         ensure_dir(endpoint_opt_dir)
@@ -7496,6 +7499,36 @@ def cli(
         _echo(format_elapsed("[time] Elapsed Time for Endpoint Opt", endpoint_opt_start), detail=True)
         g_react, react_conv, react_outcome = optimized["reactant"]
         g_prod, prod_conv, prod_outcome = optimized["product"]
+
+        if ts_only and react_conv is True and prod_conv is True:
+            eL, eR = (float(g_react.energy), float(g_prod.energy))
+            if flipped:
+                eL, eR = eR, eL
+            optimized_flipped = eL < eR
+            if flipped != optimized_flipped:
+                g_react, g_prod = g_prod, g_react
+                react_outcome, prod_outcome = prod_outcome, react_outcome
+                role_outputs = [
+                    (x_react_irc, x_prod_irc),
+                    (p_react_irc, p_prod_irc),
+                    (struct_dir / "reactant_irc_trj.xyz", struct_dir / "product_irc_trj.xyz"),
+                ]
+                if dump:
+                    role_outputs.append((endpoint_opt_dir / "R", endpoint_opt_dir / "P"))
+                with tempfile.TemporaryDirectory(dir=struct_dir) as swap_dir:
+                    for reactant_path, product_path in role_outputs:
+                        if reactant_path.exists() and product_path.exists():
+                            temporary = Path(swap_dir) / reactant_path.name
+                            reactant_path.rename(temporary)
+                            product_path.rename(reactant_path)
+                            temporary.rename(product_path)
+            flipped = optimized_flipped
+            endpoint_assignment.update(
+                left_role="product" if flipped else "reactant",
+                right_role="reactant" if flipped else "product",
+                left_energy_hartree=eL,
+                right_energy_hartree=eR,
+            )
         post.update(
             react_conv=react_conv,
             prod_conv=prod_conv,
@@ -7642,6 +7675,7 @@ def cli(
 
         # Thermochemistry (ML/MM frequencies) and Gibbs diagram
         thermo_payloads: Dict[str, Dict[str, Any]] = {}
+        endpoint_imaginary_modes: Dict[str, Optional[int]] = {}
         GR = GT = GP = None
         eR_dft = eT_dft = eP_dft = None
         eR_dft_mlmm = eT_dft_mlmm = eP_dft_mlmm = None
@@ -7689,6 +7723,24 @@ def cli(
                 topology_pdb=getattr(gT, "_tsopt_topology_pdb", None),
             )
             thermo_payloads = {"R": tR, "TS": tT, "P": tP}
+            counts = {
+                role: payload.get("num_imag_freq") if isinstance(payload, dict) else None
+                for role, payload in (("R", tR), ("P", tP))
+            }
+            if any(type(count) is int for count in counts.values()):
+                endpoint_imaginary_modes = {
+                    role: count if type(count) is int else None
+                    for role, count in counts.items()
+                }
+                if not ts_only:
+                    record["endpoint_imaginary_modes"] = endpoint_imaginary_modes
+                for role, count in endpoint_imaginary_modes.items():
+                    if count is not None and count > 0:
+                        _echo(
+                            f"[thermo] WARNING: {stage_label} endpoint {role} has "
+                            f"{count} imaginary modes.",
+                            err=True,
+                        )
             GR = _thermo_gibbs_ha(tR)
             GT = _thermo_gibbs_ha(tT)
             GP = _thermo_gibbs_ha(tP)
@@ -8010,6 +8062,7 @@ def cli(
             e_prod=e_prod,
             bond_summary=bond_summary,
             diagrams=(mlip_diag, g_mlip_diag, dft_diag, g_dft_mlip_diag),
+            endpoint_imaginary_modes=endpoint_imaginary_modes,
             thermo_payloads=thermo_payloads,
             G=(GR, GT, GP),
             dft_energies=(eR_dft, eT_dft, eP_dft),
@@ -8425,6 +8478,8 @@ def cli(
         _thermo_symmetry = build_thermo_symmetry_provenance(thermo_payloads)
         if _thermo_symmetry:
             segment_log["thermo_symmetry"] = _thermo_symmetry
+        if post["endpoint_imaginary_modes"]:
+            segment_log["endpoint_imaginary_modes"] = post["endpoint_imaginary_modes"]
         _structs = {"R": pR, "TS": pT, "P": pP}
         segment_log["mlip"] = build_energy_level_dict(
             labels=["R", "TS", "P"],
@@ -8600,7 +8655,7 @@ def cli(
             summary, mirrors=(tsroot / "summary.json",), finalize=True
         )
 
-        _echo_section("====== [all] TSOPT-only pipeline successfully finished ======")
+        _echo_section("====== [all] TSOPT-only pipeline finished ======")
         citation_post_segments = [segment_log]
         _emit_final_summary(
             out_dir,

@@ -28,3 +28,12 @@ def _reset_allow_charge_mult_mismatch():
 
     set_allow_charge_mult_mismatch(False)
     yield
+
+
+@pytest.fixture(autouse=True)
+def _reset_convert_files():
+    """Reset the process-global ``--convert-files`` toggle, which CLI tests switch off."""
+    from mlmm.core.utils import set_convert_file_enabled
+    set_convert_file_enabled(True)
+    yield
+    set_convert_file_enabled(True)

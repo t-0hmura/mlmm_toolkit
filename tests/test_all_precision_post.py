@@ -186,7 +186,7 @@ def test_tsopt_only_post_stages_follow_precision_post(tmp_path, monkeypatch, pre
         assert resolved == expected
         assert ("--precision" in child_args) is (precision_post is not None)
     # TS probe, IRC endpoint calculator, and the two endpoint probes.
-    assert [cfg["uma_precision"] for cfg in calculators] == [expected] * 4
+    assert [cfg["uma_precision"] for cfg in calculators] == [expected] * 3
 
 
 @pytest.mark.parametrize("precision_post", [None, "fp64"], ids=["post-unset", "post-fp64"])
@@ -203,7 +203,7 @@ def test_mep_post_stages_follow_precision_post(tmp_path, monkeypatch, precision_
     for _name, child_args, resolved in post_calls:
         assert resolved == expected
         assert ("--precision" in child_args) is (precision_post is not None)
-    assert [cfg["uma_precision"] for cfg in calculators] == [expected] * 4
+    assert [cfg["uma_precision"] for cfg in calculators] == [expected] * 3
 
 
 def test_summary_records_post_precision(tmp_path):
