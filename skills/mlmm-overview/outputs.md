@@ -19,7 +19,7 @@ result_all/
 ├─ layered/                      # Full structures with the layers in the B-factors
 ├─ segments/
 │  └─ seg_NN/                    # One step
-│     ├─ reactant.*, ts.*, product.*   # Optimized R, TS, and P (--tsopt)
+│     ├─ seg_NN_reactant.*, seg_NN_ts.*, seg_NN_product.*   # Optimized R, TS, and P (--tsopt)
 │     ├─ structures/             # XYZ and PDB of R, TS, P, and the raw IRC ends
 │     ├─ energy_diagram_*.png    # R → TS → P diagrams of this step
 │     ├─ ts/                     # TS optimization; vib/imag_*_trj.xyz shows each imaginary mode
@@ -83,7 +83,7 @@ Files and diagrams:
 
 ```text
 segments/seg_NN/
-├─ reactant.*, ts.*, product.*   # Endpoint-optimized R and P and the optimized TS; read these
+├─ seg_NN_reactant.*, seg_NN_ts.*, seg_NN_product.*   # Endpoint-optimized R and P and the optimized TS; read these
 └─ structures/
    ├─ reactant.{xyz,pdb}         # Same optimized R
    ├─ ts.{xyz,pdb}               # Same optimized TS
@@ -98,7 +98,7 @@ Read from `segments/seg_NN/` downstream. Use `structures/reactant_irc.*` and `pr
 
 In Endpoint and Scan-list modes the IRC ends are named R and P by matching them to the ends of the MEP segment, by bond topology first and RMSD second; `endpoint_assignment.method` records which one decided.
 
-In TS-only mode there is no MEP, so the higher-energy IRC end is named the reactant and the other the product, with the left end as the reactant on a tie. The names, the file names, `barrier_kcal`, and `delta_kcal` follow this energy order, not a known chemical direction. `endpoint_assignment.policy` is `higher_energy_endpoint_as_reactant` and `chemical_direction_known` is false. Inspect the structures to identify the chemical states; the barrier from P is `barrier_kcal − delta_kcal`.
+In TS-only mode there is no MEP, so the endpoint with the higher energy after optimization is named the reactant and the other the product, with the left end as the reactant on a tie. The names, the file names, `barrier_kcal`, and `delta_kcal` follow this energy order, not a known chemical direction. `endpoint_assignment.policy` is `higher_energy_endpoint_as_reactant` and `chemical_direction_known` is false. Inspect the structures to identify the chemical states; the barrier from P is `barrier_kcal − delta_kcal`.
 
 ## Reading keys in Python
 

@@ -98,7 +98,7 @@ n_imag が 1 でないときや、IRC の端点が狙いと違うときは、[�
 * **IRC に進む条件**: `all` が IRC に進むのは、TS 最適化が収束し、最後の Hessian の計算が終わり、n_imag が 1 以上のときだけです。n_imag が 2 以上のときの IRC は、虚振動の 1 つに沿った診断用の計算で、構造が一次の鞍点になるわけではありません。
 * **余分な虚振動**: `--flatten` は、余分な虚振動のモードに沿って構造をずらして最適化し直すことを、最大 50 回くり返します。{ref}`--flatten を使うとき <ja-flatten-precedence-caveat>` を参照してください。
 * **Hessian の計算法**: デフォルトの `--hessian-calc-mode FiniteDifference` のまま使ってください。`--hessian-calc-mode Analytical` は、自分の系の代表的な構造でデフォルトと速度・メモリ・結果を比べてから指定します。
-* **R と P の名付け**: MEP が無いと反応の向きが分からないため、TS-only モードはエネルギーが高いほうの IRC 端点を R、低いほうを P と呼び、この決まりを `summary.json` の `endpoint_assignment` に記録します。この名前は化学的な反応の向きではありません。P からの障壁は `barrier_kcal − delta_kcal` です。
+* **R と P の名付け**: MEP が無いと反応の向きが分からないため、TS-only モードは最適化した後のエネルギーが高いほうの端点を R、低いほうを P と呼び、この決まりを `summary.json` の `endpoint_assignment` に記録します。この名前は化学的な反応の向きではありません。P からの障壁は `barrier_kcal − delta_kcal` です。
 * **`tsopt` と `freq` を単独で使うとき**: `--opt-mode rsirfo`/`trim`、`--no-microiter`、`--hessian-cutoff` などの TS 最適化のオプションを変えるときは、この実行の `--parm7` と `--model-pdb` を渡して [`tsopt`](tsopt.md) を単独で実行してください。final geometry は `final_geometry.{xyz,pdb}` に、虚振動のアニメーションは `vib/` に出ます。その構造の全振動数と熱化学は、`final_geometry.pdb` に同じ `--parm7`・`--model-pdb`・`-q`・`-m` を付けて [`freq`](freq.md) を実行すると得られます。`all` の全オプションは `mlmm all --help-advanced` で確認できます。
 
 ## 次のステップ

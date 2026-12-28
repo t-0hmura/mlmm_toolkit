@@ -213,7 +213,7 @@ With electrostatic embedding, the input MM point charges also receive forces fro
 
 Without `--embedcharge`, electrostatic interactions between the ML and MM regions are treated only by the MM force field, and polarization of the ML region by MM point charges is not included in the high-level calculation ([ML/MM Calculator](mlmm-calc.md)).
 
-The embedding-correction Hessian is computed by central differences of the forces and added to the MLIP Hessian.
+The Hessian of the xTB correction is computed by central differences of the forces and added to the MLIP Hessian. MACE-POLAR includes the embedding in its own Hessian, by central differences or, with `--hessian-calc-mode Analytical`, analytically. `--embedcharge-hessian` sets which atoms the differences move: `approx` (default) only the ML atoms and link hydrogens, `full` also the MM charges.
 
 For MACE-POLAR, both ML and MM forces are energy derivatives, and link-H forces are projected onto the real atoms. Native embedding requires `mace-torch[polar]>=0.3.17` and `graph-longrange>=0.4.4`. Install them in the existing {ref}`MACE environment <mace-polar-embedding-install>`.
 
@@ -390,9 +390,10 @@ ML-region energy, forces, and Hessian in the correct units.
   analytical Hessian, or `FiniteDifference` with several workers.
 - For MLIPs other than MACE-POLAR, `--embedcharge` runs xTB with and without the MM point charges at every
   energy, force, and Hessian evaluation; keep the ML region to about 200–300
-  atoms and benchmark the actual system first. The Hessian of the xTB
+  atoms and benchmark the actual system first. By default, the Hessian of the xTB
   correction displaces only the ML atoms and link hydrogens, so the number of
-  xTB runs does not grow with the number of MM atoms.
+  xTB runs does not grow with the number of MM atoms; with
+  `--embedcharge-hessian full` it does.
 - On GeForce GPUs (RTX 3090, 4080, 5080 and similar), double precision runs far
   slower than single precision, so `--precision fp64`, `--precision-post fp64`,
   and the fp64 default of ORB and MACE can make finite-difference Hessians tens

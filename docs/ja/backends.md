@@ -147,7 +147,7 @@ UMA と ORB のモデルは、`--compile` か `calc.compile_model: true` を指�
 
 `--embedcharge`を付けない場合、ML領域とMM領域の静電相互作用はMM力場のみで扱われ、MM点電荷によるML領域の分極は高レベル計算に含まれません（[ML/MM計算機](mlmm-calc.md)）。
 
-埋め込み補正のHessianは力の中心差分で求められ、MLIPのHessianに加算・補正されます。
+xTB の補正の Hessian は力の中心差分で求め、MLIP の Hessian に足します。MACE-POLAR は、埋め込みを含む自身の Hessian を、中心差分か、`--hessian-calc-mode Analytical` のときは解析的に求めます。差分で動かす原子は `--embedcharge-hessian` で選びます。`approx`（デフォルト）は ML 原子とリンク水素だけ、`full` は MM の点電荷も動かします。
 
 MACE-POLARではML側・MM側の力をエネルギーから微分し、link Hの力も実原子へ投影します。直接埋め込みには`mace-torch[polar]>=0.3.17`と`graph-longrange>=0.4.4`が必要です。既存の{ref}`MACE用環境 <ja-mace-polar-embedding-install>`で導入してください。
 
@@ -261,7 +261,7 @@ ML/MM の段では、選んだ ML バックエンドと Hessian の途中の配�
 - `--deterministic` では、実行する演算に PyTorch の決定論的な版が無いときは、再現しない結果を出さずに、エラーで止まります。
 - 環境変数 `MLMM_STRICT_DETERMINISTIC=1` でも、CI のジョブや Python API で同じモードになります。この変数があると、`--no-deterministic` を付けてもモードは切れません。
 - UMA で `--uma-workers` を 2 以上にすると、`--hessian-calc-mode Analytical` とは併用できず、エラーで止まります。並列の予測器は autograd のモデルを持たないためです。解析 Hessian には `--uma-workers 1` を、複数のワーカーには `FiniteDifference` を使ってください。
-- MACE-POLAR以外のMLIPでは、`--embedcharge` はエネルギー、力、Hessian を求めるたびに、MM の点電荷あり・なしで xTB を実行します。ML 領域は 200〜300 原子程度までにし、実際の系で先に計算時間を測ってください。xTB の補正の Hessian は ML 原子とリンク水素だけを変位させるので、MM 原子の数が増えても xTB の実行回数は増えません。
+- MACE-POLAR以外のMLIPでは、`--embedcharge` はエネルギー、力、Hessian を求めるたびに、MM の点電荷あり・なしで xTB を実行します。ML 領域は 200〜300 原子程度までにし、実際の系で先に計算時間を測ってください。xTB の補正の Hessian は、デフォルトでは ML 原子とリンク水素だけを変位させるので、MM 原子の数が増えても xTB の実行回数は増えません。`--embedcharge-hessian full` では増えます。
 - GeForce の GPU（RTX 3090・4080・5080 など）は倍精度の計算が単精度よりはるかに遅いため、`--precision fp64`・`--precision-post fp64` と、ORB・MACE の既定の fp64 では、差分 Hessian が数十倍遅くなります。これらの GPU では UMA の既定（fp32）を使うか、fp64 の計算は A100・H100・GH200・GB200 などのデータセンター向けの GPU で流してください。
 
 ## 関連ドキュメント

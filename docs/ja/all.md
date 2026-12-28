@@ -148,9 +148,9 @@ result_all/
 ├─ layered/                     # 3 層を B-factor に書き込んだ全系の構造
 ├─ segments/
 │  └─ seg_NN/                   # 反応の 1 段: seg_01, seg_02, ...
-│     ├─ reactant.*             # 最適化した R・TS・P（入力と同じ形式、--tsopt）
-│     ├─ ts.*
-│     ├─ product.*
+│     ├─ seg_NN_reactant.*      # 最適化した R・TS・P（入力と同じ形式、--tsopt）
+│     ├─ seg_NN_ts.*
+│     ├─ seg_NN_product.*
 │     ├─ energy_diagram_*.png   # この段の R → TS → P の図
 │     ├─ ts/                    # TS 最適化。vib/imag_*_trj.xyz は虚振動のアニメーション
 │     ├─ irc/                   # IRC の軌跡と irc_plot.png
