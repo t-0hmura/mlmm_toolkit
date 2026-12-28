@@ -64,6 +64,14 @@ def test_inputs_with_one_row_order_are_read_in_one_order(tmp_path):
     assert len(result["counts"]) == 2
 
 
+def test_inputs_with_different_row_orders_are_rejected(tmp_path):
+    rows = [("ATOM", "CA", "ALA", 1, (0.0, 0.0, 0.0)), ("ATOM", "C", "ALA", 1, (1.4, 0.0, 0.0)),
+            ("ATOM", "N", "ALA", 2, (2.73, 0.0, 0.0)), ("ATOM", "CA", "ALA", 2, (4.1, 0.0, 0.0))]
+    paths = [_cif(tmp_path / "a.cif", rows), _cif(tmp_path / "b.cif", rows[2:] + rows[:2])]
+    with pytest.raises(ValueError, match="order"):
+        extract_api(paths, "A:1,A:2", [str(tmp_path / "m.pdb")], radius=0.0, add_linkh=False)
+
+
 @pytest.mark.parametrize("suffix", ["pdb", "cif"])
 @pytest.mark.parametrize("options", [{"radius": 3.5}, {"selection": "rule"}], ids=["radius", "rule"])
 def test_atoms_listed_after_their_residue_stay_with_it(tmp_path, options, suffix):

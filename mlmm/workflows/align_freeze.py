@@ -416,8 +416,9 @@ def scan_freeze_atoms_toward_target_inplace(
         if len(idx) == 0:
             return {"max_remaining_A": 0.0, "n_steps": 0, "converged": True}
 
-        # Two PDB coordinates can differ by one unit of the last decimal.
-        if np.max(np.abs(P[idx] - Q[idx])) * BOHR2ANG <= 0.001:
+        # Two PDB coordinates can differ by one unit of the last decimal (0.001 Å), and the
+        # rigid fit shifts them a little more.
+        if np.max(np.abs(P[idx] - Q[idx])) * BOHR2ANG <= 0.002:
             Q[idx] = P[idx]
             _set_all_coords_disabling_freeze(g_mob, Q)
             return {"max_remaining_A": 0.0, "n_steps": 0, "converged": True}

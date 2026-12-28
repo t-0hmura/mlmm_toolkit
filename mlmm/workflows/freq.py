@@ -13,6 +13,7 @@ import time
 
 logger = logging.getLogger(__name__)
 from copy import deepcopy
+from dataclasses import replace
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -1776,7 +1777,10 @@ def cli(
             p_atm = float(thermo_cfg["pressure_atm"])
             p_pa = p_atm * 101325.0  # Pa
 
-            _thermo_policy = WORKFLOW_THERMO_POLICY
+            # The same window decides which negative modes count as imaginary.
+            _thermo_policy = replace(
+                WORKFLOW_THERMO_POLICY, invert_imag_from_cm=0.0 - freq_cfg["zero_cutoff_cm"],
+            )
             tr = thermochemistry(
                 qc, T, pressure=p_pa, **_thermo_policy.thermochemistry_kwargs()
             )  # default: QRRHO

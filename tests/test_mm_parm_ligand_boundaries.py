@@ -122,6 +122,15 @@ def test_unknown_peptide_bonded_residue_cannot_be_parametrized_as_ligand(
         assert "\nTER\n" not in (tmp_path / "work" / "fixed_withTER.pdb").read_text()
 
 
+def test_unknown_peptide_bonded_residue_is_rejected_without_a_charge_option(monkeypatch, tmp_path):
+    source = _pdb(tmp_path, [("ALA", [("N", 0.), ("CA", 1.4), ("C", 2.9), ("O", 3.2)]),
+                             ("XAA", [("N", 4.25), ("CA", 5.7), ("C", 7.2)])])
+    calls = _unknown_on_first_pass(monkeypatch, "XAA")
+    with pytest.raises(click.ClickException, match=r"XAA.*peptide.*--parm"):
+        _route(source, tmp_path, {}, {}, add_ter=False)
+    assert calls == ["tleap"]
+
+
 @pytest.mark.parametrize("add_h", [False, True])
 def test_explicit_peptide_bond_across_ter_is_rejected(monkeypatch, tmp_path, add_h):
     source = _pdb(tmp_path, [("ALA", [("C", 0.)]), ("DSN", [("N", 1.35)])])

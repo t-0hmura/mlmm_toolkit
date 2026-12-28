@@ -78,6 +78,12 @@ def test_text_is_literal_except_for_simple_tags():
     assert figure_text("Δ<i>G</i><sup>‡</sup>") == r"Δ$\mathit{G}$$^{\mathrm{‡}}$"
 
 
+def test_every_ascii_symbol_can_be_drawn_inside_a_tag():
+    figure = new_figure(200, 100)[0]
+    figure.text(0.1, 0.5, figure_text(r"x<sub>R&P 50% #1 {a}_b^c ~ $ \ ;</sub>"))
+    figure.canvas.draw()
+
+
 @pytest.mark.parametrize("values", [[1.0], [0.0, 2.0], [0.0, 3.0, 1.0, -20.0], [0.0, float("nan"), 1.0]])
 def test_profile_passes_through_every_frame_without_overshoot(values, tmp_path):
     figure = trj2fig.build_figure(values, "ΔE (kcal/mol)", reverse_x=len(values) == 4)

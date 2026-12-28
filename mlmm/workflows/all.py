@@ -608,10 +608,17 @@ def _emit_final_summary(
                 "MLIP_Gibbs": "ML/MM Gibbs",
             }.get(str(rls.get("method", "?")), rls.get("method", "?"))
             if barrier is not None:
-                no_ts = method == "MEP" and bool(summary_config.get("tsopt"))
+                note = ""
+                if method == "MEP" and summary_config.get("tsopt"):
+                    note = "; estimate from the path"
+                    if not any(
+                        isinstance(post, dict) and post.get("index") == seg_idx
+                        and _validated_ts_kind(post.get("tsopt"))[0]
+                        for post in summary.get("post_segments") or []
+                    ):
+                        note += ", no TS was obtained"
                 _echo(
-                    f"Highest local barrier: {float(barrier):.2f} kcal/mol (segment {seg_idx}, method {method}"
-                    + ("; estimate from the path, no TS was obtained)" if no_ts else ")"),
+                    f"Highest local barrier: {float(barrier):.2f} kcal/mol (segment {seg_idx}, method {method}{note})",
                     narrative=True,
                 )
         rxn_e = summary.get("overall_reaction_energy_kcal")
@@ -6958,9 +6965,10 @@ def cli(
         "add_linkh": bool(add_linkh),
         "selected_resn": str(selected_resn or ""),
         "modified_residue": str(modified_residue or ""),
-        # Recorded for "rule" only, so that runs saved without these keys still resume.
+        # Recorded only when the rule selects the model, so that runs saved without these keys
+        # still resume.
         **({"selection": selection, "max_atoms": int(max_atoms), "min_atoms": int(min_atoms)}
-           if selection == "rule" else {}),
+           if selection == "rule" and center_spec is not None else {}),
         "ligand_charge": None if ligand_charge is None else str(ligand_charge),
         "parm7_sha256": parm7_content_sha256(real_parm7_path),
         "model_region_sha256": file_sha256(ml_region_pdb),
@@ -7511,6 +7519,7 @@ def cli(
                 role_outputs = [
                     (x_react_irc, x_prod_irc),
                     (p_react_irc, p_prod_irc),
+                    (p_react_irc.with_suffix(".cif"), p_prod_irc.with_suffix(".cif")),
                     (struct_dir / "reactant_irc_trj.xyz", struct_dir / "product_irc_trj.xyz"),
                 ]
                 if dump:

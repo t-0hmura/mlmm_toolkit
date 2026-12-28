@@ -98,10 +98,11 @@ def test_frequency_cli_retains_soft_modes_and_thermal_input(tmp_path, monkeypatc
         assert payload["n_imaginary"] == (2 if cutoff == 0. else 1)
         assert summary["num_imag_freq"] == payload["n_imaginary"]
         assert summary["n_negative_modes"] == 2
-        assert summary["thermo_policy"] == WORKFLOW_THERMO_POLICY.as_dict()
+        # The window that counts imaginary modes also decides which of them enter as positive.
+        assert summary["thermo_policy"] == {**WORKFLOW_THERMO_POLICY.as_dict(), "invert_imag_from_cm": -cutoff}
         assert payload["rigid_projection"]["effective_rank"] == 0
         np.testing.assert_array_equal(observed[-1][0], raw)
-        np.testing.assert_array_equal(observed[-1][1], np.abs(raw[(raw != 0.) & (raw >= -5.)]))
+        np.testing.assert_array_equal(observed[-1][1], np.abs(raw[(raw != 0.) & (raw >= -cutoff)]))
         # QCData centers/rotates to principal axes; pair distances retain the
         # Angstrom unit and atom identity without assuming that orientation.
         thermal_coords = observed[-1][2]
@@ -126,4 +127,6 @@ def test_frequency_cli_retains_soft_modes_and_thermal_input(tmp_path, monkeypatc
     assert len(evaluations) == len(observed) == 3
     for payload in payloads[1:]:
         np.testing.assert_array_equal(payload["frequencies_cm"], payloads[0]["frequencies_cm"])
-        assert payload["thermochemistry"] == payloads[0]["thermochemistry"]
+    # -0.2 cm-1 counts as zero in both windows, so the corrections are the same.
+    results = [{k: v for k, v in payload["thermochemistry"].items() if k != "thermo_policy"} for payload in payloads]
+    assert results[1] == results[2]

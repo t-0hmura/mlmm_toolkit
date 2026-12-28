@@ -33,7 +33,9 @@ def figure_text(label: str) -> str:
 
     parts, end = [], 0
     for match in _TAG.finditer(str(label)):
-        body = re.sub(r"([\\{}$_^%#&])", r"\\\1", match[2]).replace(" ", r"\ ")
+        # mathtext has no escape for these two characters.
+        body = re.sub(r"([{}$_^%])", r"\\\1", match[2].replace("\\", "\0")).replace(" ", r"\ ")
+        body = body.replace("\0", r"{\backslash}").replace("#", r"\text{#}")
         parts += [literal(label[end:match.start()]), "$" + _MATH[match[1].lower()] % body + "$"]
         end = match.end()
     return "".join(parts) + literal(str(label)[end:])

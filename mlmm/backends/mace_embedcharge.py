@@ -105,8 +105,8 @@ class MACEPolarEmbedding:
 
     @contextmanager
     def _connected(self):
-        energy, features = self.model.coulomb_energy, self.model.electric_potential_descriptor
         with self._lock, torch.enable_grad():
+            energy, features = self.model.coulomb_energy, self.model.electric_potential_descriptor
             try:
                 self.model.coulomb_energy = self._energy
                 self.model.electric_potential_descriptor = self._features

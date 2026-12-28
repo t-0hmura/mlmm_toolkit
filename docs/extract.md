@@ -103,7 +103,7 @@ Distances are between heavy atoms.
    - **Nonpolar**: the rest.
 
    The centers and the `--selected-resn` residues are never removed; when they alone exceed `--max-atoms`, the run stops with an error.
-5. **Smallest size**: with `--min-atoms` (default 0), residues and waters are added until the region reaches that size, without exceeding `--max-atoms`: hydrogen-bond partners of the region first, then the residues nearest to the centers.
+5. **Smallest size**: with `--min-atoms` (default 0), residues and waters are added until the region reaches that size, without exceeding `--max-atoms`: hydrogen-bond partners of the region first, then the residues nearest to the centers. Adding stops at the first one that would exceed `--max-atoms`.
 
 The console lists each residue, water, or peptide unit that is removed or added.
 
@@ -162,7 +162,7 @@ Any other number of `-o` paths stops with an error. The output and any companion
 | `-c, --center` | text | (required) | Center residues or a PDB/mmCIF file of the substrate (e.g. `'A:TYR:44,A:SAM:301'`) |
 | `-o, --output` | path(s) | see [Output files](#output-files) | Output path(s) for PDB or mmCIF |
 | `--selection` | `rule` / `radius` | `rule` | [How residues are chosen](#how-residues-are-chosen); `radius` when `-r`, `--radius-het2het`, or `--exclude-backbone` is given |
-| `--max-atoms, --max` | integer | `500` | Largest region with `--selection rule`; cap hydrogens count only with `--add-linkh` |
+| `--max-atoms, --max` | integer | `500` | Largest region with `--selection rule`, the link hydrogens at the cut bonds included |
 | `--min-atoms, --min` | integer | `0` | Smallest region with `--selection rule` |
 | `-r, --radius` | float | `2.6` | Distance cutoff (Å) around center atoms with `--selection radius`. `0` adds no neighbors by distance (see [Notes](#notes)) |
 | `--radius-het2het` | float | `0` (off) | Second cutoff (Å) with `--selection radius`, excluding C, H, and D on both sides |

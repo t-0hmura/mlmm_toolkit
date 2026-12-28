@@ -654,6 +654,25 @@ def _is_cuda_oom(exc: BaseException) -> bool:
     return "out of memory" in msg or "cuda oom" in msg
 
 
+def _model_with_fixed_atoms(calculator, indices, positions):
+    """``calculator`` evaluated with the atoms ``indices`` at ``positions``; they feel no model force."""
+    from ase.calculators.calculator import Calculator
+
+    class FixedAtomModel(Calculator):
+        implemented_properties = calculator.implemented_properties
+
+        def get_property(self, name, atoms=None, allow_calculation=True):
+            atoms = atoms.copy()
+            atoms.positions[indices] = positions
+            value = calculator.get_property(name, atoms, allow_calculation)
+            if name == "forces" and value is not None:
+                value = value.copy()
+                value[indices] = 0.0
+            return value
+
+    return FixedAtomModel()
+
+
 def _run_dmf_mep(
     geoms: Sequence,
     shared_calc,
@@ -813,7 +832,9 @@ def _run_dmf_mep(
                 ref_positions=anchor,
                 k_fix=k_fix,
             )
-            image.calc = SumCalculator([ase_calc, harmonic_calc])
+            # The model energy must not depend on frozen atoms that the springs let move.
+            model_calc = _model_with_fixed_atoms(ase_calc, fix_atoms, anchor)
+            image.calc = SumCalculator([model_calc, harmonic_calc])
         else:
             image.calc = ase_calc
 
@@ -835,7 +856,9 @@ def _run_dmf_mep(
     # Evaluate final energies using the PySisyphus calculator for consistency
     from pysisyphus.constants import ANG2BOHR
     energies = []
-    for image in mxflx.images:
+    for image, anchor in zip(mxflx.images, anchors):
+        if fix_atoms:
+            image.positions[fix_atoms] = anchor  # as the model saw them
         elems = image.get_chemical_symbols()
         coords_bohr = np.asarray(image.get_positions(), dtype=float).reshape(-1, 3) * ANG2BOHR
         energies.append(float(shared_calc.get_energy(elems, coords_bohr)["energy"]))

@@ -5,7 +5,7 @@ from pysisyphus.Geometry import Geometry
 from mlmm.workflows import align_freeze
 
 
-@pytest.mark.parametrize("offset, calls", [(0.0, 0), (0.0004, 0), (0.02, 1)])
+@pytest.mark.parametrize("offset, calls", [(0.0, 0), (0.0004, 0), (0.002, 0), (0.02, 1)])
 def test_only_relaxes_when_aligned_anchors_need_to_move(tmp_path, monkeypatch, offset, calls):
     reference = np.array([[0., 0., 0.], [1., 0., 0.], [0., 1., 0.], [0., 0., 1.]])
     mobile = reference.copy()

@@ -566,6 +566,7 @@ def cli(
             )
             click.echo(f"[sp] computing active-coordinate ONIOM Hessian (mode={mode}) ...")
             _h_obj = geom.hessian
+            hessian_t0, t0 = t0, time.perf_counter()
         gradient_au = np.asarray(geom.gradient, dtype=float)
         energy_au = float(geom.energy)
         forces_au = -gradient_au.reshape(-1, 3)
@@ -578,14 +579,13 @@ def cli(
         # Optional Hessian
         hessian_path: Optional[Path] = None
         if sp_cfg["hess"]:
-            t0 = time.perf_counter()
             # geom.hessian may be a CUDA torch.Tensor (UMA analytical path);
             # detach + cpu first so np.asarray doesn't trip the "can't convert
             # cuda:0 device type tensor to numpy" TypeError.
             if hasattr(_h_obj, "detach"):
                 _h_obj = _h_obj.detach().cpu()
             H_np = np.asarray(_h_obj, dtype=float)
-            elapsed_h = time.perf_counter() - t0
+            elapsed_h = time.perf_counter() - hessian_t0
             hessian_path = out_dir_path / "hessian.npy"
             np.save(hessian_path, H_np)
             click.echo(f"[sp] Hessian {H_np.shape} written to {hessian_path}  ({elapsed_h:.2f} s)")

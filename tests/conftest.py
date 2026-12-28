@@ -31,9 +31,11 @@ def _reset_allow_charge_mult_mismatch():
 
 
 @pytest.fixture(autouse=True)
-def _reset_convert_files():
-    """Reset the process-global ``--convert-files`` toggle, which CLI tests switch off."""
-    from mlmm.core.utils import set_convert_file_enabled
-    set_convert_file_enabled(True)
+def _reset_output_state(monkeypatch):
+    """Undo what one CLI test leaves for the next: ``--convert-files`` and the base of shown paths."""
+    from mlmm.core import utils
+
+    utils.set_convert_file_enabled(True)
+    monkeypatch.setattr(utils, "_base_dir", None)
     yield
-    set_convert_file_enabled(True)
+    utils.set_convert_file_enabled(True)

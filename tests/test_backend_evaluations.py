@@ -1,4 +1,6 @@
+import re
 import sys
+import time
 from types import ModuleType, SimpleNamespace
 
 import numpy as np
@@ -88,6 +90,7 @@ def test_sp_single_reference_evaluation(monkeypatch, tmp_path, hessian):
 
         def get_hessian(self, atoms, coords):
             calls.append("hessian")
+            time.sleep(0.2)
             return {"energy": 4.0, "forces": forces.copy(), "hessian": np.eye(6)}
 
     monkeypatch.setattr(sp, "mlmm", lambda **kwargs: CalculatorStub())
@@ -103,6 +106,7 @@ def test_sp_single_reference_evaluation(monkeypatch, tmp_path, hessian):
     np.testing.assert_array_equal(np.load(out / "forces.npy"), forces.reshape(-1, 3))
     if hessian:
         np.testing.assert_array_equal(np.load(out / "hessian.npy"), np.eye(6))
+        assert float(re.search(r"Hessian \(.*\((\d+\.\d+) s\)", result.output)[1]) >= 0.2
     assert calls == (["hessian"] if hessian else ["forces"])
 
 

@@ -79,6 +79,8 @@ class NonbondedTerm(nn.Module):
             return self._buffers[name]
         return value
 
+    @torch.inference_mode(False)
+    @torch.no_grad()
     def _cache_pair_params(self):
         # The fast native kernel reads the topology tables directly.
         p_coul, p_a12, p_b6, p_b10 = self._build_pair_params(

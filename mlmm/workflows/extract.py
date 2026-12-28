@@ -1366,10 +1366,10 @@ def _rule_kept_atoms(structure, selected_ids, skip_map) -> List[PDB.Atom.Atom]:
 
 
 def _rule_cap_cuts(structure, selected_ids, skip_map) -> Set[Tuple[int, int]]:
-    """Cut bonds of one model that ``_cap_boundaries(..., rule=True)`` caps, as atom indices of
-    the kept carbon and the removed atom.
+    """Cut bonds of one model that take a link hydrogen in the calculation, as atom indices of
+    the kept and the removed atom: those of ``_cap_boundaries(..., rule=True)`` and N-C bonds.
 
-    It looks around the kept carbons only, because the fit to the atom range counts many models.
+    It looks around the kept C and N only, because the fit to the atom range counts many models.
     """
     lookup = structure.xtra.get("rule_atom_lookup")
     if lookup is None:
@@ -1380,17 +1380,18 @@ def _rule_cap_cuts(structure, selected_ids, skip_map) -> Set[Tuple[int, int]]:
     cuts = {(index[id(parent)], index[id(partner)])
             for parent, partner in _standard_carbon_cuts(structure, selected_ids, skip_map, rule=True)}
     for atom in _rule_kept_atoms(structure, selected_ids, skip_map):
-        if _normalized_element(atom) != "C":
+        kept_element = _normalized_element(atom)
+        if kept_element not in ("C", "N"):
             continue
         for other in search.search(atom.get_coord(), _MAX_BOUNDARY_BOND_DISTANCE):
             element = _normalized_element(other)
-            if element == "H" or element not in _COVALENT_NONMETALS:
+            if element == "H" or element not in _COVALENT_NONMETALS or (kept_element == "N" and element != "C"):
                 continue
             fid = other.get_parent().get_full_id()
             if fid in selected_ids and other.get_name() not in skip_map.get(fid, set()):
                 continue
             distance = float(np.linalg.norm(atom.get_coord() - other.get_coord()))
-            if distance <= _BOUNDARY_BOND_SCALE * (_COVALENT_RADII_ANG["C"] + _COVALENT_RADII_ANG[element]):
+            if distance <= _BOUNDARY_BOND_SCALE * (_COVALENT_RADII_ANG[kept_element] + _COVALENT_RADII_ANG[element]):
                 cuts.add((index[id(atom)], index[id(other)]))
     return cuts
 
@@ -2253,7 +2254,10 @@ def _assert_atom_ordering_identical(structs: List[PDB.Structure.Structure]):
     full_names = all(t is not None and t.source_format == "mmcif" for t in templates)
 
     def signature(st: PDB.Structure.Structure) -> List[str]:
-        sig: List[str] = []
+        # The rows of the file: the residues of an mmCIF input may have been sorted since.
+        template = getattr(st, "_mlmm_coordinate_template", None)
+        rows = {id(record): row for row, record in enumerate(template.records)} if template else {}
+        sig: List[Tuple[int, str]] = []
         for model in st:
             for chain in model:
                 for res in chain.get_residues():
@@ -2262,8 +2266,9 @@ def _assert_atom_ordering_identical(structs: List[PDB.Structure.Structure]):
                     base = f"{auth_chain}|{het}|{auth_resseq}{auth_icode}|{auth_resname}"
                     for atom in res:
                         name = atom.xtra["mlmm_atom_site"].atom_name if full_names else atom.get_name()
-                        sig.append(base + f"|{name}")
-        return sig
+                        row = rows[id(atom.xtra["mlmm_atom_site"])] if template else len(sig)
+                        sig.append((row, base + f"|{name}"))
+        return [entry for _row, entry in sorted(sig)]
     sig0 = signature(structs[0])
     for i in range(1, len(structs)):
         sigi = signature(structs[i])

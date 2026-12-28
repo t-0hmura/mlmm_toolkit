@@ -60,6 +60,7 @@ from mlmm.workflows.path_opt import (
     _release_dmf_interpolation_cache,
     _torch_dmf_runtime_kwargs,
     _frozen_references,
+    _model_with_fixed_atoms,
     resolve_dmf_solve_tol,
 )
 from mlmm.workflows.opt import (
@@ -688,7 +689,9 @@ def _run_dmf_between(
                 ref_positions=anchor,
                 k_fix=k_fix,
             )
-            image.calc = SumCalculator([ase_calc, harmonic_calc])
+            # The model energy must not depend on frozen atoms that the springs let move.
+            model_calc = _model_with_fixed_atoms(ase_calc, fix_atoms, anchor)
+            image.calc = SumCalculator([model_calc, harmonic_calc])
         else:
             image.calc = ase_calc
 
@@ -722,7 +725,9 @@ def _run_dmf_between(
 
     # Evaluate energies using PySisyphus calculator
     energies = []
-    for image in mxflx.images:
+    for image, anchor in zip(mxflx.images, anchors):
+        if fix_atoms:
+            image.positions[fix_atoms] = anchor  # as the model saw them
         elems = image.get_chemical_symbols()
         coords_bohr = np.asarray(image.get_positions(), dtype=float).reshape(-1, 3) * ANG2BOHR
         energies.append(float(shared_calc.get_energy(elems, coords_bohr)["energy"]))

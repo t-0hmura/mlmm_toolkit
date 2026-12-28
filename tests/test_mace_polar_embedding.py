@@ -213,3 +213,41 @@ def test_the_core_keeps_the_ml_block_and_hands_over_the_rest():
     assert indices == [5] and not coupling[:6, :6].any()
     np.testing.assert_array_equal(coupling[6:], expected[6:])
     np.testing.assert_array_equal(coupling[:, 6:], expected[:, 6:])
+
+
+def test_two_threads_leave_the_original_modules(embedding):
+    from threading import Event, RLock, Thread
+
+    class ObservedLock:
+        def __init__(self):
+            self.lock, self.inside, self.waiting = RLock(), Event(), Event()
+
+        def __enter__(self):
+            if self.inside.is_set():
+                self.waiting.set()
+            self.lock.acquire()
+
+        def __exit__(self, *exc):
+            self.lock.release()
+
+    calculator = embedding()
+    model = calculator.model
+    original = model.coulomb_energy, model.electric_potential_descriptor
+    calculator._lock = lock = ObservedLock()
+
+    def first():
+        with calculator._connected():
+            lock.inside.set()
+            assert lock.waiting.wait(5)
+
+    def second():
+        assert lock.inside.wait(5)
+        with calculator._connected():
+            pass
+
+    threads = [Thread(target=target) for target in (first, second)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+    assert (model.coulomb_energy, model.electric_potential_descriptor) == original

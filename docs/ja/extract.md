@@ -103,7 +103,7 @@ mlmm extract -i complex.pdb -c 'A:SUB:301' -o pocket.pdb \
    - **非極性**: 残りのもの。
 
    中心と `--selected-resn` の残基は除きません。これだけで `--max-atoms` を超えるとエラーで止まります。
-5. **大きさの下限**: `--min-atoms`（デフォルト 0）を渡すと、その原子数に届くまで、`--max-atoms` を超えない範囲で残基と水を足します。領域の水素結合の相手が先で、次に中心に近い残基です。
+5. **大きさの下限**: `--min-atoms`（デフォルト 0）を渡すと、その原子数に届くまで、`--max-atoms` を超えない範囲で残基と水を足します。領域の水素結合の相手が先で、次に中心に近い残基です。足すと `--max-atoms` を超えるものに当たった時点で、追加を終えます。
 
 除いた、または足した残基・水・ペプチド単位は、端末に 1 つずつ表示します。
 
@@ -162,7 +162,7 @@ mlmm extract -i complex.pdb -c 'A:SUB:301' -o pocket.pdb \
 | `-c, --center` | 文字列 | （必須） | 中心の残基か、基質の PDB/mmCIF ファイル（例: `'A:TYR:44,A:SAM:301'`） |
 | `-o, --output` | パス（複数可） | 上の表 | 出力する PDB または mmCIF のパス |
 | `--selection` | `rule` / `radius` | `rule` | [残基を選ぶ規則](#残基を選ぶ規則)。`-r`・`--radius-het2het`・`--exclude-backbone` のどれかを渡すと `radius` |
-| `--max-atoms, --max` | 整数 | `500` | `--selection rule` での領域の最大の原子数。キャップ水素を数えるのは `--add-linkh` のときだけ |
+| `--max-atoms, --max` | 整数 | `500` | `--selection rule` での領域の最大の原子数（切断した結合に付くリンク水素を含む） |
 | `--min-atoms, --min` | 整数 | `0` | `--selection rule` での領域の最小の原子数 |
 | `-r, --radius` | 浮動小数点数 | `2.6` | `--selection radius` での、中心の原子からの距離のしきい値（Å）。`0` では距離で隣の残基を足さない（[使用上の注意点](#使用上の注意点)） |
 | `--radius-het2het` | 浮動小数点数 | `0`（無効） | `--selection radius` での、両側とも C・H・D を除いた原子どうしの距離のしきい値（Å） |

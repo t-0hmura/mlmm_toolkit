@@ -1081,6 +1081,9 @@ def ambertools_route(
     if rc1 != 0 and not need_params:
         raise RuntimeError(f"tleap pass 1 exited with code {rc1}; see {log1.name}.")
     unknown_names = {rn.upper() for rn in need_params}
+    for source in (pdb, original_pdb):
+        if source is not None:
+            peptide_ligands |= _peptide_bonded_ligands(source, unknown_names - set(AMINO_ACIDS))
     for residue in sorted(peptide_ligands):
         if residue[:3].strip().upper() in unknown_names:
             raise click.ClickException(

@@ -188,6 +188,20 @@ def test_max_atoms_removes_second_sphere_first(tmp_path):
         extract_rule([str(two)], "LIG", [str(tmp_path / "none.pdb")], max_atoms=1)
 
 
+def test_max_atoms_counts_the_link_hydrogen_on_a_kept_nitrogen(tmp_path):
+    # The N1-C1 bond is cut, and the calculation puts a link hydrogen on N1.
+    source = tmp_path / "in.pdb"
+    source.write_text(
+        "HETATM    1  N1  LIG A   1       0.000   0.000   0.000  1.00  0.00           N\n"
+        "HETATM    2  C1  LNK A   2       1.350   0.000   0.000  1.00  0.00           C\n"
+        "END\n", encoding="utf-8")
+    output = tmp_path / "model.pdb"
+    with pytest.raises(ValueError, match="more than --max-atoms"):
+        extract_rule([str(source)], "LIG", [str(output)], max_atoms=1, add_linkh=False)
+    extract_rule([str(source)], "LIG", [str(output)], max_atoms=2, add_linkh=False)
+    assert _n_atoms(output) == 2
+
+
 def test_min_atoms_adds_residues_within_max_atoms(tmp_path):
     source = _write(tmp_path / "in.pdb", [("C1", GLU_SITE)])
     output = tmp_path / "model.pdb"
