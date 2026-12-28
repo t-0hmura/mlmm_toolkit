@@ -37,6 +37,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/).
 - `all --no-preopt` relaxed every structure except the first even when their frozen atoms already coincided.
 - DMF: frozen atoms could move, which lowered the barrier.
 - `scan2d` could start a point from a distant structure. `scan` did not cover a requested dihedral range, and its trajectory lacked the starting structure of a two-sided scan.
+- `scan3d` treated dihedrals such as 179° and −179° as far apart when it chose the nearest starting structure.
 - `--flatten` could remove the mode being followed when no reference mode was given.
 - Dimer: the direction hardly rotated when many atoms were frozen.
 - `redund` and `dlc` coordinates: molecules held together only by hydrogen bonds were reported as converged too early.

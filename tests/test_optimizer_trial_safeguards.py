@@ -1110,7 +1110,7 @@ def test_reference_mismatch_is_diagnostic_for_exact_first_order_saddle(
     assert opt._last_exact_saddle_verified is True
     assert opt._last_exact_target_mode_index == 0
     assert opt._last_exact_target_mode_overlap == pytest.approx(0.0)
-    assert opt._last_exact_target_mode_is_negative is False
+    assert opt._last_exact_target_mode_is_negative is True
     np.testing.assert_allclose(recovery_mode, [1.0, 0.0, 0.0])
 
 
@@ -1211,18 +1211,21 @@ def test_higher_order_saddle_is_retained_with_negative_reference_mode(
     assert opt._last_exact_n_imaginary == 2
     assert opt._last_exact_saddle_verified is False
     assert opt._last_exact_target_mode_index == 0
-    assert opt._last_exact_target_mode_is_negative is False
+    assert opt._last_exact_target_mode_is_negative is True
     assert opt.higher_order_saddle_checks == 1
     assert opt.stop_requested is False
     np.testing.assert_allclose(recovery_mode, [1.0, 0.0, 0.0])
 
 
-@pytest.mark.parametrize("followed, negative", [(0, True), (2, False)])
-def test_followed_mode_decides_whether_the_target_is_negative(
-    tmp_path, monkeypatch, followed, negative
+@pytest.mark.parametrize("reference, followed, negative", [
+    ([1.0, 0.1, 1.5], 0, True), ([1.0, 0.1, 1.5], 2, True), (None, 0, True), (None, 2, False),
+])
+def test_only_the_followed_mode_can_be_lost(
+    tmp_path, monkeypatch, reference, followed, negative
 ) -> None:
-    # At a second-order saddle the path tangent is mostly a soft positive mode.
-    _, opt = _ts_optimizer(tmp_path, 0.0, reference_mode=np.array([1.0, 0.1, 1.5]))
+    # A path tangent names the imaginary mode to keep, however little it overlaps with it.
+    reference = None if reference is None else np.array(reference)
+    _, opt = _ts_optimizer(tmp_path, 0.0, reference_mode=reference)
     opt.ts_modes = np.eye(3)[[followed]]
     opt.negative_mode_seen = True
     opt.forces = [np.zeros(3)]
@@ -1360,7 +1363,7 @@ def test_exact_identity_keeps_full_path_until_first_physical_crossing(
     assert has_saddle is True
     assert opt._last_exact_saddle_verified is True
     assert opt._last_exact_target_mode_index == 0
-    assert opt._last_exact_target_mode_is_negative is False
+    assert opt._last_exact_target_mode_is_negative is True
     np.testing.assert_allclose(recovery_mode, [1.0, 0.0, 0.0])
 
 
@@ -1547,7 +1550,7 @@ def test_internal_exact_check_treats_reference_mismatch_as_diagnostic(
     assert opt._last_exact_n_imaginary == 1
     assert opt._last_exact_saddle_verified is True
     assert opt._last_exact_target_mode_index == 0
-    assert opt._last_exact_target_mode_is_negative is False
+    assert opt._last_exact_target_mode_is_negative is True
     np.testing.assert_allclose(recovery_mode, [1.0, 0.0, 0.0])
 
 

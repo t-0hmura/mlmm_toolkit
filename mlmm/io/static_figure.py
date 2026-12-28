@@ -26,7 +26,9 @@ def points(pixels: float) -> float:
 
 
 def figure_text(label: str) -> str:
-    """Return ``label`` for matplotlib: ``<sub>``, ``<sup>``, ``<i>`` and ``<b>`` are drawn, the rest is literal."""
+    """Return ``label`` for matplotlib: ``<sub>``, ``<sup>``, ``<i>``, ``<b>`` and ``<br>`` are drawn, the rest
+    is literal."""
+    label = re.sub(r"<br\s*/?>", "\n", str(label), flags=re.IGNORECASE)
 
     def literal(text: str) -> str:
         return text.replace("$", r"\$")

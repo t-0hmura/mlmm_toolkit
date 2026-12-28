@@ -5347,7 +5347,7 @@ def cli(
                 )
                 flatten_max_iter, flatten_vetoed = _effective_flatten_iterations(
                     flatten_max_iter,
-                    has_reference_mode=reference_mode is not None or target_mode_is_negative is False,
+                    has_reference_mode=reference_mode is not None,
                     n_imag=n_imag,
                     target_mode_is_negative=target_mode_is_negative,
                 )
@@ -5550,7 +5550,7 @@ def cli(
                             )
                             selected_result = primary_result
                             if (
-                                flatten_reference_mode is not None
+                                reference_mode is not None
                                 and _flatten_branch_needs_alternate(primary_result)
                             ):
                                 primary_score = _flatten_branch_score(primary_result)
@@ -5652,7 +5652,13 @@ def cli(
                             freqs_cm, modes = None, None
                             break
                         if (
-                            getattr(last_optimizer, "_last_exact_target_mode_is_negative", None) is False
+                            reference_mode is not None
+                            and getattr(
+                                last_optimizer,
+                                "_last_exact_target_mode_is_negative",
+                                None,
+                            )
+                            is False
                         ):
                             click.echo(
                                 "[flatten] Path-correlated mode was lost; stopping "

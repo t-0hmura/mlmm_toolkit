@@ -78,6 +78,7 @@ def test_crowded_state_labels_are_turned():
 def test_text_is_literal_except_for_simple_tags():
     assert figure_text("d1 (C1,C8) (Å) $5_a") == r"d1 (C1,C8) (Å) \$5_a"
     assert figure_text("Δ<i>G</i><sup>‡</sup>") == r"Δ$\mathit{G}$$^{\mathrm{‡}}$"
+    assert figure_text("TS<br>1<br/>a") == "TS\n1\na"
 
 
 def test_every_ascii_symbol_can_be_drawn_inside_a_tag():
