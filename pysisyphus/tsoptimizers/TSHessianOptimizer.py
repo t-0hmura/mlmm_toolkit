@@ -763,8 +763,11 @@ class TSHessianOptimizer(HessianOptimizer):
         )
         if reference is None:
             return None
+        # The path tangent spans several modes, so a soft one can overlap with it more than the
+        # reaction mode does: the followed mode tells whether the reaction mode is negative.
+        followed = self._transported_target_mode_for_eigenspace(eigenspace) if reanchor else reference
         candidates = []
-        other_overlap = 0.0
+        target_overlap = other_overlap = 0.0
         for index in range(len(freqs_cm)):
             if abs(float(freqs_cm[index])) <= 1.0e-6:
                 continue
@@ -772,10 +775,12 @@ class TSHessianOptimizer(HessianOptimizer):
             if mode is not None:
                 candidate = np.asarray(mode, dtype=float)
                 overlap = abs(float(np.dot(reference, candidate)))
+                followed_overlap = abs(float(np.dot(followed, candidate)))
                 if neg_mask[index]:
                     candidates.append((int(index), overlap, candidate))
+                    target_overlap = max(target_overlap, followed_overlap)
                 else:
-                    other_overlap = max(other_overlap, overlap)
+                    other_overlap = max(other_overlap, followed_overlap)
         if not candidates:
             self._last_exact_target_mode_is_negative = False
             return None
@@ -783,7 +788,7 @@ class TSHessianOptimizer(HessianOptimizer):
         index, overlap, physical_mode = max(candidates, key=lambda item: item[1])
         self._last_exact_target_mode_index = index
         self._last_exact_target_mode_overlap = overlap
-        self._last_exact_target_mode_is_negative = overlap > 0.0 and overlap >= other_overlap
+        self._last_exact_target_mode_is_negative = target_overlap > 0.0 and target_overlap >= other_overlap
         self._last_exact_target_mode_reanchored = bool(reanchor)
         return physical_mode
 
@@ -856,24 +861,30 @@ class TSHessianOptimizer(HessianOptimizer):
                 # retain the path itself until the first physical crossing,
                 # then use overlap transport so genuine rotation is followed.
                 reanchor = self.reference_mode is not None and negative_count > len(self.roots)
-                reference = self._exact_identity_reference_for_eigenspace(
-                    eigvecs,
-                    reanchor=reanchor,
+                followed = self._transported_target_mode_for_eigenspace(eigvecs)
+                reference = (
+                    self._exact_identity_reference_for_eigenspace(eigvecs, reanchor=reanchor)
+                    if self.reference_mode is not None else followed
                 )
+                if not reanchor:
+                    followed = reference
                 negative_indices = np.flatnonzero(
                     eigvals_np < -self.small_eigval_thresh
                 )
-                if negative_indices.size:
+                if negative_indices.size and reference is not None:
                     negative_vectors = eigvecs_np[:, negative_indices]
                     overlaps = np.abs(negative_vectors.T @ reference)
                     selected = int(np.argmax(overlaps))
                     target_index = int(negative_indices[selected])
                     target_overlap = float(overlaps[selected])
                     physical_mode = eigvecs_np[:, target_index].copy()
+                    # As in _match_exact_physical_mode: the followed mode gives the sign.
+                    followed_overlaps = np.abs(eigvecs_np.T @ followed)
+                    followed_overlap = np.max(followed_overlaps[negative_indices])
                     other_overlap = np.max(
-                        np.abs(eigvecs_np[:, eigvals_np >= -self.small_eigval_thresh].T @ reference), initial=0.0,
+                        followed_overlaps[eigvals_np >= -self.small_eigval_thresh], initial=0.0,
                     )
-                    target_is_negative = target_overlap > 0.0 and target_overlap >= other_overlap
+                    target_is_negative = bool(followed_overlap > 0.0 and followed_overlap >= other_overlap)
                     self._last_exact_target_mode_index = target_index
                     self._last_exact_target_mode_overlap = target_overlap
                     self._last_exact_target_mode_is_negative = target_is_negative

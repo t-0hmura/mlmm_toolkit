@@ -1217,6 +1217,43 @@ def test_higher_order_saddle_is_retained_with_negative_reference_mode(
     np.testing.assert_allclose(recovery_mode, [1.0, 0.0, 0.0])
 
 
+@pytest.mark.parametrize("followed, negative", [(0, True), (2, False)])
+def test_followed_mode_decides_whether_the_target_is_negative(
+    tmp_path, monkeypatch, followed, negative
+) -> None:
+    # At a second-order saddle the path tangent is mostly a soft positive mode.
+    _, opt = _ts_optimizer(tmp_path, 0.0, reference_mode=np.array([1.0, 0.1, 1.5]))
+    opt.ts_modes = np.eye(3)[[followed]]
+    opt.negative_mode_seen = True
+    opt.forces = [np.zeros(3)]
+    opt.cur_H = np.diag([-2.0, -1.0, 3.0])
+    monkeypatch.setattr(
+        opt, "_mw_frequencies_and_modes", lambda: (np.array([-100.0, -20.0, 30.0]), torch.eye(3)),
+    )
+    opt._last_rigid_projection_info = {"raw_mode_count": 3, "near_zero_frequencies_cm": []}
+    monkeypatch.setattr(opt, "_recovery_mode_from_mw", lambda modes, mode_index: np.eye(3)[mode_index])
+
+    opt._verify_exact_vibrational_structure(np.array([-2.0, -1.0, 3.0]), np.eye(3))
+
+    assert opt._last_exact_target_mode_index == 0
+    assert opt._last_exact_target_mode_is_negative is negative
+
+
+@pytest.mark.parametrize("reference_mode", [None, np.array([1.0, 0.1, 1.5])])
+def test_target_mode_sign_without_cartesian_vibrations(tmp_path, monkeypatch, reference_mode) -> None:
+    _, opt = _ts_optimizer(tmp_path, 0.0, reference_mode=reference_mode)
+    opt.ts_modes = np.eye(3)[[0]]
+    opt.negative_mode_seen = False
+    opt.forces = [np.zeros(3)]
+    opt.cur_H = np.diag([-2.0, -1.0, 3.0])
+    monkeypatch.setattr(opt, "_mw_frequencies_and_modes", lambda: None)
+
+    opt._verify_exact_vibrational_structure(np.array([-2.0, -1.0, 3.0]), np.eye(3))
+
+    assert opt._last_exact_target_mode_index == 0
+    assert opt._last_exact_target_mode_is_negative is True
+
+
 def test_single_imaginary_path_mode_is_exact_first_order_saddle(
     tmp_path, monkeypatch
 ) -> None:
