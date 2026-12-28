@@ -29,7 +29,7 @@ charge is recognized automatically; `MG:2` in `-l` only restates it.
 
 The output directory holds `result/` and its console log `run.log`. `result/`
 has the same layout as in the [BezA example](../beza/README.md):
-`segments/seg_NN/{reactant,ts,product}.pdb`, `energy_diagram_MEP.png`, and
+`segments/seg_NN/seg_NN_{reactant,ts,product}.pdb`, `energy_diagram_MEP.png`, and
 `summary.log` / `summary.json`.
 
 ## Next steps

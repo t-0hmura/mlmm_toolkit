@@ -107,7 +107,7 @@ The other remedy, changing the precision (`--precision`), is in [`tsopt` → Wro
 ## Read the barrier
 
 - The top of a scan is a TS candidate. Read the barrier from the energy after the TS optimization.
-- Measure the barrier from the minimum just before that stage: `all` reports each segment's barrier as E(TS) − E(R) of that segment. In TS-only mode, R is the higher-energy end of the IRC. When you compare candidate mechanisms, use the same reference R for all of them.
+- Measure the barrier from the minimum just before that stage: `all` reports each segment's barrier as E(TS) − E(R) of that segment. In TS-only mode, R is the endpoint with the higher energy after optimization. When you compare candidate mechanisms, use the same reference R for all of them.
 - After `--tsopt`, each segment's barrier from the optimized TS is in section [3] (`Per-segment post-processing (TSOPT / Thermo / DFT)`) of `summary.log` and in `post_segments[].mlip.barrier_kcal` of `summary.json` (ML/MM energies). In an MEP search, section [2] (`Segment-level MEP summary (ML/MM path)`) gives the MEP barrier before the TS optimization. Section [4] (`Energy diagrams (overview)`) tabulates the energy diagrams.
 
 ## Notes

@@ -41,7 +41,7 @@ structures.
 The output directory holds `result_mep/` with its console log `mep.log`, and
 `result_scan/` with `scan.log`. Each result directory contains:
 
-- `segments/seg_NN/{reactant,ts,product}.pdb`: the optimized R, TS, and P of
+- `segments/seg_NN/seg_NN_{reactant,ts,product}.pdb`: the optimized R, TS, and P of
   each step;
 - `energy_diagram_MEP.png`;
 - `summary.log` / `summary.json`.

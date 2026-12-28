@@ -43,7 +43,7 @@ Keep convergence and saddle order apart. A converged higher-order saddle is not 
 If the scan or path starts from P, the raw barrier is the reverse one.
 
 - Forward barrier: E(TS) − E(R). Reverse barrier, the raw number of a P-start run: E(TS) − E(P). In `summary.json`, the barrier from the other end is `barrier_kcal − delta_kcal`.
-- This is how you read the numbers, not a CLI flag. Before quoting a barrier, compare `segments/seg_NN/seg_NN_reactant.*` and `seg_NN_product.*` with the intended R and P instead of trusting the scan direction. In TS-only mode, R is the higher-energy IRC end ([outputs.md](outputs.md#oriented-rtsp-paths)).
+- This is how you read the numbers, not a CLI flag. Before quoting a barrier, compare `segments/seg_NN/seg_NN_reactant.*` and `seg_NN_product.*` with the intended R and P instead of trusting the scan direction. In TS-only mode, R is the endpoint with the higher energy after optimization ([outputs.md](outputs.md#oriented-rtsp-paths)).
 - The top of a scan is only a TS candidate. Read the barrier from the energy after the TS optimization (`post_segments[].mlip.barrier_kcal`), counted from the minimum just before that stage.
 
 ## 5. Multistep paths

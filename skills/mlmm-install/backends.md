@@ -264,7 +264,7 @@ With a MACE-POLAR model, `--embedcharge` automatically uses native MACE-POLAR po
 pip install 'mace-torch[polar]>=0.3.17' 'graph-longrange>=0.4.4'
 ```
 
-MM-charge selection, the cutoff, and one-/two-bond exclusions follow the same ONIOM-EE rules. ML and MM forces are energy derivatives; the embedding-correction Hessian uses central force differences. Without `--embedcharge`, the model is evaluated in vacuum. Do not fall back to xTB when native embedding fails.
+MM-charge selection, the cutoff, and one-/two-bond exclusions follow the same ONIOM-EE rules. ML and MM forces are energy derivatives; the Hessian uses central force differences (`--embedcharge-hessian` sets which atoms move) or is analytical with `--hessian-calc-mode Analytical`. Without `--embedcharge`, the model is evaluated in vacuum. Do not fall back to xTB when native embedding fails.
 
 ## xTB point-charge correction
 

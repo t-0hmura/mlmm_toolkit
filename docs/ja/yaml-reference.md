@@ -247,7 +247,7 @@ calc:
 **注記:**
 - CLI の `--model-indices` は常に 1 始まりです。YAML の `calc.model_indices` にはリストか範囲の文字列を書けます。0 始まりの YAML データのときだけ `calc.model_indices_base: 0` を指定します。
 - `backend` は高レベルのバックエンドを選びます。`uma`（デフォルト）、`orb`、`mace`、`aimnet2`、PySCF/GPU4PySCF の `dft` から選べます。
-- `backend: dft` で `embedcharge: true` のときは、MM の点電荷を PySCF に直接入れ、MM 原子にかかる力も計算します。Hessian は ML/MM 全体の力の有限差分なので、ML と MM の間の応答も含みます。
+- `backend: dft` で `embedcharge: true` のときは、MM の点電荷を PySCF に直接入れ、MM 原子にかかる力も計算します。Hessian は、ML 原子と MM の点電荷にかかる PySCF の力の有限差分なので、ML と MM の間の応答も含みます。
 - バックエンド固有のモデルキーは、対応するバックエンドが選択されている場合にのみ有効です:
   - `uma_model`、`uma_task_name` — UMA バックエンドのみ
   - `orb_model`、`orb_precision` — ORB バックエンドのみ
@@ -666,7 +666,7 @@ freq:
 
 `freq.zero_cutoff_cm` は、単体の `freq`、`opt` の flatten、Dimer、Hessian を使う TS 最適化で共通です。`hessian_dimer.neg_freq_thresh_cm` と `rsirfo.saddle_imaginary_threshold_cm` は同じ閾値の別名で、異なる値を書くとエラーで止まります。
 
-デフォルトでは ν < −5.00 cm⁻¹ を虚振動と分類します。n_imag は鞍点の次数を表し、`n_negative_modes` はすべての負の振動数を数えます。`n_negative_modes` は最適化の収束を変えません。符号付き物理モードと熱化学に使う正のモードはすべて保持します。
+デフォルトでは ν < −5.00 cm⁻¹ を虚振動と分類します。n_imag は鞍点の次数を表し、`n_negative_modes` はすべての負の振動数を数えます。`n_negative_modes` は最適化の収束を変えません。出力は、符号付きの物理モードをすべて残します。熱化学は、正のモードをすべてと、−`zero_cutoff_cm` から 0 までの負のモードの絶対値を使います。
 
 **注記:**
 - `active_dof_mode`: 振動解析に参加させる原子集合を選択します。`all` は全原子、`ml-only` は ML 領域のみ、`partial`（デフォルト）は ML + 可動 MM、`unfrozen` は固定されていない全原子を使用します。CLI フラグ `--active-dof-mode` が明示された場合は YAML 値より優先されます。

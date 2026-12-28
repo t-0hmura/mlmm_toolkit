@@ -215,7 +215,7 @@ IRC は `execution_status` と `scientific_status` を出し、方向ごとの�
 | `forward_requested` / `backward_requested` | bool | 各方向を要求したか |
 | `forward_integration_converged` / `backward_integration_converged` | bool\|null | 勾配の停留判定が働いて止まったか。診断専用で、`--never-stop` はこの判定を迂回するため常に `false`。分岐が TS から下り方向に離れ、かつこの判定を満たしたかは、`*_downhill_departure_valid` と合わせて確かめます |
 | `forward_downhill_departure_valid` / `backward_downhill_departure_valid` | bool\|null | TS から下り方向に離れたことを確認できたか |
-| `forward_integration_stop_reason` / `backward_integration_stop_reason` | string\|null | 数値的な積分が失敗した場合だけ入る理由 |
+| `forward_integration_stop_reason` / `backward_integration_stop_reason` | string\|null | 積分が途中で止まったときに入る理由（数値の積分の失敗、または平らな所で予測の歩幅に届かなかったとき） |
 | `never_stop` | bool | `--never-stop`（物理的な端点での停止を迂回する）を有効にしたか |
 | `never_stop_energy_bypasses` | int | 実際に迂回した、エネルギー上昇または 1 ステップのエネルギー変化による停止の回数 |
 | `rigid_projection` | object | 初期/更新 Hessian の剛体モードと Hessian の記録。[剛体モードの射影の記録](#剛体モードの射影の記録)を参照 |

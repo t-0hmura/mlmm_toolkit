@@ -164,10 +164,11 @@ Options:
                                   the MM-MM part leaves out how the ML region
                                   responds to a moving MM charge, and the cost
                                   does not grow with the number of MM atoms. DFT
-                                  and --calc-file support only 'full'. With
-                                  MACE-POLAR, --hessian-calc-mode Analytical
-                                  replaces both.  [default: (approx; full with
-                                  DFT and --calc-file)]
+                                  and a --calc-file calculator with embed()
+                                  support only 'full'. With MACE-POLAR,
+                                  --hessian-calc-mode Analytical replaces both.
+                                  [default: (approx; full with DFT and a --calc-
+                                  file calculator with embed())]
   --calc-file FILE                Python file exposing get_calculator(...) -> an
                                   ASE Calculator for the ML region (overrides
                                   --backend). Works with GFN-xTB, DFTB+ or any

@@ -148,9 +148,9 @@ result_all/
 ├─ layered/                     # Full structures with the three layers in the B-factors
 ├─ segments/
 │  └─ seg_NN/                   # One reaction step: seg_01, seg_02, ...
-│     ├─ reactant.*             # Optimized R, TS, and P in the input format (--tsopt)
-│     ├─ ts.*
-│     ├─ product.*
+│     ├─ seg_NN_reactant.*      # Optimized R, TS, and P in the input format (--tsopt)
+│     ├─ seg_NN_ts.*
+│     ├─ seg_NN_product.*
 │     ├─ energy_diagram_*.png   # R → TS → P diagrams of this step
 │     ├─ ts/                    # TS optimization; vib/imag_*_trj.xyz animates the imaginary modes
 │     ├─ irc/                   # IRC trajectories and irc_plot.png

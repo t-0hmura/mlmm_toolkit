@@ -31,7 +31,8 @@ mlmm mm-parm -i complex.pdb --ligand-charge 'GPP:-3,SAM:1' \
 
 Each residue that tleap does not know is parameterized with
 `antechamber -at gaff2 -c abcg2` (`-c bcc` with `--charge-method bcc`) and `parmchk2`, using its charge from `-l` (0
-if not given) and its multiplicity from `--ligand-mult` (1 if not given).
+if not given). Its multiplicity must be 1; `mm-parm` stops for a larger `--ligand-mult`, and such a ligand needs a
+topology supplied with `--parm`.
 `--ff-set` is `ff19SB` (default, OPC3 water) or `ff14SB` (TIP3P water).
 `--keep-temp` keeps the working directory `parm7build_*`, with the `.frcmod`
 and the tleap logs.

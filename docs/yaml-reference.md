@@ -206,6 +206,7 @@ calc:
  embedcharge_cutoff: null # MM point-charge cutoff from the ML region (Å); null = every MM atom except those 1-2 bonds from the ML region
  embedcharge_reference: null # structure on which embedcharge_cutoff is measured; null = the input PDB
  embedcharge_step: 0.001 # Numerical Hessian step for the embedding correction (unused by dft)
+ embedcharge_hessian: null # full or approx; null = approx for the xTB correction and MACE-POLAR, full for dft and a calc_file calculator with embed()
  xtb_cmd: xtb # xTB executable
  xtb_acc: 0.2 # xTB accuracy parameter
  xtb_workdir: tmp # xTB working directory
@@ -249,7 +250,7 @@ calc:
 - CLI `--model-indices` is always 1-based. YAML accepts a list or range string in
   `calc.model_indices`; set `calc.model_indices_base: 0` only for zero-based YAML data.
 - `backend` selects the high-level backend: `uma` (default), `orb`, `mace`, `aimnet2`, or PySCF/GPU4PySCF `dft`.
-- With `backend: dft`, `embedcharge: true` uses PySCF point charges and MM-site forces. Its Hessian is a finite difference of the complete ML/MM force so cross-response blocks are retained.
+- With `backend: dft`, `embedcharge: true` uses PySCF point charges and MM-site forces. Its Hessian is a finite difference of the PySCF forces on the ML atoms and the MM charges, so the ML–MM response is included.
 - Backend-specific model keys are only relevant when the corresponding backend is selected:
   - `uma_model`, `uma_task_name` — UMA backend only
   - `orb_model`, `orb_precision` — ORB backend only
@@ -713,7 +714,7 @@ and Hessian-family TS optimization. `hessian_dimer.neg_freq_thresh_cm` and
 `rsirfo.saddle_imaginary_threshold_cm` are other names for the same cutoff;
 two different values stop the run with an error.
 
-The default classifies ν < −5.00 cm⁻¹ as imaginary. n_imag gives the saddle order, and `n_negative_modes` counts every negative frequency. `n_negative_modes` does not change optimizer convergence. All signed physical modes and positive thermochemistry modes are retained.
+The default classifies ν < −5.00 cm⁻¹ as imaginary. n_imag gives the saddle order, and `n_negative_modes` counts every negative frequency. `n_negative_modes` does not change optimizer convergence. The output keeps every signed physical mode. Thermochemistry uses every positive mode and the absolute value of the negative modes from −`zero_cutoff_cm` to 0.
 
 **Notes:**
 - `active_dof_mode` selects which atoms participate in the vibrational analysis. `all` uses every atom; `ml-only` restricts to ML-region atoms; `partial` (default) uses ML + Movable-MM atoms; `unfrozen` uses every non-frozen atom. The CLI flag `--active-dof-mode` overrides the YAML value when explicitly passed.

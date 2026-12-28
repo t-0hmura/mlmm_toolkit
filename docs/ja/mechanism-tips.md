@@ -107,7 +107,7 @@ TS 最適化が成功すると、反応モードの虚振動が 1 つ出ます�
 ## 障壁を読む
 
 - scan の最高点は TS の候補です。障壁は TS 最適化の後の値で読んでください。
-- 障壁は、その段の直前の極小を基準にします。`all` は各セグメントの障壁を、そのセグメントの E(TS) − E(R) として出します。TS-only モードでは、IRC の両端のうちエネルギーの高いほうが R です。候補の機構を比べるときは、どの候補でも基準の R をそろえてください。
+- 障壁は、その段の直前の極小を基準にします。`all` は各セグメントの障壁を、そのセグメントの E(TS) − E(R) として出します。TS-only モードでは、最適化した後のエネルギーが高いほうの端点が R です。候補の機構を比べるときは、どの候補でも基準の R をそろえてください。
 - `--tsopt` の後、最適化した TS からの各セグメントの障壁は、`summary.log` の [3]（`Per-segment post-processing (TSOPT / Thermo / DFT)`）と `summary.json` の `post_segments[].mlip.barrier_kcal`（ML/MM のエネルギー）にあります。MEP 探索では、`summary.log` の [2]（`Segment-level MEP summary (ML/MM path)`）が TS 最適化の前の MEP の障壁です。[4]（`Energy diagrams (overview)`）はエネルギー図の表です。
 
 ## 使用上の注意点
