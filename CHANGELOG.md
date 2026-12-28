@@ -6,6 +6,47 @@ The format follows [Keep a Changelog](https://keepachangelog.com/).
 
 ## [Unreleased]
 
+## [0.11.0] — 2026-12-28
+
+### Breaking changes
+
+- `extract` and `all` choose the residues of the ML region by rule (contacts of the centers, then their salt-bridge, metal and hydrogen-bond partners), with at most 500 atoms including link hydrogens, instead of by a radius of 2.6 Å. Giving `-r`, `--radius-het2het` or `--exclude-backbone` selects by radius as before.
+- The structures in `segments/seg_XX/` are named `seg_XX_reactant`, `seg_XX_ts` and `seg_XX_product` instead of `reactant`, `ts` and `product`.
+- With `--embedcharge`, finite-difference Hessians of MACE-POLAR leave out the response of the ML region to moving charges in the MM–MM part, as the xTB correction does. `--embedcharge-hessian full` includes it.
+- The MACE model names `small`, `medium` and `large` are refused, because the two packages read them as different models. Use `off:small` (MACE-OFF23) or `mp:small` (MACE-MP).
+- `mm-parm` stops for ligands with a multiplicity above 1, whose charges had been computed as closed-shell, and for an unknown residue inside a chain, which had been built without its peptide bonds. Supply the topology with `--parm`.
+
+### Added
+
+- `extract` and `all` have `--selection`, `--max-atoms` and `--min-atoms`.
+- The Colab notebook has a choice between the rule and the radius, with the rule as default.
+- `--embedcharge-hessian full|approx` for the xTB correction and MACE-POLAR. With `--hessian-calc-mode Analytical`, MACE-POLAR includes the point charges in its analytical Hessian.
+- With `--thermo`, `all` reports the number of imaginary modes of R and P.
+
+### Changed
+
+- Static figures are drawn with matplotlib. Chrome and Kaleido are no longer needed.
+- MACE-POLAR with `--embedcharge` had been evaluated three times per structure. It is now evaluated once: 2.3 times faster, with 3.4 instead of 8.8 GiB of GPU memory (150 ML atoms).
+- Fewer model evaluations: analytical Hessians skip frozen atoms, `sp` and `--calc-file` calculators evaluate each structure once, and `all` reuses the energies and Hessians of its stages.
+
+### Fixed
+
+- Free energies: a mode between −5 and 0 cm⁻¹ was left out, while one between 0 and 5 cm⁻¹ was counted. Both now count with their absolute value.
+- IRC: large models were reported as converged midway, and a branch could end on a slope.
+- `all` from a TS: R and P were named by the energies before the endpoint optimization.
+- `all --no-preopt` with frozen atoms: every structure except the first was relaxed.
+- DMF: frozen atoms could move, which lowered the barrier.
+- `scan2d` could start a point from a distant structure. `scan` did not cover a requested dihedral range, and its trajectory lacked the starting structure of a two-sided scan.
+- `--flatten` could remove the mode being followed when no reference mode was given.
+- Dimer: the direction hardly rotated when many atoms were frozen.
+- `redund` and `dlc` coordinates: molecules held together only by hydrogen bonds were reported as converged too early.
+- Finite-difference Hessians in single precision lost accuracy far from the origin (six times larger errors at 50 Å).
+- UMA tasks other than `omol` received a spin multiplicity.
+- `dft` ignored the `nlc` setting.
+- `freq` failed with movable four-point water, and `--active-dof-mode all` left out the frozen layer.
+- `-l` with a residue inside a chain that the force field knows cut the chain in the topology.
+- `extract`: waters that share a residue number were taken as one residue, atoms listed after other residues were lost, and an mmCIF file with rows out of order gave ML regions with missing residues.
+
 ## [0.10.2] — 2026-12-28
 
 ### Fixed
