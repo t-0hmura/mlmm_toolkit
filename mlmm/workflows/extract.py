@@ -2253,10 +2253,12 @@ def _assert_atom_ordering_identical(structs: List[PDB.Structure.Structure]):
     templates = [getattr(st, "_mlmm_coordinate_template", None) for st in structs]
     full_names = all(t is not None and t.source_format == "mmcif" for t in templates)
 
-    def signature(st: PDB.Structure.Structure) -> List[str]:
-        # The rows of the file: the residues of an mmCIF input may have been sorted since.
-        template = getattr(st, "_mlmm_coordinate_template", None)
-        rows = {id(record): row for row, record in enumerate(template.records)} if template else {}
+    def signature(st: PDB.Structure.Structure, by_row: bool = False) -> List[str]:
+        # Models are written in the order of the structure. mmCIF inputs must also agree row by
+        # row, because their residues may have been sorted since they were read.
+        rows = {}
+        if by_row:
+            rows = {id(record): row for row, record in enumerate(getattr(st, "_mlmm_coordinate_template").records)}
         sig: List[Tuple[int, str]] = []
         for model in st:
             for chain in model:
@@ -2266,7 +2268,7 @@ def _assert_atom_ordering_identical(structs: List[PDB.Structure.Structure]):
                     base = f"{auth_chain}|{het}|{auth_resseq}{auth_icode}|{auth_resname}"
                     for atom in res:
                         name = atom.xtra["mlmm_atom_site"].atom_name if full_names else atom.get_name()
-                        row = rows[id(atom.xtra["mlmm_atom_site"])] if template else len(sig)
+                        row = rows[id(atom.xtra["mlmm_atom_site"])] if by_row else len(sig)
                         sig.append((row, base + f"|{name}"))
         return [entry for _row, entry in sorted(sig)]
     sig0 = signature(structs[0])
@@ -2278,7 +2280,9 @@ def _assert_atom_ordering_identical(structs: List[PDB.Structure.Structure]):
         # order flip in a mid-chain GLU) must raise, not just first/last-10.
         # A prior first10/last10 spot-check AND-gate let reordered middles pass
         # silently -> positionally-mispaired R/P endpoints -> nonphysical coord.
-        if sig0 != sigi:
+        if sig0 != sigi or (
+            full_names and signature(structs[0], by_row=True) != signature(structs[i], by_row=True)
+        ):
             raise ValueError(f"[multi] Atom order mismatch between input #1 and input #{i+1}.")
 
 

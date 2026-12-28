@@ -98,3 +98,29 @@ def test_charge_of_a_file_with_atoms_after_their_residue(tmp_path):
             assert _derive_charge_from_ligand_charge_when_extract_skipped(prepared.source_path, "LIG:0") == -1
         finally:
             prepared.cleanup()
+
+
+def test_pdb_and_mmcif_inputs_with_a_late_ligand_hydrogen_are_read_together(tmp_path):
+    rows = [("HETATM", "C1", "LIG", 1, (0.0, 0.0, 0.0)), ("ATOM", "CA", "ALA", 2, (7.0, 3.0, 0.0)),
+            ("HETATM", "H1", "LIG", 1, (1.0, 0.0, 0.0))]
+    pdb = tmp_path / "a.pdb"
+    pdb.write_text("".join(
+        f"{record:<6s}{i:5d}  {name:<3s} {resname} A{resseq:4d}    {x:8.3f}{y:8.3f}{z:8.3f}  1.00  0.00          {name[0]:>2s}\n"
+        for i, (record, name, resname, resseq, (x, y, z)) in enumerate(rows, 1)) + "END\n", encoding="utf-8")
+    result = extract_api([str(pdb), _cif(tmp_path / "b.cif", rows)], "A:1,A:2", [str(tmp_path / "m.pdb")],
+                         radius=0.0, add_linkh=False)
+    assert len(result["counts"]) == 2
+
+
+def test_models_written_in_different_orders_are_rejected(tmp_path):
+    # Residue 3 occurs twice, and the peptide bond that asks for sorting exists in one file only.
+    paths = []
+    for tag, shift in (("r", 0.0), ("p", 1.07)):
+        source = tmp_path / f"{tag}.cif"
+        _cif(source, [("ATOM", "N", "ALA", 2, (1.33 + shift, 0.0, 0.0)), ("ATOM", "CA", "ALA", 2, (2.1 + shift, 1.2, 0.0)),
+                      ("ATOM", "CA", "ALA", 1, (-0.8, 1.2, 0.0)), ("ATOM", "C", "ALA", 1, (0.0, 0.0, 0.0)),
+                      ("ATOM", "CA", "ALA", 3, (9.0, 9.0, 9.0)), ("ATOM", "CA", "ALA", 13, (19.0, 9.0, 9.0))])
+        source.write_text(source.read_text().replace(" A 1 13 ? ", " A 1 3 ? "), encoding="utf-8")
+        paths.append(str(source))
+    with pytest.raises(ValueError, match="order"):
+        extract_api(paths, "A:1,A:2,A:3,A:13", [str(tmp_path / f"m{i}.pdb") for i in range(2)], radius=0.0, add_linkh=False)

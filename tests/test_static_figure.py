@@ -20,6 +20,8 @@ SIGNATURES = {".png": b"\x89PNG", ".jpg": b"\xff\xd8", ".pdf": b"%PDF", ".svg": 
 def _no_subprocess(monkeypatch):
     import subprocess
 
+    import matplotlib.font_manager  # noqa: F401  (lists the fonts with fc-list the first time)
+
     def forbidden(*args, **kwargs):
         pytest.fail("A figure started another process")
 
