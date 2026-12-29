@@ -104,9 +104,9 @@ If n_imag is not 1, or the mode does not move the atoms of the intended reaction
 
 | Result | What to try |
 | --- | --- |
-| n_imag = 0 | The candidate is not near a saddle. Get a better candidate from a path search or a scan. In `all`, `--refine-path` runs a recursive `path-search` that resolves the HEI more finely; it costs more, because each new step gets its own TS optimization and IRC. |
+| n_imag = 0 | Either the candidate is not near a saddle, or {ref}`the optimization lost the reaction mode <lost-reaction-mode>`. In the first case, get a better candidate from a path search or a scan. In `all`, `--refine-path` runs a recursive `path-search` that resolves the HEI more finely; it costs more, because each new step gets its own TS optimization and IRC. |
 | n_imag ≥ 2 | Watch each mode. If your computational resources allow, re-optimizing with `--precision fp64` is recommended. Alternatively, try `--flatten`, which adds a step that removes the extra imaginary modes. On HPC, `--precision fp64` is recommended. |
-| One mode, but the wrong motion | Check which atoms move, and start from a candidate closer to the intended reaction. |
+| One mode, but the wrong motion | Check which atoms move, and start from a candidate closer to the intended reaction. If the candidate had the imaginary mode of the reaction, check whether {ref}`the optimization lost it <lost-reaction-mode>`. |
 
 For example, to retry in fp64 with flattening on:
 
@@ -114,6 +114,50 @@ For example, to retry in fp64 with flattening on:
 mlmm tsopt -i ts_guess.pdb --parm7 real.parm7 --model-pdb ml_region.pdb -q 0 -m 1 \
     --precision fp64 --flatten -o result_tsopt
 ```
+
+(lost-reaction-mode)=
+### When the optimization loses the reaction mode
+
+Even when the candidate has the imaginary mode of the reaction, `tsopt` can lose it during optimization and end with n_imag = 0 or a mode for another motion. The main cause is drift in the approximate Hessian. RS-P-RFO, RS-I-RFO, and TRIM recompute the exact Hessian only every 500 cycles by default and update it approximately from force changes in between. When the curvature or direction of the reaction mode changes sharply, as in a hydrogen transfer, the approximation departs from the actual curvature, and the optimizer follows a direction away from the saddle.
+
+**Check**: run `freq` on the candidate to see whether it has the imaginary mode of the reaction. If needed, save intermediate structures with `--dump` and compare their exact-Hessian imaginary modes with those of the candidate.
+
+```bash
+# Imaginary modes of the candidate
+mlmm freq -i ts_guess.pdb --parm7 real.parm7 --model-pdb ml_region.pdb \
+    -q 0 -m 1 -o freq_start
+
+# Keep the structures of the first 20 cycles (it stops unconverged, as intended)
+mlmm tsopt -i ts_guess.pdb --parm7 real.parm7 --model-pdb ml_region.pdb \
+    -q 0 -m 1 --dump --max-cycles 21 -o check
+
+# Extract the structure after 10 cycles (frame 11) and check it
+T=check/optimization_all_trj.xyz; N=$(head -1 $T); k=11
+sed -n "$(( (k-1)*(N+2)+1 )),$(( k*(N+2) ))p" $T > frame_$k.xyz
+mlmm freq -i frame_$k.xyz --ref-pdb ts_guess.pdb --parm7 real.parm7 --model-pdb ml_region.pdb \
+    -q 0 -m 1 -o freq_$k
+```
+
+Check several structures, for example after 5, 10, 15, and 20 cycles.
+
+| Imaginary mode of the reaction | What it means |
+| --- | --- |
+| Missing in the candidate | The candidate is not near a saddle. Get a better one |
+| Present in the candidate, but missing in the final result (weakens or disappears along the run) | The optimization lost it on the way. Retry as below |
+
+**Fix**: recompute the exact Hessian more often and retry from the same candidate. Write this to `recalc.yaml` and pass it with `--config`:
+
+```yaml
+rsirfo:
+  hessian_recalc: 5   # default: 500
+```
+
+```bash
+mlmm tsopt -i ts_guess.pdb --parm7 real.parm7 --model-pdb ml_region.pdb \
+    -q 0 -m 1 --config recalc.yaml -o result_tsopt_recalc
+```
+
+A shorter interval needs more Hessian evaluations and takes longer. If the mode is still lost, get another candidate from a path search or a scan. `all` takes the same `--config`.
 
 For more ideas, see {ref}`When the TS search fails <ts-search-fails>`; for other failures, see [Troubleshooting](troubleshooting.md).
 

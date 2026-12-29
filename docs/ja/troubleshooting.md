@@ -224,6 +224,7 @@ IPOPT/MUMPS が並列版 BLIS を使う環境では、入れ子の並列化で�
   2. YAML でステップサイズを小さくする。[YAML 設定の一覧](yaml-reference.md#ts-最適化セクション) を参照してください。
   3. 経路のよりよい HEI（最高エネルギーのイメージ）など、別の候補から始める。{ref}`TS が得られないとき <ja-ts-search-fails>` を参照してください。
 - **n_imag ≥ 2 が残るときの対処**：`--flatten` を付けて最適化し直すか、収束の基準をデフォルトの `baker` から `gau_tight` か `gau_vtight` に締めてください（単独では `tsopt --thresh`、`all` では `--thresh-post`）。Hessian の範囲を広げる、`--refine-path` などのほかの対処は {ref}`TS が得られないとき <ja-ts-search-fails>` にまとめてあります。
+- **候補にあった反応の虚振動が、最適化後にないときの対処**：途中の近似 Hessian のずれが主な原因です。厳密な Hessian を計算し直す間隔を短くして（YAML の `rsirfo.hessian_recalc` を `5` など）、同じ候補からやり直してください。それでも見失う場合は、別の候補を作ってください。確認方法は {ref}`最適化の途中で反応モードを見失う場合 <ja-lost-reaction-mode>` にあります。
 
 (ja-troubleshooting-irc)=
 ### IRC が正常に終了しない

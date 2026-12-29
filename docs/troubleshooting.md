@@ -230,6 +230,7 @@ Try in order:
   2. Reduce the step size in YAML; see [YAML Reference](yaml-reference.md#ts-optimization-sections).
   3. Start from another candidate, such as a better HEI (highest-energy image) of the path; see {ref}`When the TS search fails <ts-search-fails>`.
 - **Fix when n_imag ≥ 2 remains**: re-optimize with `--flatten`, or tighten the convergence preset from the default `baker` to `gau_tight` or `gau_vtight` (`tsopt --thresh` or `all --thresh-post`). Other moves, such as a wider Hessian or `--refine-path`, are in {ref}`When the TS search fails <ts-search-fails>`.
+- **Fix when the candidate had the imaginary mode of the reaction but the result does not**: drift in the approximate Hessian is the main cause. Recompute the exact Hessian more often (YAML `rsirfo.hessian_recalc`, for example `5`) and retry from the same candidate; if the mode is still lost, get another candidate. See {ref}`When the optimization loses the reaction mode <lost-reaction-mode>`.
 
 (troubleshooting-irc)=
 ### IRC does not terminate properly

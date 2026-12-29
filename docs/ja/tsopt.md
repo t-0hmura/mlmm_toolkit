@@ -104,9 +104,9 @@ n_imag が 1 でない場合や、モードが狙った反応の原子を動か�
 
 | 結果 | 試すこと |
 | --- | --- |
-| n_imag = 0 | 候補が鞍点から遠い状態です。経路探索や scan でよりよい候補を作ってください。`all` では `--refine-path` で再帰的な `path-search` を実行し、HEI を細かく求め直せます。増えた素過程のそれぞれに TS 最適化と IRC がかかるため、計算量は増えます |
+| n_imag = 0 | 候補が鞍点から遠いか、`tsopt` が{ref}`最適化の途中で反応モードを見失っています <ja-lost-reaction-mode>`。候補が遠い場合は、経路探索や scan でよりよい候補を作ってください。`all` では `--refine-path` で再帰的な `path-search` を実行し、HEI を細かく求め直せます。増えた素過程のそれぞれに TS 最適化と IRC がかかるため、計算量は増えます |
 | n_imag ≥ 2 | 各モードの動きを確かめてください。計算資源が許せば、`--precision fp64` で最適化し直すことを推奨します。あるいは、虚振動を取り除く過程を加える `--flatten` をお試しください。HPC では、`--precision fp64` を使うことをお勧めします |
-| モードは 1 つだが動きが違う | どの原子が動くかを確かめ、狙った反応に近い候補から始めてください |
+| モードは 1 つだが動きが違う | どの原子が動くかを確かめ、狙った反応に近い候補から始めてください。候補に反応の虚振動があった場合は、{ref}`途中で見失っていないか <ja-lost-reaction-mode>` を確認してください |
 
 例として、fp64 で、flatten を有効にしてやり直す場合は次のようにします。
 
@@ -114,6 +114,50 @@ n_imag が 1 でない場合や、モードが狙った反応の原子を動か�
 mlmm tsopt -i ts_guess.pdb --parm7 real.parm7 --model-pdb ml_region.pdb -q 0 -m 1 \
     --precision fp64 --flatten -o result_tsopt
 ```
+
+(ja-lost-reaction-mode)=
+### 最適化の途中で反応モードを見失う場合
+
+候補に反応の虚振動があっても、`tsopt` が途中でそれを見失い、n_imag = 0 や狙った反応と違うモードで終わることがあります。主な原因は、途中の近似 Hessian のずれです。RS-P-RFO・RS-I-RFO・TRIM が厳密な Hessian を計算し直すのはデフォルトで 500 サイクルごとのため、その間は力の変化をもとに近似で更新します。水素移動のように反応モードの曲率や向きが急に変わると、近似が実際の曲率からずれ、最適化が鞍点から外れた方向へ進んでしまいます。
+
+**確認**: まず候補に反応の虚振動があるかを `freq` で確認します。必要なら `--dump` で途中の構造を残し、厳密な Hessian の虚振動を候補の虚振動と比べます。
+
+```bash
+# 候補の虚振動
+mlmm freq -i ts_guess.pdb --parm7 real.parm7 --model-pdb ml_region.pdb \
+    -q 0 -m 1 -o freq_start
+
+# 最初の 20 サイクルの構造を残す（未収束で終わって構いません）
+mlmm tsopt -i ts_guess.pdb --parm7 real.parm7 --model-pdb ml_region.pdb \
+    -q 0 -m 1 --dump --max-cycles 21 -o check
+
+# 10 サイクル後の構造（11 フレーム目）を取り出して確認する
+T=check/optimization_all_trj.xyz; N=$(head -1 $T); k=11
+sed -n "$(( (k-1)*(N+2)+1 )),$(( k*(N+2) ))p" $T > frame_$k.xyz
+mlmm freq -i frame_$k.xyz --ref-pdb ts_guess.pdb --parm7 real.parm7 --model-pdb ml_region.pdb \
+    -q 0 -m 1 -o freq_$k
+```
+
+5・10・15・20 サイクル後のように、いくつかの構造で確認してください。
+
+| 反応の虚振動 | 判断 |
+| --- | --- |
+| 候補にない | 候補が鞍点から遠い状態です。よりよい候補を作ってください |
+| 候補にはあるが、最適化後にない（途中の構造で弱まるか消える） | 最適化の途中で見失っています。下の方法でやり直してください |
+
+**対処**: 厳密な Hessian を計算し直す間隔を短くして、同じ候補からやり直してください。次の内容を `recalc.yaml` に書き、`--config` で渡します。
+
+```yaml
+rsirfo:
+  hessian_recalc: 5   # デフォルトは 500
+```
+
+```bash
+mlmm tsopt -i ts_guess.pdb --parm7 real.parm7 --model-pdb ml_region.pdb \
+    -q 0 -m 1 --config recalc.yaml -o result_tsopt_recalc
+```
+
+間隔を短くするほど Hessian の計算が増え、時間がかかります。それでも見失う場合は、経路探索や scan で別の候補を作ってください。`all` にも同じ `--config` を渡せます。
 
 ほかの対処法は {ref}`TS が得られないとき <ja-ts-search-fails>` に、そのほかの失敗は [トラブルシューティング](troubleshooting.md) にあります。
 

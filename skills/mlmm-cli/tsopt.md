@@ -124,7 +124,11 @@ cycle threshold.
   endpoint optimization after IRC in `all`.
 - n_imag = 0 is a failed TS optimization, even when the optimizer stopped
   normally. `--flatten` can remove surplus imaginary modes but cannot create a
-  missing reaction direction. Improve the MEP or the starting guess;
+  missing reaction direction. If the candidate had the reaction mode, the
+  optimization lost it: check it and retry with a shorter
+  `rsirfo.hessian_recalc`
+  ([ts-strategy.md](../mlmm-overview/ts-strategy.md#3-wrong-n_imag-after-ts-optimization)).
+  Otherwise improve the MEP or the starting guess;
   `all --refine-path` is opt-in because recursive refinement can split a poor
   path into several costly segments.
 - n_imag of 2 or more: watch each `vib/imag_*_trj.xyz` to decide whether the
