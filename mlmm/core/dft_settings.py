@@ -406,10 +406,12 @@ def resolve_dft_settings(
                 + ", ".join(unknown_serialized)
             )
         nested = {**serialized, **nested}
-    raw = {**nested, **{k: v for k, v in dict(cli_values or {}).items() if v is not None}}
+    explicit = {k: v for k, v in dict(cli_values or {}).items() if v is not None}
+    raw = {**nested, **explicit}
 
-    functional = raw.get("functional", raw.get("func"))
-    basis = raw.get("basis")
+    split = explicit if "func_basis" in explicit else raw
+    functional = split.get("functional", split.get("func"))
+    basis = split.get("basis")
     if raw.get("func_basis") is not None:
         parsed_func, parsed_basis = parse_func_basis(raw["func_basis"])
         if functional is not None and str(functional) != parsed_func:
@@ -447,12 +449,17 @@ def resolve_dft_settings(
     def _resolved(name: str, section: str, attribute: str, default: Any, cast):
         direct = raw.get(name)
         detailed = pyscf_cfg.get(section, {}).get(attribute)
-        if direct is not None and detailed is not None and str(direct) != str(detailed):
-            raise click.BadParameter(
-                f"calc.dft.{name} conflicts with calc.dft.pyscf.{section}.{attribute}."
-            )
-        value = direct if direct is not None else detailed if detailed is not None else default
         try:
+            if cast is float:
+                if detailed is not None:
+                    detailed = pyscf_cfg[section][attribute] = float(detailed)
+                if direct is not None:
+                    direct = float(direct)
+            if direct is not None and detailed is not None and str(direct) != str(detailed):
+                raise click.BadParameter(
+                    f"calc.dft.{name} conflicts with calc.dft.pyscf.{section}.{attribute}."
+                )
+            value = direct if direct is not None else detailed if detailed is not None else default
             return _exact_int(value, f"calc.dft.{name}") if cast is int else cast(value)
         except (TypeError, ValueError) as exc:
             raise click.BadParameter(

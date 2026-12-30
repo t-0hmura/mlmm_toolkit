@@ -163,6 +163,11 @@ def _apply_attributes(obj: Any, values: Mapping[str, Any], path: str) -> None:
             raise ValueError(f"{path}.{name} is not a YAML-safe value.")
         if not hasattr(obj, name) or callable(getattr(obj, name)):
             raise ValueError(f"Unknown or callable PySCF attribute {path}.{name}.")
+        current = getattr(obj, name)
+        if isinstance(value, str) and (
+            isinstance(current, float) or (current is None and path == "pyscf.mf" and name == "conv_tol_grad")
+        ):
+            value = float(value)
         setattr(obj, name, value)
 
 
@@ -805,7 +810,15 @@ class DFTBackend:
 
     @property
     def supports_analytical_hessian(self) -> bool:
-        return not self.settings.embedcharge
+        if self.settings.embedcharge:
+            return False
+        if self.settings.multiplicity == 1 or self.settings.is_hf:
+            return True
+        from pyscf import dft, gto
+
+        method = dft.UKS(gto.M(verbose=0), xc=self.settings.functional)
+        method.nlc = self.settings.pyscf.get("mf", {}).get("nlc", method.nlc)
+        return not method.do_nlc()
 
     def set_embedding(self, coords, charges, indices) -> None:
         self._mm_indices = list(map(int, indices))

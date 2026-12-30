@@ -1060,7 +1060,7 @@ def cli(
 
             all_trj_blocks: List[str] = []
             # Join the reversed first leg to the second at the saved center.
-            _bidir_saved_geom = None
+            _bidir_saved_coords = None
             _bidir_pass1_trj: List[str] = []
             _bidir_center_trj = ""
 
@@ -1068,15 +1068,15 @@ def cli(
                 # Bidirectional support: snapshot before pass 1
                 stage_idx_0 = k - 1  # 0-based
                 if stage_idx_0 in _bidir_snapshot_before:
-                    _bidir_saved_geom = _snapshot_geometry(geom)
+                    _bidir_saved_coords = geom.cart_coords.copy()
                     _bidir_pass1_trj = []
                     _bidir_center_trj = _coords3d_to_xyz_string(
                         geom, energy=unbiased_energy_hartree(geom, base_calc),
                     )
                 # Bidirectional support: restore geometry before pass 2
-                if stage_idx_0 in _bidir_reset_before and _bidir_saved_geom is not None:
+                if stage_idx_0 in _bidir_reset_before and _bidir_saved_coords is not None:
                     emit("[bidir] Restoring initial geometry for reverse-direction pass.", narrative=True)
-                    geom.coords = _bidir_saved_geom.coords.copy()
+                    geom.cart_coords = _bidir_saved_coords
 
                 stage_dir = out_dir_path / f"stage_{k:02d}"
                 stage_dir.mkdir(parents=True, exist_ok=True)
@@ -1404,7 +1404,6 @@ def cli(
             stage_entry: Dict[str, Any] = {
                 "index": srec["index"],
                 "n_steps": srec["num_steps"],
-                "converged": srec.get("converged"),
                 "bond_changes": srec.get("bond_change", {}),
                 "coordinates": srec.get("coordinates", []),
                 "pairs_1based": srec.get("pairs_1based"),
@@ -1422,7 +1421,6 @@ def cli(
                 stage_entry["optimizer_status"] = srec["optimizer_status"]
             if srec.get("stop_reason"):
                 stage_entry["stop_reason"] = srec["stop_reason"]
-            json_stages.append(stage_entry)
 
             # the stage leaf is usable only when EVERY step converged
             # and (when requested) the endopt converged. A converged final step
@@ -1434,6 +1432,8 @@ def cli(
                 _stage_conv = _combine_step_convergence(
                     _steps + [_eo if isinstance(_eo, bool) else None]
                 )
+            stage_entry["converged"] = _stage_conv
+            json_stages.append(stage_entry)
             _fe = srec.get("final_energy_hartree")
             _energy_valid = (
                 isinstance(_fe, (int, float, np.integer, np.floating))

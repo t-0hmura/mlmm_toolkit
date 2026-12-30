@@ -25,6 +25,7 @@ import numpy as np
 
 from mlmm.core.defaults import BFACTOR_ML, BFACTOR_MOVABLE_MM, BFACTOR_FROZEN
 from mlmm.core.result_commit import commit_payloads
+from mlmm.io.structure_formats import _internal_atom_serial
 
 
 _FLOAT_RE = r"[-+]?\d*\.?\d+(?:[eE][-+]?\d+)?"
@@ -302,7 +303,7 @@ def _format_pdb_atom_line(
     rs = int(res_seq)
     el = _normalize_element_symbol(element)
     return (
-        f"ATOM  {serial:5d} {an:>4s} {rn:>3s} {ch:1s}{rs:4d}    "
+        f"ATOM  {_internal_atom_serial(serial - 1):5d} {an:>4s} {rn:>3s} {ch:1s}{rs:4d}    "
         f"{x:8.3f}{y:8.3f}{z:8.3f}"
         f"{1.00:6.2f}{bfac:6.2f}          {el:>2s}\n"
     )
@@ -504,7 +505,7 @@ def cli(
         prefix = Path(out_prefix)
     prefix = prefix.resolve()
 
-    xyz_path = prefix.with_suffix(".xyz")
+    xyz_path = prefix.parent / f"{prefix.name}.xyz"
     pdb_path = prefix.parent / f"{prefix.name}_layered.pdb"
     for destination in (xyz_path, pdb_path):
         for source in (input_path, ref_pdb):

@@ -5,6 +5,7 @@ import numpy as np
 from pysisyphus.Geometry import Geometry
 from pysisyphus.intcoords.exceptions import NeedNewInternalsException
 from pysisyphus.optimizers.closures import bfgs_multiply, get_update_mu_reg
+from pysisyphus.optimizers.exceptions import OptimizationError
 from pysisyphus.optimizers.hessian_updates import double_damp
 from pysisyphus.optimizers.Optimizer import Optimizer
 from pysisyphus.optimizers.restrict_step import scale_by_max_step
@@ -81,6 +82,8 @@ class LBFGS(Optimizer):
 
         self.coord_diffs = list()
         self.grad_diffs = list()
+        self._previous_internal = getattr(geometry, "internal", None)
+        self._skip_cross_basis_update = False
         super().__init__(geometry, max_step=max_step, **kwargs)
 
         self.beta = beta
@@ -127,6 +130,7 @@ class LBFGS(Optimizer):
     def reset(self):
         self.coord_diffs = list()
         self.grad_diffs = list()
+        self._skip_cross_basis_update = getattr(self.geometry, "internal", None) is not None
 
     # Subclass restart keys a checkpoint must carry for a bit-exact resume; the
     # loader rejects a checkpoint missing any of them before changing state.
@@ -160,6 +164,8 @@ class LBFGS(Optimizer):
             "mu_reg": self.mu_reg,
             "tot_adapt_mu_cycles": self.tot_adapt_mu_cycles,
         }
+        if self._skip_cross_basis_update:
+            opt_restart_info["_skip_cross_basis_update"] = True
         return opt_restart_info
 
     def _set_opt_restart_info(self, opt_restart_info):
@@ -173,6 +179,7 @@ class LBFGS(Optimizer):
         # mu_reg may be None (regularization off) or a float; restore verbatim.
         self.mu_reg = opt_restart_info["mu_reg"]
         self.tot_adapt_mu_cycles = int(opt_restart_info["tot_adapt_mu_cycles"])
+        self._skip_cross_basis_update = opt_restart_info.get("_skip_cross_basis_update", False)
 
     def get_lbfgs_step(self, forces):
         return bfgs_multiply(
@@ -186,6 +193,14 @@ class LBFGS(Optimizer):
         )
 
     def optimize(self):
+        internal = getattr(self.geometry, "internal", None)
+        if internal is not self._previous_internal:
+            self.reset()
+            self._previous_internal = internal
+            self._skip_cross_basis_update = True
+        skip_cross_basis_update = self._skip_cross_basis_update
+        self._skip_cross_basis_update = False
+
         if self.is_cos and self.align:
             rot_vecs, rot_vec_lists, _ = self.fit_rigid(
                 vector_lists=(
@@ -202,8 +217,10 @@ class LBFGS(Optimizer):
             self.grad_diffs = rot_grad_diffs
 
         forces = self.geometry.forces
-        self.forces.append(forces)
         energy = self.geometry.energy
+        if not np.all(np.isfinite(energy)) or not np.all(np.isfinite(forces)):
+            raise OptimizationError("Non-finite energy or forces in L-BFGS evaluation.")
+        self.forces.append(forces)
         self.energies.append(energy)
         norm = np.linalg.norm(forces)
         if not self.is_cos:
@@ -244,11 +261,12 @@ class LBFGS(Optimizer):
                 self._trial_max_step * 2.0,
             )
 
-        if (
-            not trial_rejected
+        same_basis = (
+            not skip_cross_basis_update
             and len(self.forces) > 1
             and self.forces[-2].size == forces.size
-        ):
+        )
+        if not trial_rejected and same_basis:
             y = self.forces[-2] - forces
             s = self.steps[-1]
             if self.double_damp:
@@ -267,9 +285,7 @@ class LBFGS(Optimizer):
         ###############
 
         ip_gradient, ip_step = None, None
-        # A rebuild of internal coordinates can change their number.
-        same_size = len(self.forces) > 1 and self.forces[-2].size == forces.size
-        if self.line_search and len(self.energies) > 1 and same_size:
+        if self.line_search and len(self.energies) > 1 and same_basis:
             ip_energy, ip_gradient, ip_step = poly_line_search(
                 energy, self.energies[-2], -forces, -self.forces[-2], self.steps[-1]
             )
@@ -288,7 +304,7 @@ class LBFGS(Optimizer):
         # the first step will be steepest descent, which is independent of
         # self.mu_reg, so this loop would never break.
         adapt_mu_cycles = 0
-        while self.mu_reg and (self.cur_cycle > 0):
+        while self.mu_reg and self.cur_cycle > 0 and not skip_cross_basis_update:
             self.log(
                 f"Adapt μ_reg={self.mu_reg:.6f}, norm(step)={np.linalg.norm(step):.6f}"
             )
@@ -296,6 +312,8 @@ class LBFGS(Optimizer):
                 raise Exception("Adapation of mu_reg failed! Breaking!")
             try:
                 trial_energy = self.geometry.get_energy_at(self.geometry.coords + step)
+                if not np.all(np.isfinite(trial_energy)):
+                    raise OptimizationError("Non-finite trial energy in L-BFGS evaluation.")
                 self.mu_reg, recompute_step = self.update_mu_reg(
                     self.mu_reg, energy, trial_energy, -forces, step
                 )

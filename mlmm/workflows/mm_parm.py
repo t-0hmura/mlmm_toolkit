@@ -38,6 +38,7 @@ DisulfidePair = Tuple[DisulfideResidue, DisulfideResidue]
 from mlmm.core.residue_data import (  # single source of truth (was a drifted local copy)
     AMINO_ACIDS,
     ION,
+    N_TERMINAL_RESNAMES,
     WATER_RES,
     DISULFIDE_CUTOFF,
 )
@@ -361,6 +362,49 @@ def copy_pdb_no_fix(pdb_path: Path, tmpdir: Path) -> Path:
     return fixed_pdb
 
 
+_LEAP_WATER_ATOM_NAMES = {
+    "OW": "O", "OH2": "O", "OD": "O", "HW1": "H1", "HW2": "H2",
+    "1H": "H1", "2H": "H2", "D1": "H1", "D2": "H2", "1D": "H1", "2D": "H2",
+}
+# Mixed-case unit names from AmberTools atomic_ions.lib.
+_LEAP_ION_ALIASES = {
+    name.upper(): name for name in (
+        "Na+", "Cl-", "Be", "Ra", "Sn", "Dy", "Er", "Hf", "Nd", "Pu", "Sm", "Th", "Tm", "Zr",
+    )
+}
+
+
+def _prepare_leap_solvent_names(pdb_path: Path, tmpdir: Path) -> Path:
+    """Use the selected LEaP water and ion templates for recognized aliases."""
+    with pdb_path.open(encoding="ascii", errors="surrogateescape", newline="") as stream:
+        lines = stream.readlines()
+    changed = False
+    for i, line in enumerate(lines):
+        if not line.startswith(("ATOM  ", "HETATM")):
+            continue
+        name = line[17:21].strip()
+        key = name.upper()
+        original_atom = atom = line[12:16].strip()
+        if key in WATER_RES:
+            residue = key if key in {"WAT", "HOH"} else "WAT"
+            atom = _LEAP_WATER_ATOM_NAMES.get(atom.upper(), atom)
+        elif key in _LEAP_ION_ALIASES:
+            residue = _LEAP_ION_ALIASES[key]
+            if atom.upper().rstrip("+-") == key.rstrip("+-"):
+                atom = residue
+        else:
+            continue
+        if (residue, atom) != (name, original_atom):
+            lines[i] = f"{line[:12]}{atom:>4s}{line[16]}{residue:>3s} {line[21:]}"
+            changed = True
+    if not changed:
+        return pdb_path
+    normalized = tmpdir / "fixed_solvent.pdb"
+    with normalized.open("w", encoding="ascii", errors="surrogateescape", newline="") as stream:
+        stream.writelines(lines)
+    return normalized
+
+
 def add_hydrogens_with_pdbfixer(pdb_in: Path, pdb_out: Path, ph: float) -> None:
     """
     Add hydrogens at the specified pH using PDBFixer, without adding missing heavy atoms/residues.
@@ -504,7 +548,7 @@ def rename_disulfide_cys_to_cyx(
     ss_pairs: List[DisulfidePair],
 ) -> int:
     """
-    Rename CYS -> CYX for every residue taking part in a detected disulfide.
+    Rename CYS -> CYX and remove HG for residues taking part in a detected disulfide.
 
     tleap's ``bond`` only adds the S-S connection; it does not strip the CYS
     template's HG. A disulfide cysteine left named CYS therefore keeps HG and
@@ -518,7 +562,7 @@ def rename_disulfide_cys_to_cyx(
     renamed_res: Set[DisulfideResidue] = set()
     with open(pdb_in, "r") as fi, open(pdb_out, "w") as fo:
         for line in fi:
-            if line.startswith(("ATOM", "HETATM")) and len(line) >= 26:
+            if line.startswith(("ATOM", "HETATM")) and len(line) >= 27:
                 resname = line[17:20].strip()
                 chain = line[21]
                 icode = line[26].strip()
@@ -527,10 +571,12 @@ def rename_disulfide_cys_to_cyx(
                 except ValueError:
                     fo.write(line)
                     continue
-                if (chain, resseq, icode) in targets:
+                if (chain, resseq, icode) in targets and resname in {"CYS", "CYX"}:
                     if resname == "CYS":
                         line = line[:17] + "CYX" + line[20:]
                         renamed_res.add((chain, resseq, icode))
+                    if line[12:16].strip() == "HG":
+                        continue
             fo.write(line)
     return len(renamed_res)
 
@@ -663,12 +709,24 @@ def insert_ter_around_special_residues(
         nonlocal prev_residue_lines, current_residue_lines, current_key, last_written_was_TER
         if current_residue_lines is None:
             return
+        starts_segment = prev_residue_lines is None
         if prev_residue_lines is not None:
-            if is_special(prev_residue_lines[0]) != is_special(current_residue_lines[0]) or peptide_break(
-                prev_residue_lines,
-                current_residue_lines,
-            ):
+            starts_segment = (
+                is_special(prev_residue_lines[0]) != is_special(current_residue_lines[0])
+                or peptide_break(prev_residue_lines, current_residue_lines)
+            )
+            if starts_segment:
                 write_ter_if_needed()
+        resname = current_residue_lines[0][17:20].strip()
+        if (starts_segment and (resname == "HIS" or f"N{resname}" in N_TERMINAL_RESNAMES)
+                and not is_special(current_residue_lines[0])):
+            names = {atom_name(line) for line in current_residue_lines}
+            terminal_h = "H2" if resname == "PRO" else "H1"
+            if {"N", "H"} <= names and terminal_h not in names:
+                current_residue_lines = [
+                    f"{line[:12]} {terminal_h} {line[16:]}" if atom_name(line) == "H" else line
+                    for line in current_residue_lines
+                ]
         out_lines.extend(current_residue_lines)
         last_written_was_TER = False
         prev_residue_lines = current_residue_lines
@@ -989,6 +1047,15 @@ def write_tleap_input(
     tleap_in.write_text("\n".join(lines) + "\n", encoding="utf-8")
 
 
+def _tleap_log_details(log: Path, keep_temp: bool) -> str:
+    if keep_temp:
+        return f"See {log.resolve()}."
+    lines = log.read_text(encoding="utf-8", errors="replace").splitlines()
+    errors = [line for line in lines if "FATAL" in line or "Error:" in line]
+    excerpt = "\n".join((errors or lines)[-12:]).strip()
+    return excerpt or "LEaP did not write any diagnostics."
+
+
 def ambertools_route(
     pdb: Path,
     out_prefix: str,
@@ -1028,8 +1095,7 @@ def ambertools_route(
     if ff_set == "ff19SB":
         (tmpdir / FF19SB_LJ_FRCMOD_NAME).write_text(FF19SB_LJ_FRCMOD, encoding="ascii")
 
-    # PDB as-is, optional TER insertion
-    fixed_pdb = copy_pdb_no_fix(pdb, tmpdir)
+    fixed_pdb = _prepare_leap_solvent_names(copy_pdb_no_fix(pdb, tmpdir), tmpdir)
     if add_ter:
         # Upper-case both sides: the option parsers normalize their keys, WATER_RES/AMINO_ACIDS
         # are uppercase, and ION deliberately carries both spellings of the same ion with the
@@ -1079,7 +1145,7 @@ def ambertools_route(
     # Collect unknown residues
     need_params: Set[str] = parse_tleap_unknown_residues(log1)
     if rc1 != 0 and not need_params:
-        raise RuntimeError(f"tleap pass 1 exited with code {rc1}; see {log1.name}.")
+        raise RuntimeError(f"tleap pass 1 exited with code {rc1}.\n{_tleap_log_details(log1, keep_temp)}")
     unknown_names = {rn.upper() for rn in need_params}
     for source in (pdb, original_pdb):
         if source is not None:
@@ -1124,7 +1190,7 @@ def ambertools_route(
         # membership test goes through the normalized form, so a lowercase residue name in the
         # PDB still matches a `--ligand-charge` entry (and vice versa).
         rn_key = rn.upper()
-        charge = ligand_charge.get(rn_key, AMINO_ACIDS.get(rn_key, 0))
+        charge = ligand_charge.get(rn_key, AMINO_ACIDS.get(rn_key, ION.get(rn_key, 0)))
         mult = ligand_mult.get(rn_key, 1)
         lig_pdb = tmpdir / f"{rn}.pdb"
         ok = extract_first_residue_pdb(fixed_pdb, rn, lig_pdb)
@@ -1166,6 +1232,13 @@ def ambertools_route(
 
     # Pass 2 (with generated parameters) -> will (re)write complex.* including PDB
     if need_params:
+        if add_ter and unknown_names - special_resnames:
+            prepared_pdb = tmpdir / "fixed_ligandTER.pdb"
+            insert_ter_around_special_residues(
+                fixed_pdb, prepared_pdb, special_resnames | unknown_names,
+                peptide_ligands=peptide_ligands,
+            )
+            fixed_pdb = prepared_pdb
         # Pass 2 is a distinct output generation.  Remove every pass-1
         # candidate before dispatch so a failed LEaP process cannot satisfy
         # the final existence checks with the preceding generation.
@@ -1182,21 +1255,18 @@ def ambertools_route(
         log2 = tmpdir / "tleap_2.log"
         rc2 = run(["tleap", "-f", leap_in2.name], cwd=tmpdir, logfile=log2)
         if rc2 != 0:
-            raise RuntimeError(f"tleap pass 2 exited with code {rc2}; see {log2.name}.")
+            raise RuntimeError(f"tleap pass 2 exited with code {rc2}.\n{_tleap_log_details(log2, keep_temp)}")
         if not all((tmpdir / name).exists() for name in _TLEAP_REQUIRED_OUTPUTS):
             raise RuntimeError(
-                f"tleap pass 2 did not produce a complete complex generation; "
-                f"see {log2.name}."
+                "tleap pass 2 did not produce a complete complex generation.\n"
+                f"{_tleap_log_details(log2, keep_temp)}"
             )
 
     # Copy outputs (parm7, inpcrd) to final names
     src_parm = tmpdir / "complex.parm7"
     src_inp = tmpdir / "complex.inpcrd"
     if not (src_parm.exists() and src_inp.exists()):
-        msg = f"LEaP outputs not found in {tmpdir}. Check logs: {tmpdir / 'tleap_1.log'}"
-        if (tmpdir / "tleap_2.log").exists():
-            msg += f" and {tmpdir / 'tleap_2.log'}"
-        raise FileNotFoundError(msg)
+        raise FileNotFoundError(f"LEaP output files were not created.\n{_tleap_log_details(log1, keep_temp)}")
 
     parm7 = Path(f"{out_prefix}.parm7").resolve()
     rst7 = Path(f"{out_prefix}.rst7").resolve()

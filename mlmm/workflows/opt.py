@@ -799,7 +799,9 @@ def _run_microiter_opt(
 
     max_cycles = optional_positive_int(opt_cfg.get("max_cycles"), "opt.max_cycles")
     thresh = opt_cfg.get("thresh", "gau")
-    micro_thresh = microiter_cfg.get("micro_thresh") or thresh
+    micro_thresh = microiter_cfg.get("micro_thresh") or (
+        OPT_BASE_KW["thresh"] if thresh == "never" else thresh
+    )
     micro_max_cycles = optional_positive_int(
         microiter_cfg.get("micro_max_cycles"), "microiter.micro_max_cycles"
     )
@@ -2487,10 +2489,26 @@ def cli(
                     if opt_cycle_limit is None
                     else int(opt_cycle_limit) - opt_cycles_spent
                 )
+                trj_path = out_dir_path / "optimization_trj.xyz"
+                prior_trj = (
+                    trj_path.read_text(encoding="utf-8")
+                    if bool(opt_cfg["dump"]) and trj_path.is_file()
+                    else ""
+                )
                 opt_restart = _build_optimizer(flatten_kind, max_cycles=retry_max_cycles)
                 restart_label = "LBFGS" if flatten_kind == "lbfgs" else "RFO"
                 emit(f"\n====== Optimization ({restart_label}, flatten retry) ======\n", narrative=True)
                 opt_restart.run()
+                if bool(opt_cfg["dump"]):
+                    retry_trj = trj_path.read_text(encoding="utf-8") if trj_path.is_file() else ""
+                    if retry_trj:
+                        _append_xyz_trajectory(
+                            out_dir_path / "optimization_all_trj.xyz",
+                            trj_path,
+                            reset=False,
+                        )
+                    if prior_trj:
+                        trj_path.write_text(prior_trj + retry_trj, encoding="utf-8")
                 terminal_optimizer = opt_restart
                 terminal_microiter_result = None
                 terminal_use_microiter = False

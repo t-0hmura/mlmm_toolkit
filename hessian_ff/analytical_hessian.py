@@ -165,13 +165,27 @@ def _dv_norm(a: DualVec3, eps: float = 1.0e-24) -> Dual:
     return _d_sqrt(_d_clamp_min(s2, float(eps)))
 
 
-def _dual_angle_from_points(pi: DualVec3, pj: DualVec3, pk: DualVec3) -> Dual:
+def _dual_angle_energy_hessian(
+    pi: DualVec3, pj: DualVec3, pk: DualVec3, stiffness: torch.Tensor, equilibrium: torch.Tensor,
+) -> torch.Tensor:
     u = _dv_sub(pi, pj)
     v = _dv_sub(pk, pj)
-    c = _dv_dot(u, v)
-    p = _dv_cross(u, v)
-    s = _dv_norm(p)
-    return _d_atan2(s, c)
+    dot = _dv_dot(u, v)
+    cross = _dv_cross(u, v)
+    cross_squared = _dv_dot(cross, cross)
+    sine_term = _d_sqrt(_d_clamp_min(cross_squared, 1.0e-24))
+    angle, gradient, hessian = _d_atan2(sine_term, dot)
+    scale = (2.0 * stiffness)[:, None, None]
+    local_h = scale * (_outer(gradient, gradient) + (angle - equilibrium)[:, None, None] * hessian)
+
+    linear = (equilibrium == torch.pi) & (dot[0] < 0) & (cross_squared[0] <= 1.0e-14 * dot[0].square())
+    if bool(torch.any(linear)):
+        # Near a linear minimum, (pi - angle)^2 = |u × v|² / (u · v)² + O(sin(angle)^4).
+        linear_dot = tuple(component[linear] for component in dot)
+        linear_cross_squared = tuple(component[linear] for component in cross_squared)
+        _, _, bending = _d_div(linear_cross_squared, _d_mul(linear_dot, linear_dot))
+        local_h[linear] = stiffness[linear, None, None] * bending
+    return local_h
 
 
 def _dual_dihedral_from_points(p0: DualVec3, p1: DualVec3, p2: DualVec3, p3: DualVec3) -> Dual:
@@ -337,11 +351,7 @@ def _add_angle_hessian_closed_form(
         pi = (vars_[0], vars_[1], vars_[2])
         pj = (vars_[3], vars_[4], vars_[5])
         pk = (vars_[6], vars_[7], vars_[8])
-        th_v, th_g, th_h = _dual_angle_from_points(pi, pj, pk)
-
-        d1 = 2.0 * ktc * (th_v - t0c)
-        d2 = 2.0 * ktc
-        local_h = d2.unsqueeze(-1).unsqueeze(-1) * _outer(th_g, th_g) + d1.unsqueeze(-1).unsqueeze(-1) * th_h
+        local_h = _dual_angle_energy_hessian(pi, pj, pk, ktc, t0c)
         local_h = 0.5 * (local_h + local_h.transpose(-1, -2))
 
         atom_idx = torch.stack((ic, jc, kc), dim=1)

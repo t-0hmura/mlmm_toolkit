@@ -279,18 +279,14 @@ def connect_fragments_ahlrichs(
         )
     dist_mat = squareform(cdm)
 
-    frag_pairs = list()
     interfrag_inds = list()
     max_dist = 3.0 / BOHR2ANG
-    all_fragment_inds = [i for i, _ in enumerate(fragments)]
-    # Leave out the first fragment, so we can also handle only 1 fragment here.
-    unconnected_fragment_inds = all_fragment_inds.copy()[1:]
+    components = list(range(len(fragments)))
+    connected_pairs = set()
     h_inds = set([i for i, atom in enumerate(atoms) if atom.lower() == "h"])
-    while True:
-        for i, j in it.product(all_fragment_inds, unconnected_fragment_inds):
-            # Don't try to connect a fragment to itself and don't try to connect
-            # fragments two times, e.g., (0 and 2) as well as (2 and 0).
-            if i >= j:
+    while len(set(components)) > 1:
+        for i, j in it.combinations(range(len(fragments)), 2):
+            if (i, j) in connected_pairs:
                 continue
 
             frag1 = fragments[i]
@@ -305,7 +301,6 @@ def connect_fragments_ahlrichs(
             )
             distances = np.array([dist_mat[k, l] for k, l in inds])
 
-            frag_pairs.append((i, j))
             # Determine minimum distance bond
             min_ind = distances.argmin()
             min_dist = distances[min_ind]
@@ -329,17 +324,10 @@ def connect_fragments_ahlrichs(
                 offset = min((min_dist_scale - 1.0) * min_dist, 1.0 / BOHR2ANG)
                 mask = distances <= (min_dist + offset)
                 interfrag_inds.extend(inds[mask])
-                # Indicate that the just connected fragments don't have to be
-                # connected anymore. In the current cycle of the while loop additional
-                # bonds to the just connected fragments can still be defined.
-                unconnected_fragment_inds = [
-                    k for k in unconnected_fragment_inds if k not in (i, j)
-                ]
-        # Leave the outer while loop when all fragments are connected
-        if len(unconnected_fragment_inds) == 0:
-            break
-        # If there are still unconnected fragments present we allow longer
-        # interfragment bonds.
+                connected_pairs.add((i, j))
+                left, right = components[i], components[j]
+                if left != right:
+                    components = [left if group == right else group for group in components]
         max_dist *= scale
 
     interfrag_inds = np.array(interfrag_inds, dtype=int)

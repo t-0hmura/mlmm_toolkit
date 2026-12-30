@@ -218,6 +218,17 @@ def _replace_element_field(line: str, symbol: str, *, field_offset: int = 0) -> 
     return content[:start] + f"{symbol:>2}" + content[start + 2:] + ending
 
 
+def _coordinates_at(line: str, offset: int) -> bool:
+    return all(line[point + offset : point + offset + 1] == "." for point in (34, 42, 50))
+
+
+def pdb_coordinate_offset(line: str, serial_shift: int, residue_shift: int) -> int:
+    # Decimal residue digits can occupy the insertion-code column.
+    if residue_shift and _coordinates_at(line, serial_shift):
+        return serial_shift
+    return serial_shift + residue_shift
+
+
 def pdb_decimal_overflow_shifts(line: str) -> tuple[int, int]:
     """Return atom-serial and residue-number decimal overflow widths."""
 
@@ -231,19 +242,16 @@ def pdb_decimal_overflow_shifts(line: str) -> tuple[int, int]:
             return end - residue_end
         return 0
 
-    def coordinates_at(shift: int) -> bool:
-        return all(line[point : point + 1] == "." for point in (34 + shift, 42 + shift, 50 + shift))
-
     serial_shift = 0
     while 11 + serial_shift < len(line) and line[11 + serial_shift].isdigit():
         serial_shift += 1
     residue_shift = residue_shift_for(serial_shift)
     # Some writers fill the space in column 12 with the sixth serial digit.
     # The decimal points distinguish this layout from shifted coordinate columns.
-    if serial_shift and not coordinates_at(serial_shift + residue_shift):
+    if serial_shift and not _coordinates_at(line, pdb_coordinate_offset(line, serial_shift, residue_shift)):
         for shift in range(serial_shift - 1, -1, -1):
             res_shift = residue_shift_for(shift)
-            if coordinates_at(shift + res_shift):
+            if _coordinates_at(line, pdb_coordinate_offset(line, shift, res_shift)):
                 return shift, res_shift
     return serial_shift, residue_shift
 
@@ -304,7 +312,7 @@ def assign_elements(
 
         total += 1
         serial_shift, residue_shift = pdb_decimal_overflow_shifts(line)
-        field_offset = serial_shift + residue_shift
+        field_offset = pdb_coordinate_offset(line, serial_shift, residue_shift)
         previous = line[76 + field_offset : 78 + field_offset].strip()
         if not overwrite_elem and _is_valid_element_field(previous):
             kept_existing += 1
@@ -321,8 +329,8 @@ def assign_elements(
                     model_id,
                     line[21 + serial_shift : 22 + serial_shift].strip(),
                     resname.strip(),
-                    line[22 + serial_shift : 26 + field_offset].strip(),
-                    line[26 + field_offset : 27 + field_offset].strip(),
+                    line[22 + serial_shift : 26 + serial_shift + residue_shift].strip(),
+                    line[26 + serial_shift + residue_shift : 27 + serial_shift + residue_shift].strip(),
                     atom_name.strip(),
                     serial,
                 )

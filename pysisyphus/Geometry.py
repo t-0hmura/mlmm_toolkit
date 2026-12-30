@@ -632,7 +632,7 @@ class Geometry:
         self.coords[ind] = coord
         self.clear()
 
-    def set_coords(self, coords, cartesian=False, update_constraints=False):
+    def set_coords(self, coords, cartesian=False, update_constraints=False, *, restore_frozen=False):
         coords = np.array(coords).flatten()
 
         # Do Internal->Cartesian backtransformation if internal coordinates are used.
@@ -724,7 +724,8 @@ class Geometry:
         # Restore original coordinates of frozen atoms. Right now this should
         # be redundant, as the Cartesian step is also constrainted in the
         # Internal->Cartesian backtransformation. But we keep it for now.
-        coords.reshape(-1, 3)[self.freeze_atoms] = self.coords3d[self.freeze_atoms]
+        if not restore_frozen:
+            coords.reshape(-1, 3)[self.freeze_atoms] = self.coords3d[self.freeze_atoms]
         # Set new Cartesian coordinates
         self._coords = coords
         # Reset all values because no calculations with the new coords

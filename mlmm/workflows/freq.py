@@ -392,13 +392,14 @@ def _close_calculator(calc: Any) -> None:
 
 def _open_layer_calculator(
     calc_cfg: Dict[str, Any],
+    *,
+    required: bool = False,
 ) -> Tuple[Optional[Any], Dict[str, set[int]]]:
     """Build one calculator and read its ML/MM layer index sets.
 
     Returns ``(calculator, layer_sets)``. The caller owns the calculator and
     may evaluate with it, so the layer probe does not cost a second
-    construction. On failure the calculator is ``None`` and the sets are empty,
-    with the same warning as :func:`_collect_layer_atom_sets`.
+    construction. Optional probes warn and return empty sets on failure.
     """
     empty = {"ml": set(), "hess_mm": set(), "movable_mm": set(), "frozen_mm": set()}
     calc = None
@@ -413,6 +414,9 @@ def _open_layer_calculator(
         }
         return calc, layer_sets
     except Exception as exc:
+        _close_calculator(calc)
+        if required:
+            raise
         logger.debug(
             "_collect_layer_atom_sets: failed to construct temp mlmm(); "
             "returning empty layer sets",
@@ -427,7 +431,6 @@ def _open_layer_calculator(
             "--active-dof-mode.",
             err=True,
         )
-        _close_calculator(calc)
         return None, empty
 
 
@@ -726,6 +729,7 @@ def _prepare_frequency_output_paths(
         out_dir / "summary.json",
         *out_dir.glob("mode_*cm-1_trj.xyz"),
         *out_dir.glob("mode_*cm-1.pdb"),
+        *out_dir.glob("mode_*cm-1.cif"),
     ]
     reserved = {path.resolve() for path in owned}
     for protected in protected_inputs:
@@ -1219,6 +1223,20 @@ def cli(
             "freq.sort must be one of: value, abs.", param_hint="--sort"
         )
     freq_cfg["sort"] = sort_value
+    amplitude_value = freq_cfg.get("amplitude_ang")
+    try:
+        amplitude = float(amplitude_value)
+    except (TypeError, ValueError, OverflowError) as exc:
+        raise click.BadParameter(
+            f"freq.amplitude_ang must be finite, got {amplitude_value!r}.",
+            param_hint="--amplitude-ang",
+        ) from exc
+    if not np.isfinite(amplitude):
+        raise click.BadParameter(
+            f"freq.amplitude_ang must be finite, got {amplitude_value!r}.",
+            param_hint="--amplitude-ang",
+        )
+    freq_cfg["amplitude_ang"] = amplitude
     for key, minimum in (("max_write", 0), ("n_frames", 1)):
         value = freq_cfg.get(key)
         if isinstance(value, bool) or not isinstance(value, (int, np.integer)):
@@ -1464,7 +1482,16 @@ def cli(
     active_dof_mode_lower = str(freq_cfg.get("active_dof_mode", active_dof_mode)).lower()
     # One calculator answers the layer query and evaluates the Hessian/energy;
     # out_hess_torch matches the calculator _calc_full_hessian_torch would build.
-    _freq_calc, layer_sets = _open_layer_calculator({**calc_cfg, "out_hess_torch": True})
+    try:
+        _freq_calc, layer_sets = _open_layer_calculator(
+            {**calc_cfg, "out_hess_torch": True}, required=True,
+        )
+    except Exception as exc:
+        prepared_input.cleanup()
+        render_cli_exception(
+            exc, label="frequency analysis", out_dir=error_out_dir,
+            command="freq", time_start=time_start,
+        )
     calc_core = getattr(_freq_calc, "core", _freq_calc)
     virtual_sites = set(getattr(calc_core, "_virtual_site_indices", ()))
     all_indices = set(range(n_atoms)) - virtual_sites
@@ -1721,6 +1748,9 @@ def cli(
             _mode_output_files.append(out_trj.name)
             if out_pdb.is_file():
                 _mode_output_files.append(out_pdb.name)
+                out_cif = out_pdb.with_suffix(".cif")
+                if out_cif.is_file():
+                    _mode_output_files.append(out_cif.name)
 
         (out_dir_path / "frequencies_cm-1.txt").write_text(
             "\n".join(f"{i+1:4d}  {float(freqs_cm[j]):+12.4f}" for i, j in enumerate(order)),

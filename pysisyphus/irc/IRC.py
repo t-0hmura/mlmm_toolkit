@@ -186,6 +186,7 @@ class IRC:
             os.mkdir(self.out_dir)
         self.prefix = f"{prefix}_" if prefix else prefix
         self.dump_fn = dump_fn
+        self._checkpoint_written = False
         self.dump_every = None if dump_every is None else int(dump_every)
         if self.dump_every is not None and self.dump_every < 1:
             raise ValueError("dump_every must be at least 1.")
@@ -1122,6 +1123,7 @@ class IRC:
         )
 
     def run(self):
+        self._checkpoint_written = False
         self.report_conv_thresholds()
         # Calculate data at TS and create backup
         self.ts_coords = self.coords.copy()
@@ -1239,6 +1241,8 @@ class IRC:
         # Right now self.all_mw_coords is still in mass-weighted coordinates.
         # Convert them to un-mass-weighted coordinates.
         self.all_mw_coords_umw = self.all_mw_coords / self.m_sqrt
+        if self._checkpoint_written:
+            self.dump_data(full=True)
 
     def postprocess(self):
         pass
@@ -1297,12 +1301,25 @@ class IRC:
             }
         )
 
+        direction = None
+        default_path = self.get_path_for_fn(self.dump_fn)
         if dump_fn is None:
-            dump_fn = self.get_path_for_fn(self.dump_fn)
+            dump_fn = default_path
+            if not full:
+                direction = getattr(self, "cur_direction", None)
 
-        with h5py.File(dump_fn, "w") as handle:
+        keep_checkpoint = (
+            self._checkpoint_written and Path(dump_fn) == default_path
+            and (full or direction is not None)
+        )
+        with h5py.File(dump_fn, "a" if keep_checkpoint else "w") as handle:
+            group = handle.require_group(direction) if direction is not None else handle
             for key, val in data_dict.items():
-                handle.create_dataset(name=key, dtype=val.dtype, data=val)
+                if key in group:
+                    del group[key]
+                group.create_dataset(name=key, dtype=val.dtype, data=val)
+        if direction is not None:
+            self._checkpoint_written = True
 
     def get_endpoint_and_ts_geoms(self):
         assert not self.downhill, "Downhill is not yet handled"

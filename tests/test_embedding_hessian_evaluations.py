@@ -88,9 +88,14 @@ def test_embed_hessian_respects_mm_mode(tmp_path, monkeypatch, mode):
         assert calls["numerical_hessians"] == (1 if mode == "finite_difference" else 0)
 
         if mode == "none":
-            # Coulomb cancels; only the high-level spring on the ML atom remains.
+            # The high-level spring and its point-charge interaction both remain.
+            displacement = coords[0] - coords[1]
+            distance = np.linalg.norm(displacement)
+            direction = displacement / distance
+            coulomb = -14.3996454784 / distance**3 * (3.0 * np.outer(direction, direction) - np.eye(3))
+            expected = np.diag([1., 1., 1., 0., 0., 0.]) + np.kron([[1., -1.], [-1., 1.]], coulomb)
             np.testing.assert_allclose(result["hessian"].reshape(6, 6),
-                                       np.diag([1., 1., 1., 0., 0., 0.]), atol=4e-7)
+                                       expected, atol=4e-7)
         else:
             actual = np.asarray(result["hessian"]).reshape(6, 6)
             fd = np.empty_like(actual)

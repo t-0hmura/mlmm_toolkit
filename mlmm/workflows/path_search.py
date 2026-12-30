@@ -342,6 +342,16 @@ def _make_linear_interpolations(gL, gR, n_internal: int) -> List[Any]:
 
 # ---- Segment/bridge tagging helpers ----
 
+def _share_segment_tags(kept: Any, other: Any) -> None:
+    tags = dict(getattr(kept, "mep_shared_tags", {}))
+    tags.update(getattr(other, "mep_shared_tags", {}))
+    tag = getattr(other, "mep_seg_tag", None)
+    if tag:
+        tags[tag] = getattr(other, "mep_seg_kind", None) or "seg"
+    if tags:
+        kept.mep_shared_tags = tags
+
+
 def _tag_images(images: Sequence[Any], **attrs: Any) -> None:
     """
     Attach arbitrary attributes to Geometry images.
@@ -349,37 +359,37 @@ def _tag_images(images: Sequence[Any], **attrs: Any) -> None:
     for im in images:
         for k, v in attrs.items():
             try:
+                if k == "mep_seg_tag" and getattr(im, k, None) != v:
+                    _share_segment_tags(im, im)
                 setattr(im, k, v)
             except Exception:
                 logger.debug("Failed to set attribute %s on image", k, exc_info=True)
 
 
-def _frame_ranges_by_segment(images: Sequence[Any]) -> Dict[int, Dict[str, Any]]:
+def _frame_ranges_by_segment(
+    images: Sequence[Any], tag_to_index: Optional[Dict[str, int]] = None,
+) -> Dict[int, Dict[str, Any]]:
     """Return additive half-open frame ranges for each tagged MEP segment."""
 
+    tag_to_index = tag_to_index or {}
     result: Dict[int, Dict[str, Any]] = {}
-    run_index: Optional[int] = None
-    run_kind = ""
-    run_start = 0
-
-    def close_run(stop: int) -> None:
-        if run_index is None or run_index <= 0:
-            return
-        entry = result.setdefault(
-            run_index,
-            {"kind": run_kind or "seg", "frame_ranges": []},
-        )
-        entry["frame_ranges"].append([run_start, stop])
-
     for frame_index, image in enumerate(images):
         segment_index = int(getattr(image, "mep_seg_index", 0) or 0)
         segment_kind = str(getattr(image, "mep_seg_kind", "") or "seg")
-        if (segment_index, segment_kind) != (run_index, run_kind):
-            close_run(frame_index)
-            run_index = segment_index
-            run_kind = segment_kind
-            run_start = frame_index
-    close_run(len(images))
+        memberships = {
+            tag_to_index[tag]: kind
+            for tag, kind in getattr(image, "mep_shared_tags", {}).items()
+            if tag in tag_to_index
+        }
+        if segment_index > 0:
+            memberships[segment_index] = segment_kind
+        for index, kind in memberships.items():
+            entry = result.setdefault(index, {"kind": kind, "frame_ranges": []})
+            ranges = entry["frame_ranges"]
+            if ranges and ranges[-1][1] == frame_index:
+                ranges[-1][1] += 1
+            else:
+                ranges.append([frame_index, frame_index + 1])
 
     for entry in result.values():
         ranges = entry["frame_ranges"]
@@ -997,10 +1007,10 @@ def _stitch_paths(
             emit(f"[{tag}] Covalent changes detected at interface — inserting a new recursive segment.", narrative=True)
             if adj_summary:
                 click.echo(textwrap.indent(adj_summary, prefix="  "))
+            right_tag = _first_known_seg_tag_from_images(imgs)
             sub = segment_builder(tail, head, f"{tag}_mid")
             seg_imgs, seg_E = sub.images, sub.energies
             if segments_out is not None and getattr(sub, "segments", None):
-                right_tag = _first_known_seg_tag_from_images(imgs)
                 insert_pos = next(
                     (
                         index
@@ -1012,11 +1022,13 @@ def _stitch_paths(
                 segments_out[insert_pos:insert_pos] = list(sub.segments)
             if seg_imgs:
                 if _kabsch_rmsd(np.array(all_imgs[-1].coords3d), np.array(seg_imgs[0].coords3d), align=False) <= stitch_rmsd_thresh:
+                    _share_segment_tags(all_imgs[-1], seg_imgs[0])
                     seg_imgs = seg_imgs[1:]
                     seg_E = seg_E[1:]
                 all_imgs.extend(seg_imgs)
                 all_E.extend(seg_E)
             if _kabsch_rmsd(np.array(all_imgs[-1].coords3d), np.array(imgs[0].coords3d), align=False) <= stitch_rmsd_thresh:
+                _share_segment_tags(all_imgs[-1], imgs[0])
                 imgs = imgs[1:]
                 Es = Es[1:]
             all_imgs.extend(imgs)
@@ -1025,6 +1037,7 @@ def _stitch_paths(
 
         rmsd = _kabsch_rmsd(np.array(tail.coords3d), np.array(head.coords3d), align=False)
         if rmsd <= stitch_rmsd_thresh:
+            _share_segment_tags(tail, head)
             all_imgs.extend(imgs[1:])
             all_E.extend(Es[1:])
         elif rmsd > bridge_rmsd_thresh:
@@ -1045,6 +1058,7 @@ def _stitch_paths(
                             mep_has_bond_changes=False, pair_index=bridge_pair_index)
                 b_imgs, b_E = br.images, br.energies
                 if _kabsch_rmsd(np.array(all_imgs[-1].coords3d), np.array(b_imgs[0].coords3d), align=False) <= stitch_rmsd_thresh:
+                    _share_segment_tags(all_imgs[-1], b_imgs[0])
                     b_imgs = b_imgs[1:]
                     b_E = b_E[1:]
                 if b_imgs:
@@ -1082,6 +1096,7 @@ def _stitch_paths(
                         segments_out.insert(insert_pos, bridge_report)
 
             if _kabsch_rmsd(np.array(all_imgs[-1].coords3d), np.array(imgs[0].coords3d), align=False) <= stitch_rmsd_thresh:
+                _share_segment_tags(all_imgs[-1], imgs[0])
                 imgs = imgs[1:]
                 Es = Es[1:]
             all_imgs.extend(imgs)
@@ -1411,7 +1426,7 @@ def _trailing_kink_count(segments: Sequence[SegmentReport]) -> int:
     """Return the number of consecutive kink segments at the end of *segments*."""
     count = 0
     for seg in reversed(segments):
-        if seg.tag and "kink" in seg.tag:
+        if seg.kind == "kink":
             count += 1
         else:
             break
@@ -2864,19 +2879,16 @@ def cli(
             except Exception as e:
                 click.echo(f"[convert] WARNING: Failed to convert final MEP to PDB: {e}", err=True)
 
+        frame_ranges = _frame_ranges_by_segment(combined_all.images, tag_to_index)
         # ---- Pocket-only per-segment trajectories & HEIs ----
         try:
-            # Map frames → segment indices
-            frame_seg_indices: List[int] = [int(getattr(im, "mep_seg_index", 0) or 0) for im in combined_all.images]
-            seg_to_frames: Dict[int, List[int]] = {}
-            for ii, sidx in enumerate(frame_seg_indices):
-                if sidx <= 0:
-                    continue
-                seg_to_frames.setdefault(int(sidx), []).append(ii)
-
             for s in combined_all.segments:
                 seg_idx = int(s.seg_index)
-                idxs = seg_to_frames.get(seg_idx, [])
+                idxs = [
+                    frame
+                    for start, stop in frame_ranges.get(seg_idx, {}).get("frame_ranges", [])
+                    for frame in range(start, stop)
+                ]
                 if not idxs:
                     continue
 
@@ -2926,7 +2938,6 @@ def cli(
             click.echo(f"[write] WARNING: Failed to emit per-segment pocket outputs: {e}", err=True)
         # ---- END ----
 
-        frame_ranges = _frame_ranges_by_segment(combined_all.images)
         summary = {
             "out_dir": str(out_dir_path),
             "n_images": len(combined_all.images),

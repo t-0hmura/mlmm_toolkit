@@ -24,7 +24,7 @@ from pysisyphus.helpers_pure import highlight_text
 from pysisyphus.intcoords.exceptions import RebuiltInternalsException
 from pysisyphus.intcoords.helpers import interfragment_distance
 from pysisyphus.intcoords.PrimTypes import PrimTypes
-from pysisyphus.optimizers.exceptions import ZeroStepLength
+from pysisyphus.optimizers.exceptions import OptimizationError, ZeroStepLength
 from pysisyphus.TablePrinter import TablePrinter
 
 import torch
@@ -634,7 +634,8 @@ class Optimizer(metaclass=abc.ABCMeta):
             raise RuntimeError("Incomplete optimizer histories for trial rejection.")
 
         previous_cart_coords = self.cart_coords[-2].copy()
-        self.geometry.cart_coords = previous_cart_coords
+        # A microiteration can move atoms that are frozen during the macro trial.
+        self.geometry.set_coords(previous_cart_coords, cartesian=True, restore_frozen=True)
 
         self.coords.pop()
         self.cart_coords.pop()
@@ -1183,7 +1184,12 @@ class Optimizer(metaclass=abc.ABCMeta):
             self.image_nums.append(image_num)
 
             # Here the actual step is obtained from the actual optimizer class.
-            step = self.optimize()
+            try:
+                step = self.optimize()
+            except OptimizationError:
+                if self.dump:
+                    self.out_trj_handle.close()
+                raise
             step_norm = np.linalg.norm(step)
             self.log(f"norm(step)={step_norm:.6f} au (rad)")
             for source, target in (

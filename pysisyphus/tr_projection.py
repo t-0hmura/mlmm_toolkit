@@ -149,7 +149,7 @@ def active_tr_basis(
     full_q, full_rank = _orthonormal_columns(_rigid_basis(coords, masses), rtol=rtol)
     if (
         full_rank == 6
-        and n_active == n_atoms
+        and len(frozen_tuple) <= 2
         and is_linear_geometry(coords.detach().cpu().numpy() * BOHR2ANG)
     ):
         # A rounded linear molecule keeps a tiny moment about its axis; that

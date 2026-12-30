@@ -700,9 +700,9 @@ class HessianOptimizer(Optimizer):
 
         if (
             hasattr(self.geometry, "coord_type")
-            and self.geometry.coord_type == "dlc"
-            # Calculated Hessian is already in DLC
-            and hessian_init != "calc"
+            and self.geometry.coord_type in ("dlc", "hdlc")
+            # Model Hessians are in the primitive basis.
+            and hessian_init in ("fischer", "lindh", "simple", "swart")
         ):
             U = self.geometry.internal.U
             self.H = U.T.dot(self.H).dot(U)
@@ -1092,6 +1092,8 @@ class HessianOptimizer(Optimizer):
             # Calculated hessian at actual level of theory
             else:
                 self.H = self.geometry.hessian
+                self._sy_buffer_S = []
+                self._sy_buffer_Y = []
                 key = "exact"
                 # self.save_hessian()
             if self.using_active_dofs:

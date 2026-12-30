@@ -2372,7 +2372,8 @@ def _iter_plain_xyz_atoms(path: Path):
     # ASE's plain XYZ reader repeatedly removes the first line of a list.
     # Feeding it one frame avoids quadratic work across a long trajectory.
     with open_with_compression(str(path), mode="rt") as stream:
-        for frame_number, header in enumerate(stream, start=1):
+        headers = (line for line in stream if line.strip())
+        for frame_number, header in enumerate(headers, start=1):
             try:
                 count = int(header)
             except ValueError as exc:

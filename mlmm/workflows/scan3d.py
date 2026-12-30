@@ -401,10 +401,13 @@ def _finalize_surface_and_plot(
     zi = np.linspace(z_min_val, z_max_val, _VOLUME_GRID_N)
 
     click.echo("[plot] 3D RBF interpolation on a 50×50×50 grid ...")
+    x_span = (x_max - x_min) or 1.0
+    y_span = (y_max - y_min) or 1.0
+    z_span = (z_max_val - z_min_val) or 1.0
     rbf3d = Rbf(
-        d1_points[mask],
-        d2_points[mask],
-        d3_points[mask],
+        (d1_points[mask] - x_min) / x_span,
+        (d2_points[mask] - y_min) / y_span,
+        (d3_points[mask] - z_min_val) / z_span,
         z_points[mask],
         function="multiquadric",
     )
@@ -416,7 +419,11 @@ def _finalize_surface_and_plot(
     E_flat = np.empty_like(X_flat, dtype=float)
     for start in range(0, X_flat.size, _RBF_EVAL_CHUNK_SIZE):
         batch = slice(start, start + _RBF_EVAL_CHUNK_SIZE)
-        E_flat[batch] = rbf3d(X_flat[batch], Y_flat[batch], Z_flat[batch])
+        E_flat[batch] = rbf3d(
+            (X_flat[batch] - x_min) / x_span,
+            (Y_flat[batch] - y_min) / y_span,
+            (Z_flat[batch] - z_min_val) / z_span,
+        )
 
     vmin = float(np.nanmin(E_flat)) if zmin is None else float(zmin)
     vmax = float(np.nanmax(E_flat)) if zmax is None else float(zmax)
@@ -459,8 +466,9 @@ def _finalize_surface_and_plot(
         isosurfaces.append(trace)
 
     colorbar_colorscale = [
-        [idx / (len(level_colors) - 1), col]
-        for idx, col in enumerate(level_colors)
+        [0.0, level_colors[0]],
+        *[[idx / (n_levels + 1), color] for idx, color in enumerate(level_colors, 1)],
+        [1.0, level_colors[-1]],
     ]
     cb_tickvals = [float(v) for v in level_values]
     cb_ticktext = [f"{v:.1f}" for v in level_values]

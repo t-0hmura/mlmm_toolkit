@@ -480,7 +480,7 @@ def scan_freeze_atoms_toward_target_inplace(
             # Take one step forward toward the target
             move = np.zeros_like(d)
             sel = rem_bohr > eps
-            move[sel] = (d[sel] / rem_bohr[sel, None]) * step_bohr
+            move[sel] = d[sel] * np.minimum(1.0, step_bohr / rem_bohr[sel, None])
             Q_next = Q.copy()
             Q_next[idx] = Q[idx] + move
 

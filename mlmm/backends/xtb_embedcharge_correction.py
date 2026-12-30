@@ -407,6 +407,8 @@ def _numerical_hessian_from_forces(
     nm = m0.shape[0]
     nall = nq + nm
     step = float(step_ang)
+    if not np.isfinite(step) or step <= 0:
+        raise ValueError("embedcharge_step must be finite and positive.")
     rows = range(nm) if mm_rows is None else [int(row) for row in mm_rows]
     basis = list(range(nq)) + [nq + row for row in rows]
     dofs = np.asarray([3 * atom + axis for atom in basis for axis in range(3)], dtype=np.intp)

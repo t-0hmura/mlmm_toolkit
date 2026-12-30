@@ -300,6 +300,7 @@ def save_outputs(
         if ext == ".csv":
             write_csv(out, energies, values, unit, is_delta)
         elif ext == ".html":
+            out.parent.mkdir(parents=True, exist_ok=True)
             build("html").write_html(out)
             emit(f"[trj2fig] Saved figure -> {out}", detail=True)
         elif ext in {".png", ".jpg", ".jpeg", ".pdf", ".svg"}:
@@ -320,6 +321,7 @@ def write_csv(
     Save energies (hartree) and ΔE/E series to CSV.
     """
     colname = (f"delta_{unit}" if is_delta else f"energy_{unit}")
+    out.parent.mkdir(parents=True, exist_ok=True)
     with out.open("w", newline="", encoding="utf-8") as fh:
         w = csv.writer(fh)
         w.writerow(["frame", "energy_hartree", colname])

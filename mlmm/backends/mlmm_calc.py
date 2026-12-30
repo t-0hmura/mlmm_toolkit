@@ -1542,8 +1542,14 @@ class _MACEBackend(_ASEMLBackend):
             )
         elif model_lower.startswith("mp:") or model_lower.startswith("mace-mp"):
             model_name = mace_model.split(":", 1)[-1] if ":" in mace_model else mace_model
+            try:
+                from mace.calculators.foundations_models import mace_mp_urls
+            except ImportError:
+                mace_mp_urls = {}
+            local = use_local_weights("mace", weights_file_from_url(mace_mp_urls.get(model_name)))
             self._ase_calc = mace_mp(
-                model=model_name, device=device_str, default_dtype=mace_dtype
+                model=str(local) if local is not None else model_name,
+                device=device_str, default_dtype=mace_dtype,
             )
         elif model_lower.startswith("off:") or model_lower.startswith("mace-off"):
             model_name = mace_model.split(":", 1)[-1] if ":" in mace_model else mace_model
@@ -1553,12 +1559,16 @@ class _MACEBackend(_ASEMLBackend):
                 default_dtype=mace_dtype,
             )
         elif model_lower.startswith("anicc") or model_lower.startswith("mace-anicc"):
+            local = use_local_weights("mace", "ani500k_large_CC.model")
+            anicc_kwargs = {"device": device_str}
+            if local is not None:
+                anicc_kwargs["model_path"] = str(local)
             if mace_dtype == "float64":
-                self._ase_calc = mace_anicc(device=device_str)
+                self._ase_calc = mace_anicc(**anicc_kwargs)
             else:
                 raw_model = mace_anicc(
-                    device=device_str,
                     return_raw_model=True,
+                    **anicc_kwargs,
                 )
                 self._ase_calc = MACECalculator(
                     models=raw_model,
@@ -3027,7 +3037,7 @@ class MLMMCore:
         self._tmpdir_obj = tempfile.TemporaryDirectory()
         self.tmpdir: str = self._tmpdir_obj.name
         for src, dst in [(input_pdb, "input.pdb"), (real_parm7, "real.parm7"), (model_pdb, "model.pdb")]:
-            shutil.copy(src, os.path.join(self.tmpdir, dst))
+            shutil.copyfile(src, os.path.join(self.tmpdir, dst))
 
         self.input_pdb = os.path.join(self.tmpdir, "input.pdb")
         self.real_parm7 = os.path.join(self.tmpdir, "real.parm7")
@@ -3239,6 +3249,8 @@ class MLMMCore:
         self._ml_backend = _high_level_backend
         self._ml_high_hessian_cache = None
         if self._ml_backend is None and not _skip_high_level_backend:
+            if self.backend_name == "dft" and dft_settings is not None:
+                dft_settings = {**dft_settings, "embedcharge": bool(embedcharge)}
             backend_options = dict(
                 uma_model=uma_model,
                 uma_task_name=uma_task_name,
@@ -3295,6 +3307,9 @@ class MLMMCore:
             "pyscf" if self.backend_name == "dft" else (
                 "calculator" if native_custom else "xtb"))) if self.embedcharge else "none"
         if self.embedding_method == "calculator":
+            self._embedcharge_step = float(embedcharge_step)
+            if not np.isfinite(self._embedcharge_step) or self._embedcharge_step <= 0:
+                raise ValueError("embedcharge_step must be finite and positive.")
             self._ml_backend = _EmbeddedCustomBackend(self._ml_backend)
         if self.embedding_method in ("pyscf", "calculator") and embedcharge_hessian == "approx":
             raise ValueError(
@@ -3464,13 +3479,16 @@ class MLMMCore:
                     if idx in self.ml_indices:
                         raise ValueError(f"Atom index {idx} in {name} is also in ML region (model_pdb)")
 
-            self.hess_mm_indices = sorted(explicit_hess & mm_indices)
-            self.movable_mm_indices = sorted(explicit_movable & mm_indices)
-            self.frozen_layer_indices = sorted(explicit_frozen & mm_indices)
-
             assigned_mm = explicit_hess | explicit_movable | explicit_frozen
             unassigned_mm = mm_indices - assigned_mm
-            self.movable_mm_indices = sorted(set(self.movable_mm_indices) | unassigned_mm)
+            if self._explicit_hess_mm_atoms is None:
+                explicit_hess = (
+                    unassigned_mm if self.hess_cutoff is None else
+                    {idx for idx in unassigned_mm if min_dist_to_ml(idx) <= self.hess_cutoff}
+                )
+            self.hess_mm_indices = sorted(explicit_hess)
+            self.movable_mm_indices = sorted(explicit_movable | (unassigned_mm - explicit_hess))
+            self.frozen_layer_indices = sorted(explicit_frozen)
 
             self.hess_indices = sorted(self.ml_indices + self.hess_mm_indices)
             self.movable_indices = sorted(self.ml_indices + self.hess_mm_indices + self.movable_mm_indices)
@@ -3558,6 +3576,8 @@ class MLMMCore:
 
     def _update_active_dof_mappings(self) -> None:
         freeze_set = set(self.freeze_atoms)
+        if any(idx < 0 or idx >= self._n_real for idx in freeze_set):
+            raise ValueError(f"freeze_atoms must contain 0-based indices in [0, {self._n_real}).")
         self.active_atoms_real = [i for i in range(self._n_real) if i not in freeze_set]
         self.n_active_real = len(self.active_atoms_real)
         self.full_to_active_real = {a: i for i, a in enumerate(self.active_atoms_real)}
@@ -3735,7 +3755,7 @@ class MLMMCore:
         basis = [*range(n_atoms), *(n_atoms + row for row in rows)]
         hessian = np.zeros((3 * len(basis),) * 2)
         frozen = set(frozen)
-        step = _ML_HESSIAN_FD_STEP_ANG
+        step = getattr(self, "_embedcharge_step", _ML_HESSIAN_FD_STEP_ANG)
 
         def forces(moved):
             displaced = atoms.copy()
@@ -4131,6 +4151,8 @@ class MLMMCore:
         atoms_real: Optional[Atoms] = None,
     ) -> _MLHighOut:
         local_timing: Dict[str, float | str] = {}
+        if return_hessian:
+            self._require_supported_hessian_mode()
         if need_forces or return_hessian:
             E_model_high, F_model_high, opaque = self._ml_backend.eval(
                 atoms_model_LH, need_grad=True
@@ -4146,7 +4168,6 @@ class MLMMCore:
         if return_hessian and (native_embedding_hessian is not None or
                                (atoms_real is not None and self._high_level_embeds_charges())):
             analytical = self._ml_hessian_mode == "analytical"
-            self._require_supported_hessian_mode()
             t0 = time.perf_counter()
             indices, _ = self._ml_backend.mm_forces()
             rows = [row for row, ridx in enumerate(indices) if ridx in self.full_to_hess_active]
@@ -4167,7 +4188,6 @@ class MLMMCore:
             local_timing["ml_hessian_s"] = time.perf_counter() - t0
         elif return_hessian:
             analytical = self._ml_hessian_mode == "analytical"
-            self._require_supported_hessian_mode()
             t0 = time.perf_counter()
             cache = getattr(self, "_ml_high_hessian_cache", None)
             key = (
@@ -4467,6 +4487,12 @@ class MLMMCore:
         # model-low term. The model-low Coulomb cancels the ML-MM Coulomb of
         # E_real_low with those charges, so only the high level counts it.
         embed_dH_infos: List[Tuple[np.ndarray, List[int]]] = []
+        if return_hessian:
+            mm_hessian_mode = getattr(
+                self,
+                "mm_hessian_mode",
+                "finite_difference" if self.mm_fd else "analytical",
+            )
         if self.embedcharge:
             t0_embed = time.perf_counter()
             need_embed_forces = return_forces or return_hessian
@@ -4493,7 +4519,7 @@ class MLMMCore:
                         results["forces"][ridx] -= f_coul_ml[row]
                     for row, ridx in enumerate(embed_indices):
                         results["forces"][ridx] -= f_coul_pc[row]
-                if return_hessian:
+                if return_hessian and mm_hessian_mode != "none":
                     ml_rows = [
                         row for row, ridx in enumerate(selection)
                         if ridx in self.full_to_hess_active
@@ -4546,6 +4572,7 @@ class MLMMCore:
                     hessian_mm_rows=hess_pc_rows,
                 )
                 results["energy"] += dE_embed
+                results["energy_components"]["model_high"] += dE_embed
                 link_maps = self._link_jacobians(added_link_atoms, atoms_model_LH, atoms_real)
                 n_lh = len(atoms_model_LH)
                 if dF_embed is not None and need_embed_forces:
@@ -4577,11 +4604,6 @@ class MLMMCore:
             n_ml = len(self.selection_indices)
             n_hess_active = self.n_hess_active
 
-            mm_hessian_mode = getattr(
-                self,
-                "mm_hessian_mode",
-                "finite_difference" if self.mm_fd else "analytical",
-            )
             if mm_hessian_mode != "none":
                 if mm_real_hessian is None or mm_model_hessian is None:
                     raise RuntimeError("MM Hessians were not computed as expected.")
@@ -5172,9 +5194,14 @@ class mlmm(PySiCalc):
     def freeze_atoms(self, indices: List[int] | None):
         requested = set([] if indices is None else map(int, indices))
         requested.update(map(int, getattr(self.core, "frozen_layer_indices", [])))
-        self._freeze_atoms = sorted(requested)
-        self.core.freeze_atoms = self._freeze_atoms
-        self.core._update_active_dof_mappings()
+        previous = self.core.freeze_atoms
+        self.core.freeze_atoms = sorted(requested)
+        try:
+            self.core._update_active_dof_mappings()
+        except ValueError:
+            self.core.freeze_atoms = previous
+            raise
+        self._freeze_atoms = self.core.freeze_atoms
 
     def _run_core(self, coords, *, want_forces: bool, want_hessian: bool):
         coord_ang = np.asarray(coords).reshape(-1, 3) * BOHR2ANG

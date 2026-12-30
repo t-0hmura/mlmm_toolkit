@@ -8,6 +8,7 @@ import torch
 
 from pysisyphus.intcoords import RedundantCoords
 from pysisyphus.intcoords.exceptions import NeedNewInternalsException
+from pysisyphus.intcoords.setup import _is_linear
 from pysisyphus.linalg import gram_schmidt
 
 
@@ -149,16 +150,18 @@ class DLC(RedundantCoords):
             inv_thresh = self.svd_inv_thresh ** 2
 
         if self.full_set:
-            use_inds = np.full_like(eigvals, False, dtype=bool)
-            dof = 3 * len(self.atoms) - 6
+            dof = 3 * len(self.atoms)
             if self.hybrid_for_frozen:
-                # The movable atoms also move as a whole relative to the frozen ones.
-                dof = 3 * (len(self.atoms) - self.freeze_atoms.size)
-            use_inds[-dof:] = True
+                dof -= 3 * self.freeze_atoms.size
+            elif not self.hybrid:
+                rigid_dof = 5 if _is_linear(self.coords3d) else 6
+                dof = max(0, dof - rigid_dof)
+            use_inds = eigvals > inv_thresh
+            use_inds[:max(0, len(eigvals) - dof)] = False
         else:
             use_inds = np.abs(eigvals) > inv_thresh
         use_eigvals = eigvals[use_inds]
-        min_eigval = use_eigvals.min()
+        min_eigval = use_eigvals.min() if use_eigvals.size else 0.0
         self.log(
             f"Diagonalizing G yielded {use_inds.sum()} DLCs. Smallest eigenvalue "
             f"is {min_eigval:.4e}"

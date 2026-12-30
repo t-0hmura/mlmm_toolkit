@@ -288,7 +288,8 @@ def test_disulfide_cys_pair_is_renamed_to_cyx(tmp_path) -> None:
     assert renamed == 2  # residues, not atom lines
     out = dst.read_text()
     assert "CYS" not in out
-    assert out.count("CYX") == 5
+    assert out.count("CYX") == 4
+    assert all(line[12:16].strip() != "HG" for line in out.splitlines())
 
 
 def test_auto_disulfide_excludes_cym_thiolate_pairs(tmp_path) -> None:

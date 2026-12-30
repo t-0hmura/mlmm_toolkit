@@ -68,7 +68,6 @@ from mlmm.io.pdb_indexing import (
 )
 from mlmm.io.structure_formats import CoordinateTemplate, restore_pdb_atom_identifiers
 
-from functools import reduce
 
 EV2AU = 1.0 / AU2EV
 
@@ -260,6 +259,7 @@ def _prepare_ml_region_workspace(
 ) -> MLRegionWorkspace:
     high_level_backend = _DFTEnergyOnlyBackend()
     calculator_kwargs = dict(calc_kwargs or {})
+    calculator_kwargs.pop("dft", None)
     # DFT electrostatic embedding is applied directly to the PySCF Hamiltonian
     # below. The ML/MM core's optional xTB delta correction is an alternative
     # for MLIP workflows and must not be added to the embedded DFT energy.
@@ -501,34 +501,22 @@ def _format_row_for_echo(row: List[Any]) -> str:
     return "[" + ", ".join(_fmt(v) for v in row) + "]"
 
 
-# PySCF population-analysis helpers
-def fast_iao_mullikan_spin_pop(mol, dm, iaos, verbose=None):
-    import numpy
-    from pyscf.lib import logger as pyscf_logger
-    from pyscf.lo.iao import reference_mol
-    from pyscf.scf import uhf as scf_uhf
+def _iao_atomic_properties(mol, mf, dm):
+    from pyscf.lo import iao as lo_iao
 
-    if verbose is None:
-        verbose = pyscf_logger.DEBUG
+    def charges(mo, occupancy, density):
+        iaos = lo_iao.iao(mol, mo[:, np.asarray(occupancy) > 0], minao="minao")
+        return lo_iao.fast_iao_mullikan_pop(mol, density, iaos, verbose=0)[1]
 
-    pmol = reference_mol(mol)
-    if getattr(mol, 'pbc_intor', None):
-        ovlpS = mol.pbc_intor('int1e_ovlp')
-    else:
-        ovlpS = mol.intor_symmetric('int1e_ovlp')
-
-    cs = numpy.dot(iaos.T.conj(), ovlpS)
-    s_iao = numpy.dot(cs, iaos)
-    iao_inv = numpy.linalg.solve(s_iao, cs)
-
-    if isinstance(dm, numpy.ndarray) and dm.ndim == 2:
-        spin_pop_ao = numpy.zeros(s_iao.shape[0], dtype=float)
-        Ms = numpy.zeros(pmol.natm, dtype=float)
-        return spin_pop_ao, Ms
-
-    dm_a = reduce(numpy.dot, (iao_inv, dm[0], iao_inv.conj().T))
-    dm_b = reduce(numpy.dot, (iao_inv, dm[1], iao_inv.conj().T))
-    return scf_uhf.mulliken_spin_pop(pmol, [dm_a, dm_b], s_iao, verbose)
+    if dm.ndim == 2:
+        return charges(mf.mo_coeff, mf.mo_occ, dm), None
+    # Each IAO basis spans the occupied orbitals of its own spin channel.
+    alpha, beta = [
+        charges(mo, occ, density)
+        for mo, occ, density in zip(mf.mo_coeff, mf.mo_occ, dm)
+    ]
+    nuclei = lo_iao.reference_mol(mol).atom_charges()
+    return alpha + beta - nuclei, beta - alpha
 
 
 def _build_cpu_surrogate_for_analysis(mol, mf, xc: str, spin2s: int):
@@ -573,7 +561,6 @@ def _build_cpu_surrogate_for_analysis(mol, mf, xc: str, spin2s: int):
 
 def _compute_atomic_charges(mol, mf) -> Dict[str, Optional[List[float]]]:
     from pyscf.scf import hf as scf_hf
-    from pyscf.lo import iao as lo_iao
 
     dm = mf.make_rdm1()
     S = mf.get_ovlp()
@@ -595,16 +582,7 @@ def _compute_atomic_charges(mol, mf) -> Dict[str, Optional[List[float]]]:
 
     iao_q: Optional[List[float]] = None
     try:
-        mo = mf.mo_coeff
-        mo_occ = mf.mo_occ
-        if isinstance(mo, np.ndarray) and mo.ndim == 2:
-            occ_idx = np.asarray(mo_occ) > 0
-            orbocc = mo[:, occ_idx]
-        else:
-            occ_idx = np.asarray(mo_occ[0]) > 0
-            orbocc = mo[0][:, occ_idx]
-        iaos = lo_iao.iao(mol, orbocc, minao="minao")
-        _, iao_chg = lo_iao.fast_iao_mullikan_pop(mol, dm, iaos, verbose=0)
+        iao_chg, _ = _iao_atomic_properties(mol, mf, dm)
         iao_q = np.asarray(iao_chg, dtype=float).tolist()
     except Exception as e:
         click.echo(f"[IAO] WARNING: Failed to compute IAO charges: {e}", err=True)
@@ -619,7 +597,6 @@ def _compute_atomic_charges(mol, mf) -> Dict[str, Optional[List[float]]]:
 
 def _compute_atomic_spin_densities(mol, mf) -> Dict[str, Optional[List[float]]]:
     from pyscf.scf import uhf as scf_uhf
-    from pyscf.lo import iao as lo_iao
 
     dm = mf.make_rdm1()
     S = mf.get_ovlp()
@@ -645,16 +622,7 @@ def _compute_atomic_spin_densities(mol, mf) -> Dict[str, Optional[List[float]]]:
 
     iao_ms: Optional[List[float]] = None
     try:
-        mo = mf.mo_coeff
-        mo_occ = mf.mo_occ
-        if isinstance(mo, np.ndarray) and mo.ndim == 2:
-            occ_idx = np.asarray(mo_occ) > 0
-            orbocc = mo[:, occ_idx]
-        else:
-            occ_idx = np.asarray(mo_occ[0]) > 0
-            orbocc = mo[0][:, occ_idx]
-        iaos = lo_iao.iao(mol, orbocc, minao="minao")
-        _, Ms_iao = fast_iao_mullikan_spin_pop(mol, dm, iaos, verbose=0)
+        _, Ms_iao = _iao_atomic_properties(mol, mf, dm)
         iao_ms = np.asarray(Ms_iao, dtype=float).tolist()
     except Exception as e:
         click.echo(f"[Spin IAO] WARNING: Failed to compute IAO spin densities: {e}", err=True)
@@ -1082,8 +1050,9 @@ def cli(
             "embedcharge": bool(calc_kw.get("embedcharge", False)),
             "embedcharge_cutoff": calc_kw.get("embedcharge_cutoff"),
             "dft": _settings_dft_cfg,
-        })
+        }, cli_values={"func_basis": func_basis} if _is_param_explicit("func_basis") else None)
         xc = resolved_settings.functional
+        scf_xc = "HF" if resolved_settings.is_hf else xc
         basis = resolved_settings.basis
         engine_name = resolved_settings.engine
         dft_kw.update({
@@ -1440,7 +1409,7 @@ def cli(
             """Return a new SCF method with every setting and the point charges."""
             try:
                 if rks_lowmem_mod is not None:
-                    mf = rks_lowmem_mod.RKS(mol, xc=xc)
+                    mf = rks_lowmem_mod.RKS(mol, xc=scf_xc)
                 else:
                     mf = ks_module.RKS(mol) if model_spin2s == 0 else ks_module.UKS(mol)
             except Exception as e:
@@ -1465,7 +1434,7 @@ def cli(
                         mf.with_df, _pyscf_cfg.get("with_df", {}), "pyscf.with_df"
                     )
 
-            mf.xc = xc
+            mf.xc = scf_xc
             # PySCF requires an integer loop bound. Keep the workflow configuration
             # truly uncapped (None) and adapt only at this external-library boundary.
             configured_max_cycle = dft_kw.get("max_cycle")

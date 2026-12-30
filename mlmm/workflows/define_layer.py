@@ -234,6 +234,8 @@ def _parse_indices_string(
                 try:
                     start = int(parts[0])
                     end = int(parts[1])
+                    if start > end:
+                        raise click.BadParameter(f"Invalid range in --model-indices: '{token}'")
                     for i in range(start, end + 1):
                         idx = i - 1 if one_based else i
                         indices.append(idx)

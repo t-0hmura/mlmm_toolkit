@@ -499,7 +499,7 @@ def read_pdb_atom_sites(
 ) -> tuple[list[AtomSiteRecord], bool]:
     """Read PDB atom records, including common decimal-overflow variants."""
 
-    from mlmm.domain.add_elem_info import pdb_decimal_overflow_shifts
+    from mlmm.domain.add_elem_info import pdb_coordinate_offset, pdb_decimal_overflow_shifts
 
     path = Path(path)
     display_path = original_path or path
@@ -574,12 +574,15 @@ def read_pdb_atom_sites(
                             overflow_coords = parsed_overflow
                     except ValueError:
                         pass
-                # Some writers consume the insertion-code column without
-                # moving the coordinates. An insertion code after the digits
-                # identifies the expanded residue number in this layout.
+                # The decimal points identify fixed coordinates even when
+                # the expanded residue number has no insertion code.
                 unshifted_overflow = (
                     standard_coords is not None
-                    and line[overflow_end:overflow_end + 1].isalpha()
+                    and len(overflow_value) > 4
+                    and (
+                        pdb_coordinate_offset(line, offset, overflow_shift) == offset
+                        or line[overflow_end:overflow_end + 1].isalpha()
+                    )
                 )
                 if (
                     standard_coords is not None

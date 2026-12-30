@@ -5379,6 +5379,19 @@ def cli(
                     )
                     masses_amu = np.array([atomic_masses[z] for z in geometry.atomic_numbers])
                     main_root = int(simple_cfg.get("root", 0))
+                    committed_trj_path = out_dir_path / "optimization_trj.xyz"
+                    committed_trj_text = (
+                        committed_trj_path.read_text(encoding="utf-8")
+                        if bool(opt_cfg["dump"]) and committed_trj_path.is_file()
+                        else ""
+                    )
+                    committed_all_trj_text = (
+                        optim_all_path.read_text(encoding="utf-8")
+                        if bool(opt_cfg["dump"]) and optim_all_path.is_file()
+                        else ""
+                    )
+                    branch_trj_by_label: Dict[str, str] = {}
+                    branch_all_trj_by_label: Dict[str, str] = {}
 
                     def _run_flatten_branch(
                         start_coords: np.ndarray,
@@ -5386,6 +5399,9 @@ def cli(
                         label: str,
                     ) -> Dict[str, Any]:
                         geometry.cart_coords = np.asarray(start_coords, dtype=float).copy()
+                        if bool(opt_cfg["dump"]):
+                            committed_trj_path.unlink(missing_ok=True)
+                            optim_all_path.unlink(missing_ok=True)
                         (
                             branch_optimizer,
                             converged,
@@ -5414,6 +5430,17 @@ def cli(
                         emit(
                             f"[Imaginary modes:{label}] n={branch_n_imag}",
                             narrative=True,
+                        )
+                        branch_trj_text = (
+                            committed_trj_path.read_text(encoding="utf-8")
+                            if bool(opt_cfg["dump"]) and committed_trj_path.is_file()
+                            else ""
+                        )
+                        branch_trj_by_label[label] = branch_trj_text
+                        branch_all_trj_by_label[label] = (
+                            optim_all_path.read_text(encoding="utf-8")
+                            if bool(opt_cfg["dump"]) and optim_all_path.is_file()
+                            else branch_trj_text
                         )
                         return {
                             "label": label,
@@ -5543,6 +5570,8 @@ def cli(
 
                         try:
                             primary_start = geometry.cart_coords.copy()
+                            branch_trj_by_label.clear()
+                            branch_all_trj_by_label.clear()
                             primary_result = _run_flatten_branch(
                                 primary_start,
                                 flatten_reference_mode,
@@ -5612,6 +5641,14 @@ def cli(
                                 # Without this, the reported energy and final_geometry.* would
                                 # describe that uncommitted candidate.
                                 geometry.cart_coords = pre_flatten_coords
+                                (out_dir_path / "final_geometry.xyz").write_text(
+                                    geometry.as_xyz(), encoding="utf-8"
+                                )
+                                if bool(opt_cfg["dump"]):
+                                    if committed_trj_text:
+                                        committed_trj_path.write_text(committed_trj_text, encoding="utf-8")
+                                    if committed_all_trj_text:
+                                        optim_all_path.write_text(committed_all_trj_text, encoding="utf-8")
                                 break
                             raise
 
@@ -5631,6 +5668,17 @@ def cli(
                         # flatten branch (the run that produced the final geometry).
                         _heavy_microiteration_obj = selected_result["microiteration_obj"]
                         _heavy_micro_cycles = selected_result["micro_cycles"]
+                        if bool(opt_cfg["dump"]):
+                            committed_trj_text += branch_trj_by_label.get(
+                                selected_result["label"], ""
+                            )
+                            committed_all_trj_text += branch_all_trj_by_label.get(
+                                selected_result["label"], ""
+                            )
+                            if committed_trj_text:
+                                committed_trj_path.write_text(committed_trj_text, encoding="utf-8")
+                            if committed_all_trj_text:
+                                optim_all_path.write_text(committed_all_trj_text, encoding="utf-8")
                         # The selected fields now own the surviving branch data.
                         primary_result = alternate_result = selected_result = None
                         ims = [float(x) for x in freqs_cm if x < -abs(neg_freq_thresh_cm)]

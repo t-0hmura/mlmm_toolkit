@@ -547,6 +547,7 @@ def _fix_atom_type(atom_type: str) -> str:
     - 2C, 3C -> C2C, C3C (numeric prefix)
     - C*, N* -> C9, N9 (asterisk)
     - lowercase (GAFF2) -> L{uppercase} (e.g., ca -> LCA)
+    - ion signs -> P/M (e.g., Cl- -> ClM)
     """
     atom_type = str(atom_type)
     if atom_type == "2C":
@@ -557,10 +558,34 @@ def _fix_atom_type(atom_type: str) -> str:
         return "C9"
     elif atom_type == "N*":
         return "N9"
-    elif bool(re.match(r"^[a-z]+", atom_type)):
-        return f"L{atom_type.upper()}"
+    elif "+" in atom_type or "-" in atom_type:
+        return atom_type.replace("+", "P").replace("-", "M")
+    elif re.match(r"^[a-z]", atom_type):
+        prefix = "L" if atom_type.islower() else "U"
+        return f"{prefix}{atom_type.upper()}"
     else:
         return atom_type
+
+
+def _gaussian_atom_type_labels(parm, link_specs) -> Dict[str, str]:
+    raw_types = {str(getattr(atom, "atom_type", "X")) for atom in parm.atoms}
+    raw_types.update(str(spec["ff_type"]) for spec in (link_specs or {}).values())
+    preferred = {raw: _fix_atom_type(raw) for raw in raw_types}
+    reserved = {label.upper() for label in preferred.values()}
+    labels: Dict[str, str] = {}
+    used: Set[str] = set()
+    next_alias = 1
+    # Gaussian matches types case-insensitively. Keep native labels before aliases.
+    for raw in sorted(preferred, key=lambda raw: (raw != preferred[raw], raw)):
+        label = preferred[raw]
+        if label.upper() in used:
+            while f"T{next_alias}" in reserved:
+                next_alias += 1
+            label = f"T{next_alias}"
+            next_alias += 1
+        labels[raw] = label
+        used.add(label.upper())
+    return labels
 
 
 def _parse_pdb_atoms_with_meta(pdb_path: Path) -> List[Dict[str, Any]]:
@@ -860,6 +885,7 @@ _LINK_H_FF_TYPE = {
     "C": "HC",
     "N": "H",
 }
+_ALPHA_CARBON_TYPES = {"CX", "XC"}
 
 
 def _atom_xyz(parm, atom_idx: int) -> np.ndarray:
@@ -1019,6 +1045,8 @@ def _build_link_atom_specs(
                 warned_elems.add(qm_elem)
 
         ff_type = _LINK_H_FF_TYPE.get(qm_elem, _LINK_H_FF_TYPE["C"])
+        if qm_elem == "C" and str(getattr(parm.atoms[qm_idx], "atom_type", "")) in _ALPHA_CARBON_TYPES:
+            ff_type = "H1"
 
         if method == "scaled":
             mm_elem = _normalize_element_symbol(_get_parm_element(parm.atoms[mm_idx]))
@@ -1128,6 +1156,7 @@ def _write_gaussian_coordinates(
         (coords_section, connectivity_section)
     """
     coords_lines: List[str] = []
+    labels = _gaussian_atom_type_labels(parm, link_specs)
 
     # Optional elements list (preferred when coming from input PDB/XYZ)
     elements_list: Optional[List[str]] = None
@@ -1140,7 +1169,7 @@ def _write_gaussian_coordinates(
         movable = 0 if idx in movable_indices else -1
 
         x, y, z = atom.xx, atom.xy, atom.xz
-        ff_type = _fix_atom_type(atom.atom_type)
+        ff_type = labels[str(atom.atom_type)]
         charge = atom.charge
 
         if elements_list is not None:
@@ -1153,7 +1182,7 @@ def _write_gaussian_coordinates(
         if layer == "L" and link_specs is not None and idx in link_specs:
             spec = link_specs[idx]
             qm_parent = int(spec["qm_idx"]) + 1  # Gaussian connectivity is 1-based
-            link_ff_type = _fix_atom_type(str(spec["ff_type"]))
+            link_ff_type = labels[str(spec["ff_type"])]
             link_suffix = f" H-{link_ff_type} {qm_parent}"
         coords_lines.append(
             f"{atom_section:<20} {movable:>2}   {x:12.6f} {y:12.6f} {z:12.6f} {layer}{link_suffix}"
@@ -1184,7 +1213,7 @@ def _write_gaussian_coordinates(
 
 # Each emitted Gaussian directive carries a chemistry decision; the function
 # and its limitations document the format contract.
-def _write_gaussian_ff_params(parm) -> str:
+def _write_gaussian_ff_params(parm, link_specs=None) -> str:
     """
     Extract Amber-style force field parameters from parm7 for Gaussian (Amber=SoftOnly).
 
@@ -1203,6 +1232,10 @@ def _write_gaussian_ff_params(parm) -> str:
       This matches most standard Amber/GAFF workflows where SCEE/SCNB are uniform.
     """
     lines: List[str] = []
+    labels = _gaussian_atom_type_labels(parm, link_specs)
+
+    def atom_label(atom) -> str:
+        return labels[str(getattr(atom, "atom_type", "X"))]
 
     # Non-bonded master function: Amber arithmetic mixing + standard exclusions and 1-4 scaling.
     # V-type=3 (Amber arithmetic), C-type=1 (Coulomb), cutoffs 0/0 (no explicit cutoffs here),
@@ -1213,7 +1246,10 @@ def _write_gaussian_ff_params(parm) -> str:
     lines.append("")
     lines.append("! Bond parameters")
     bond_params: Set[Tuple[str, str, float, float]] = set()
+    triangular_water = False
     for bond in getattr(parm, "bonds", []):
+        if labels.get("HW") == atom_label(bond.atom1) == atom_label(bond.atom2):
+            triangular_water = True
         btype = getattr(bond, "type", None)
         if btype is None:
             continue
@@ -1223,8 +1259,8 @@ def _write_gaussian_ff_params(parm) -> str:
         except Exception:
             continue
 
-        t1 = _fix_atom_type(getattr(bond.atom1, "atom_type", "X"))
-        t2 = _fix_atom_type(getattr(bond.atom2, "atom_type", "X"))
+        t1 = atom_label(bond.atom1)
+        t2 = atom_label(bond.atom2)
         if t1 > t2:
             t1, t2 = t2, t1
         bond_params.add((t1, t2, k, req))
@@ -1245,14 +1281,30 @@ def _write_gaussian_ff_params(parm) -> str:
         except Exception:
             continue
 
-        t1 = _fix_atom_type(getattr(angle.atom1, "atom_type", "X"))
-        t2 = _fix_atom_type(getattr(angle.atom2, "atom_type", "X"))
-        t3 = _fix_atom_type(getattr(angle.atom3, "atom_type", "X"))
+        t1 = atom_label(angle.atom1)
+        t2 = atom_label(angle.atom2)
+        t3 = atom_label(angle.atom3)
 
         # Sort endpoints for consistency
         if t1 > t3:
             t1, t3 = t3, t1
         angle_params.add((t1, t2, t3, k, theteq))
+
+    angle_types = {param[:3] for param in angle_params}
+    if triangular_water and "OW" in labels:
+        hw, ow = labels["HW"], labels["OW"]
+        # The H-H bond supplies the water bending energy.
+        for key in ((hw, ow, hw), (min(hw, ow), hw, max(hw, ow))):
+            if key not in angle_types:
+                angle_params.add((*key, 0.0, 0.0))
+
+    for spec in (link_specs or {}).values():
+        parent = parm.atoms[spec["qm_idx"]]
+        if spec["ff_type"] == "H1" and str(parent.atom_type) in _ALPHA_CARBON_TYPES:
+            key = (labels["H1"], atom_label(parent), labels["H1"])
+            if key not in angle_types:
+                # AMBER parm10.dat / parm19.dat: H1-CX-H1 and H1-XC-H1.
+                angle_params.add((*key, 35.0, 109.5))
 
     for t1, t2, t3, k, theteq in sorted(angle_params):
         lines.append(f"HrmBnd1 {t1} {t2} {t3} {k:.6f} {theteq:.6f}")
@@ -1308,10 +1360,10 @@ def _write_gaussian_ff_params(parm) -> str:
     for dih in proper_dihedrals:
         dtype = getattr(dih, "type", None)
         terms = _as_term_list(dtype)
-        t1 = _fix_atom_type(getattr(dih.atom1, "atom_type", "X"))
-        t2 = _fix_atom_type(getattr(dih.atom2, "atom_type", "X"))
-        t3 = _fix_atom_type(getattr(dih.atom3, "atom_type", "X"))
-        t4 = _fix_atom_type(getattr(dih.atom4, "atom_type", "X"))
+        t1 = atom_label(dih.atom1)
+        t2 = atom_label(dih.atom2)
+        t3 = atom_label(dih.atom3)
+        t4 = atom_label(dih.atom4)
         key = (t1, t2, t3, t4)
         occurrence = tuple(
             int(getattr(atom, "idx", id(atom)))
@@ -1422,10 +1474,10 @@ def _write_gaussian_ff_params(parm) -> str:
             except Exception:
                 continue
 
-            t1 = _fix_atom_type(getattr(imp.atom1, "atom_type", "X"))
-            t2 = _fix_atom_type(getattr(imp.atom2, "atom_type", "X"))
-            t3 = _fix_atom_type(getattr(imp.atom3, "atom_type", "X"))
-            t4 = _fix_atom_type(getattr(imp.atom4, "atom_type", "X"))
+            t1 = atom_label(imp.atom1)
+            t2 = atom_label(imp.atom2)
+            t3 = atom_label(imp.atom3)
+            t4 = atom_label(imp.atom4)
 
             mag_eff = mag / div
             improper_params.add((t1, t2, t3, t4, mag_eff, phase, per))
@@ -1439,7 +1491,7 @@ def _write_gaussian_ff_params(parm) -> str:
     lines.append("! VDW parameters (Radius = Rmin/2 [Å], Well-depth = epsilon [kcal/mol])")
     vdw_params: Dict[str, Tuple[float, float]] = {}
     for atom in getattr(parm, "atoms", []):
-        atype = _fix_atom_type(getattr(atom, "atom_type", "X"))
+        atype = atom_label(atom)
         if atype in vdw_params:
             continue
 
@@ -1590,7 +1642,7 @@ def export_gaussian(
         elements=elements_for_output,
         link_specs=link_specs,
     )
-    ff_params = _write_gaussian_ff_params(parm)
+    ff_params = _write_gaussian_ff_params(parm, link_specs=link_specs)
 
     # Write output
     with output_path.open("w") as f:

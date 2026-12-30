@@ -569,6 +569,11 @@
     "method": "Growing String Method (GSM)"
    },
    {
+    "citation": "Sun, Q.; Berkelbach, T. C.; Blunt, N. S.; Booth, G. H.; Guo, S.; Li, Z.; Liu, J.; McClain, J. D.; Sayfutyarova, E. R.; Sharma, S.; Wouters, S.; Chan, G. K.-L. PySCF: The Python-Based Simulations of Chemistry Framework. WIREs Comput. Mol. Sci. 8, e1340 (2018). https://doi.org/10.1002/wcms.1340",
+    "doi": "10.1002/wcms.1340",
+    "method": "PySCF"
+   },
+   {
     "citation": "Grimme, S. Supramolecular Binding Thermodynamics by Dispersion-Corrected Density Functional Theory. Chem. Eur. J. 18, 9955-9964 (2012). https://doi.org/10.1002/chem.201200497",
     "doi": "10.1002/chem.201200497",
     "method": "quasi-RRHO thermochemistry"

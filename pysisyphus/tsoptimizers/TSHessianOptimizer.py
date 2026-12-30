@@ -1724,8 +1724,7 @@ class TSHessianOptimizer(HessianOptimizer):
         geometry = self.geometry
         internal = geometry.internal
         if internal:
-            # Internal coordinates hold rigid motions only relative to frozen atoms.
-            if not internal.hybrid_for_frozen:
+            if not internal.hybrid_for_frozen and not internal.tric:
                 return H
         elif geometry.coord_type not in ("cart", "cartesian"):
             return H
@@ -1753,10 +1752,16 @@ class TSHessianOptimizer(HessianOptimizer):
         if basis.shape[1] == 0:
             return H
         if internal:
-            columns = np.asarray(internal.B).dot(np.asarray(basis))
+            B = np.asarray(internal.B)
+            columns = B.dot(np.asarray(basis))
             if columns.shape[0] != H.shape[0]:
                 return H
-            basis = torch.from_numpy(np.linalg.qr(columns)[0])
+            if internal.tric:
+                vectors, singular, _ = np.linalg.svd(columns, full_matrices=False)
+                cutoff = 1e-10 * np.linalg.norm(B, ord=np.inf)
+                basis = torch.from_numpy(vectors[:, singular > cutoff])
+            else:
+                basis = torch.from_numpy(np.linalg.qr(columns)[0])
         else:
             basis = basis[torch.as_tensor(dofs)]
         if isinstance(H, torch.Tensor):

@@ -8,6 +8,7 @@ from mlmm.cli.completion import completion_guard, record_completion
 
 from collections.abc import Mapping
 from copy import deepcopy
+from functools import wraps
 from dataclasses import dataclass, replace
 from pathlib import Path
 from types import MappingProxyType
@@ -2263,6 +2264,7 @@ def _enrich_summary(
     manifest: Optional[InvocationManifest] = None,
     calculator_config: Optional[Dict[str, Any]] = None,
     mep_trajectory: Optional[Path] = None,
+    post_dft_engine: Optional[str] = None,
 ) -> dict:
     """Add machine-readable metadata to summary dict for AI agent consumption.
 
@@ -2504,6 +2506,7 @@ def _enrich_summary(
             "preopt": citation_config.get("preopt"),
             "path_optimizers": summary.get("path_optimizers"),
             "post_segments": post_segments or [],
+            "post_dft_engine": post_dft_engine,
             "mlip_backend": summary.get("mlip_backend"),
             "mlip_model": summary.get("mlip_model"),
             "mlip_task": summary.get("mlip_task"),
@@ -3158,9 +3161,12 @@ def _irc_and_match(seg_idx: int,
     trajectory_key = f"{artifact_prefix}.trajectory"
     plot_key = f"{artifact_prefix}.plot"
     pdb_key = f"{artifact_prefix}.pdb"
-    trajectory_destination = irc_dir / "finished_irc_trj.xyz"
+    irc_config = load_yaml_dict(args_yaml).get("irc") or {}
+    prefix = _irc_cli._validated_irc_prefix(irc_config.get("prefix", ""))
+    filename_prefix = f"{prefix}_" if prefix else ""
+    trajectory_destination = irc_dir / f"{filename_prefix}finished_irc_trj.xyz"
     plot_destination = irc_dir / "irc_plot.png"
-    pdb_destination = irc_dir / "finished_irc.pdb"
+    pdb_destination = irc_dir / f"{filename_prefix}finished_irc.pdb"
     result_manifest = InvocationManifest()
     result_manifest.declare("irc.result", [irc_dir / "result.json"])
     manifest.declare(trajectory_key, [trajectory_destination])
@@ -5866,6 +5872,7 @@ def cli(
         return True
 
     citation_post_segments: List[Dict[str, Any]] = []
+    ts_only_dft_engine: Optional[str] = None
     path_optimizers: set[str] = set()
 
     def _all_method_citation_payload() -> Dict[str, Any]:
@@ -5881,6 +5888,7 @@ def cli(
             "mep_mode": mep_mode_kind,
             "dmf_correlated": dmf_correlated_effective,
             "post_segments": citation_post_segments,
+            "post_dft_engine": ts_only_dft_engine,
             "mlip_backend": mlip_backend_resolved,
             "mlip_model": mlip_model_resolved,
             "mlip_task": _mlip_task_resolved,
@@ -6384,6 +6392,10 @@ def cli(
     out_dir = out_dir.resolve()
     work_dir = out_dir / WORK_DIRNAME  # pipeline-wide scratch (safe to rm -rf)
     session.resources.own_exclusive_lock(work_dir / ".run.lock")
+    if not resuming:
+        summary_path = out_dir / "summary.json"
+        ctx.meta["all_summary_generation"] = (summary_path, manifest.run_id)
+        _commit_summary_json(summary_path, {"status": "running", "run_id": manifest.run_id})
     previous_manifest_payload: Optional[Dict[str, Any]] = None
     previous_root_summary: Optional[Dict[str, Any]] = None
     if resuming:
@@ -7155,6 +7167,7 @@ def cli(
                 f"The saved MEP trajectory required for resume is missing: {saved_mep}"
             )
         _publish_root_summary(resume_checkpoint(previous_root_summary, int(resume_segment)))
+        ctx.meta["all_summary_generation"] = (out_dir / "summary.json", manifest.run_id)
         invalidate_from_segment(out_dir, int(resume_segment))
         for _public_name in (
             "summary.log", "summary.json", "irc_plot_all.png",
@@ -7689,6 +7702,7 @@ def cli(
         eR_dft = eT_dft = eP_dft = None
         eR_dft_mlmm = eT_dft_mlmm = eP_dft_mlmm = None
         dft_all_ok = not do_dft
+        dft_result_settings = None
         GR_dftMLIP = GT_dftMLIP = GP_dftMLIP = None
 
         endpoint_stop = _endpoint_not_converged_stop(
@@ -7848,6 +7862,9 @@ def cli(
             )
             # _dft_energy_ha returns None for a failed DFT child or a non-finite
             # energy, so a failed payload never enters a diagram.
+            dft_result_settings = _common_dft_settings(
+                [result.get(DFT_RESULT_SETTINGS_KEY) for result in (dR, dT, dP)]
+            )
             eR_dft = _dft_energy_ha(dR)
             eT_dft = _dft_energy_ha(dT)
             eP_dft = _dft_energy_ha(dP)
@@ -8036,9 +8053,7 @@ def cli(
                     diagram_path=str((seg_dir / "energy_diagram_DFT").with_suffix(".png")) if plot_enabled() else None,
                     structures=_structs_seg,
                 )
-                record["dft"]["settings"] = _common_dft_settings(
-                    [result.get(DFT_RESULT_SETTINGS_KEY) for result in (dR, dT, dP)]
-                )
+                record["dft"]["settings"] = dft_result_settings
             if eR_dft_mlmm is not None and eT_dft_mlmm is not None and eP_dft_mlmm is not None:
                 record["dft_mlmm"] = build_energy_level_dict(
                     labels=["R", "TS", "P"],
@@ -8075,6 +8090,7 @@ def cli(
             thermo_payloads=thermo_payloads,
             G=(GR, GT, GP),
             dft_energies=(eR_dft, eT_dft, eP_dft),
+            dft_engine=(dft_result_settings or {}).get("engine"),
             dft_mlmm_energies=(eR_dft_mlmm, eT_dft_mlmm, eP_dft_mlmm),
             dft_all_ok=dft_all_ok,
             G_dft_mlip=(GR_dftMLIP, GT_dftMLIP, GP_dftMLIP),
@@ -8348,6 +8364,7 @@ def cli(
         thermo_payloads = post["thermo_payloads"]
         GR, GT, GP = post["G"]
         eR_dft, eT_dft, eP_dft = post["dft_energies"]
+        ts_only_dft_engine = post["dft_engine"]
         eR_dft_mlmm, eT_dft_mlmm, eP_dft_mlmm = post["dft_mlmm_energies"]
         _dft_all_ok = post["dft_all_ok"]
         GR_dftMLIP, GT_dftMLIP, GP_dftMLIP = post["G_dft_mlip"]
@@ -8580,6 +8597,7 @@ def cli(
             "segments": summary.get("segments", []),
             "energy_diagrams": list(energy_diagrams),
             "post_segments": [segment_log],
+            "post_dft_engine": ts_only_dft_engine,
             "key_files": {},
         }
         # Refresh summary.json with post_segments and key_output_files
@@ -8599,6 +8617,7 @@ def cli(
                 freeze_atoms=effective_freeze_atoms,
                 command=command_str,
                 post_segments=[segment_log],
+                post_dft_engine=ts_only_dft_engine,
                 config=_summary_config(
                     dft_status=summary_payload["dft_status"],
                     dft_stage_done=_endpoint_stop is None,
@@ -9913,7 +9932,48 @@ def cli(
 
 _configure_all_help_visibility(cli)
 
-cli.callback = completion_guard(cli.callback)
+def _record_all_summary_failure(callback):
+    @wraps(callback)
+    def run(*args, **kwargs):
+        ctx = click.get_current_context()
+        try:
+            return callback(*args, **kwargs)
+        except (Exception, KeyboardInterrupt, SystemExit) as exc:
+            generation = ctx.meta.get("all_summary_generation")
+            if generation is not None and not (isinstance(exc, SystemExit) and not exc.code):
+                path, run_id = generation
+                try:
+                    summary = json.loads(path.read_text(encoding="utf-8"))
+                except (OSError, ValueError):
+                    summary = {}
+                if not isinstance(summary, dict) or summary.get("run_id") != run_id:
+                    summary = {}
+                if summary.get("execution_status") != "failed":
+                    summary["status"] = "error"
+                if summary.get("scientific_status") not in {"partial", "failed"}:
+                    summary["scientific_status"] = "failed"
+                summary.setdefault("command", "all")
+                summary.update(
+                    execution_status="failed",
+                    run_id=run_id,
+                    error=str(exc),
+                    error_type=type(exc).__name__,
+                    error_class_chain=[cls.__name__ for cls in type(exc).__mro__ if cls is not object],
+                    error_module=type(exc).__module__,
+                    error_label="all",
+                )
+                try:
+                    _commit_summary_json(path, summary)
+                except OSError as write_error:
+                    logger.warning("Could not write failed summary %s: %s", path, write_error)
+            raise
+        finally:
+            ctx.meta.pop("all_summary_generation", None)
+
+    return run
+
+
+cli.callback = completion_guard(_record_all_summary_failure(cli.callback))
 
 if __name__ == "__main__":
     cli()
