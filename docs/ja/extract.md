@@ -185,7 +185,7 @@ mlmm extract -i complex.pdb -c 'A:SUB:301' -o pocket.pdb \
 * **再利用する `--model-pdb` を手で作るとき**は、`mm-parm` が書く PDB から切り出して、原子を `parm7` とそろえてください。[mm-parm の例 4](mm-parm.md#基本的な実行例) を参照してください。
 * **名前はすべての chain に当たる**: `TYR` のような名前は、どの chain の TYR もすべて選び、複数あれば警告を出します。
 * **`TYR:44` は chain TYR と読まれる**: 2 つの欄では最初の欄が必ず chain で、2 つ目は番号（`TYR:44`）か名前（`A:SAM`）なので、`A:TYR:44` と書いてください。同梱例のように chain の欄が空の PDB では、名前か番号だけを使います。
-* **1 つのリストに 1 つの形**: `'SAM,44'` のように名前と番号を混ぜたリストはエラーで止まります。
+* **名前と番号の混在**: `'SAM,44'` のように、1 つのリストに残基名と残基番号を混ぜて書けます。
 * **境界の警告**: 非金属原子どうしの切断にキャップ水素を置ける位置が無い場合、`extract` は警告を出します。計算の前に、境界・電荷・多重度を確かめてください。境界の選び方は [ML 領域と層の組み方](model-setup.md) にあります。
 * **どの入力も同じ原子**: 原子の数や並びが違う入力は `[multi] Atom count mismatch` か `[multi] Atom order mismatch` で止まります。詳しくは [トラブルシューティング](troubleshooting.md) を参照してください。
 * **マルチ MODEL の入力**は、最初の MODEL だけを使い、警告を出します。
@@ -262,8 +262,8 @@ N, C, O, CA, OXT, OT1, OT2, H, H1, H2, H3, HT1, HT2, HT3, HN, HN1, HN2, HA, HA2,
 | 電荷 | 残基名 |
 |------|--------|
 | +1 | `LI`, `NA`, `K`, `RB`, `CS`, `TL`, `AG`, `CU1`, `K+`, `NA+`, `NH4`, `H3O+`, `H3O`, `HE+`, `HZ+` |
-| +2 | `MG`, `CA`, `SR`, `BA`, `MN`, `FE2`, `CO`, `NI`, `CU`, `ZN`, `CD`, `HG`, `PB`, `BE`, `PD`, `PT`, `SN`, `RA`, `YB2`, `V2+` |
-| +3 | `FE`, `AU3`, `AL`, `GA`, `IN`, `CE`, `CR`, `DY`, `EU`, `EU3`, `ER`, `GD3`, `LA`, `LU`, `ND`, `PR`, `SM`, `TB`, `TM`, `Y`, `PU` |
+| +2 | `MG`, `CA`, `SR`, `BA`, `MN`, `FE2`, `CO`, `NI`, `CU`, `ZN`, `CD`, `HG`, `PB`, `BE`, `PD`, `PT`, `SN`, `RA`, `EU`, `YB2`, `V2+` |
+| +3 | `FE`, `AU3`, `AL`, `GA`, `IN`, `CE`, `CR`, `DY`, `EU3`, `ER`, `GD3`, `LA`, `LU`, `ND`, `PR`, `SM`, `TB`, `TM`, `Y`, `PU` |
 | +4 | `U4+`, `TH`, `HF`, `ZR` |
 | −1 | `F`, `CL`, `BR`, `I`, `CL-`, `IOD` |
 

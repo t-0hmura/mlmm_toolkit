@@ -212,7 +212,7 @@ Acronyms used below: GSM = growing-string method; COS = chain-of-states; RS-P-RF
 | MEP optimizer core (pysisyphus COS) | `mlmm/workflows/path_opt.py` |
 | TS optimization (RS-P-RFO / RS-I-RFO / TRIM + Bofill + macro/micro) | `mlmm/workflows/tsopt.py` |
 | Vibrational analysis (PHVA + MLIP active block) | `mlmm/workflows/freq.py` |
-| IRC integration (macro / micro) | `mlmm/workflows/irc.py` |
+| IRC integration (EulerPC) | `mlmm/workflows/irc.py` |
 | Single-point DFT (ONIOM-embedded) | `mlmm/workflows/dft.py` |
 | Single-point ML/MM energy and forces | `mlmm/workflows/sp.py` |
 | Active-site extraction (cluster cut-out + link-atom cap) | `mlmm/workflows/extract.py` |
@@ -379,7 +379,7 @@ After the Fresh-eyes 5-step navigation (§3), follow this depth-first reading or
 6. `mlmm/backends/mlmm_calc.py` — the heart of ML/MM (CHEMISTRY-RULE:1, 2, 8).
 7. `mlmm/workflows/tsopt.py` — Hessian TS optimizers + Bofill (CHEMISTRY-RULE:7) + macro / micro alternation (CHEMISTRY-RULE:3).
 8. `mlmm/workflows/freq.py` — PHVA + MLIP active-block (CHEMISTRY-RULE:6).
-9. `mlmm/workflows/irc.py` — VRAM hygiene + macro / micro IRC.
+9. `mlmm/workflows/irc.py` — VRAM hygiene + EulerPC IRC.
 10. `mlmm/core/utils.py` — shared PDB / XYZ / plot helpers.
 
 ---

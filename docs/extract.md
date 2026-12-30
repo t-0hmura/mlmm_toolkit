@@ -185,7 +185,7 @@ See the [generated CLI reference](reference/commands/extract.md) for every optio
 * **To build a reusable `--model-pdb` by hand**, extract from the PDB that `mm-parm` writes, so that the atoms match the `parm7`, as in [`mm-parm` example 4](mm-parm.md#examples).
 * **Names match everywhere**: a name such as `TYR` selects every TYR in every chain, with a warning when there is more than one.
 * **`TYR:44` means chain TYR**: with two fields the first is always the chain, and the second is a number (`TYR:44`) or a name (`A:SAM`), so write `A:TYR:44`. In a PDB with an empty chain column, such as the bundled examples, use the name or the number alone.
-* **One form per list**: a list that mixes names and numbers, such as `'SAM,44'`, stops with an error.
+* **Mixing names and numbers**: residue names and residue IDs can be mixed in one list, such as `'SAM,44'`.
 * **Boundary warnings**: `extract` warns when a cut bond between nonmetal atoms has no cap position. Check the boundary, the charge, and the multiplicity before a calculation; how to choose the boundary is in [Building the ML region and layers](model-setup.md).
 * **Same atoms in every input**: inputs with different atom counts or order stop with `[multi] Atom count mismatch` or `[multi] Atom order mismatch`; see [Troubleshooting](troubleshooting.md).
 * **Multi-MODEL input** uses only the first MODEL and prints a warning.
@@ -261,8 +261,8 @@ Ion residue names and their formal charges:
 | Charge | Residue names |
 |---|---|
 | +1 | `LI`, `NA`, `K`, `RB`, `CS`, `TL`, `AG`, `CU1`, `K+`, `NA+`, `NH4`, `H3O+`, `H3O`, `HE+`, `HZ+` |
-| +2 | `MG`, `CA`, `SR`, `BA`, `MN`, `FE2`, `CO`, `NI`, `CU`, `ZN`, `CD`, `HG`, `PB`, `BE`, `PD`, `PT`, `SN`, `RA`, `YB2`, `V2+` |
-| +3 | `FE`, `AU3`, `AL`, `GA`, `IN`, `CE`, `CR`, `DY`, `EU`, `EU3`, `ER`, `GD3`, `LA`, `LU`, `ND`, `PR`, `SM`, `TB`, `TM`, `Y`, `PU` |
+| +2 | `MG`, `CA`, `SR`, `BA`, `MN`, `FE2`, `CO`, `NI`, `CU`, `ZN`, `CD`, `HG`, `PB`, `BE`, `PD`, `PT`, `SN`, `RA`, `EU`, `YB2`, `V2+` |
+| +3 | `FE`, `AU3`, `AL`, `GA`, `IN`, `CE`, `CR`, `DY`, `EU3`, `ER`, `GD3`, `LA`, `LU`, `ND`, `PR`, `SM`, `TB`, `TM`, `Y`, `PU` |
 | +4 | `U4+`, `TH`, `HF`, `ZR` |
 | −1 | `F`, `CL`, `BR`, `I`, `CL-`, `IOD` |
 

@@ -205,7 +205,7 @@ mlmm myaction ─────────────────► mlmm/cli/ap
 | MEP オプティマイザコア (pysisyphus COS) | `mlmm/workflows/path_opt.py` |
 | TS 最適化 (RS-P-RFO / RS-I-RFO / TRIM + Bofill + マクロ/マイクロ) | `mlmm/workflows/tsopt.py` |
 | 振動解析 (PHVA + MLIP active block) | `mlmm/workflows/freq.py` |
-| IRC 積分 (マクロ / マイクロ) | `mlmm/workflows/irc.py` |
+| IRC 積分 (EulerPC) | `mlmm/workflows/irc.py` |
 | DFT 一点計算 (ONIOM 埋め込み) | `mlmm/workflows/dft.py` |
 | ML/MM の一点エネルギーと力 | `mlmm/workflows/sp.py` |
 | 活性部位抽出 (クラスター切り出し + リンク原子キャップ) | `mlmm/workflows/extract.py` |
@@ -368,7 +368,7 @@ IRC / TSopt / Freq ステージは、CUDA メモリを解放するためにス�
 6. `mlmm/backends/mlmm_calc.py` — ML/MM の心臓部 (CHEMISTRY-RULE:1, 2, 8)。
 7. `mlmm/workflows/tsopt.py` — Hessian TS オプティマイザ + Bofill (CHEMISTRY-RULE:7) + マクロ / マイクロ交互 (CHEMISTRY-RULE:3)。
 8. `mlmm/workflows/freq.py` — PHVA + MLIP active-block (CHEMISTRY-RULE:6)。
-9. `mlmm/workflows/irc.py` — VRAM 管理 + マクロ / マイクロ IRC。
+9. `mlmm/workflows/irc.py` — VRAM 管理 + EulerPC IRC。
 10. `mlmm/core/utils.py` — 共有 PDB / XYZ / プロットヘルパー。
 
 ---

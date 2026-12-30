@@ -11,7 +11,7 @@ ML/MM の構造最適化、経路探索、スキャン、振動解析、IRC の�
 | 評価 | 系 | 手法 | 説明 |
 | --- | --- | --- | --- |
 | **REAL-low** | 全系 | MM（`hessian_ff` または OpenMM） | Amber parm7 の力場で評価した全系 |
-| **MODEL-low** | ML 領域 | MM（同じエンジン） | MM で評価した ML 領域 |
+| **MODEL-low** | ML 領域（リンク H なし） | MM（同じエンジン） | リンク水素を含めず MM で評価した ML 領域 |
 | **MODEL-high** | ML 領域 + リンク H | MLIP または DFT | 選んだバックエンド（デフォルトは UMA）で評価した ML 領域 |
 
 合わせたエネルギーは次の式です。
@@ -22,7 +22,7 @@ E_ONIOM = E(REAL-low) - E(MODEL-low) + E(MODEL-high)
 
 全系を MM で評価し、ML 領域を高レベルと MM の両方で評価して、ML 領域の MM エネルギーを差し引くことで二重に数えないようにします。力と Hessian も同じ差し引きで合わせます。
 
-`--embedcharge` を付けると、ONIOM-EE の形の静電埋め込み（[Vreven et al., *J. Chem. Theory Comput.* 2006, 2, 815](https://doi.org/10.1021/ct050289g)）を使います。MM の点電荷を MODEL-high に入れ、MODEL-low には同じ点電荷と ML 原子の力場の電荷との Coulomb エネルギーを足します。この項が、REAL-low に含まれるそれらの点電荷と ML 領域の Coulomb エネルギーを打ち消すので、この相互作用は高レベルで 1 回だけ数えます。ML 領域から 1・2 結合離れた MM 原子は点電荷にせず、ML 領域との相互作用は REAL-low の力場の項に残ります。それ以外の MM 原子はすべて点電荷にし、Gaussian と同じく距離の cutoff は設けません。`--embedcharge-cutoff` を指定すると、ML 領域からその距離（Å）以内の原子だけを点電荷にし、`--ref-pdb` の構造（無ければ `-i` の PDB）で一度選んだあとは変えません。R・TS・P に同じ `--ref-pdb` を渡せば同じ点電荷になり、`all` は全段で同じ構造を使います。
+`--embedcharge` を付けると、ONIOM-EE の形の静電埋め込み（[Vreven et al., *J. Chem. Theory Comput.* 2006, 2, 815](https://doi.org/10.1021/ct050289g)）を使います。MM の点電荷を MODEL-high に入れ、MODEL-low には同じ点電荷と ML 原子の力場の電荷との Coulomb エネルギーを足します。この項が、REAL-low に含まれるそれらの点電荷と ML 領域の Coulomb エネルギーを打ち消すので、この相互作用は高レベルで 1 回だけ数えます（境界をまたぐ 1–4 対では REAL-low が Amber の 1–4 静電スケーリングを適用するのに対し MODEL-low は非スケーリングの点電荷 Coulomb 項を使うため、わずかな境界残差が残ります）。ML 領域から 1・2 結合離れた MM 原子は点電荷にせず、ML 領域との相互作用は REAL-low の力場の項に残ります。それ以外の MM 原子はすべて点電荷にし、Gaussian と同じく距離の cutoff は設けません。`--embedcharge-cutoff` を指定すると、ML 領域からその距離（Å）以内の原子だけを点電荷にし、`--ref-pdb` の構造（無ければ `-i` の PDB）で一度選んだあとは変えません。R・TS・P に同じ `--ref-pdb` を渡せば同じ点電荷になり、`all` は全段で同じ構造を使います。
 
 MACE-POLARを選択した場合、`--embedcharge`ではMACE-POLAR自身の分極・静電相互作用を使います。xTBは不要です。MODEL-lowでも同じ幅でぼかした電荷を使うため、MACE-POLARに含まれない近距離のML–MM間CoulombエネルギーがREAL-lowに残ります。計算にはML側・MM側の力とlink Hの投影が含まれ、Hessianは力の中心差分（動かす原子は`--embedcharge-hessian`で選びます）か、`--hessian-calc-mode Analytical`のときは解析的に求めます。[バックエンドごとの方式](backends.md#静電埋め込み) を参照してください。
 

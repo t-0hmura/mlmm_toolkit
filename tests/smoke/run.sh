@@ -95,13 +95,13 @@ done
 MLMM_COMPLEX_FREEZE_ATOMS="1,32"
 
 # test1: extract
-mlmm extract -i r_complex.pdb -c PRE -r 5.0 --no-exclude-backbone --ligand-charge 'PRE:0' -o pocket_r.pdb > test1.out 2>&1
+mlmm extract -i r_complex.pdb -c PRE -r 5.0 --no-exclude-backbone --ligand-charge 'PRE:-2' -o pocket_r.pdb > test1.out 2>&1
 
 # test2: define-layer
 mlmm define-layer -i r_complex.pdb --model-pdb pocket_r.pdb --movable-cutoff 8.0 -o r_complex_layered.pdb > test2.out 2>&1
 
 # test3: mm-parm
-mlmm mm-parm -i r_complex.pdb --ligand-charge 'PRE:0' > test3.out 2>&1
+mlmm mm-parm -i r_complex.pdb --ligand-charge 'PRE:-2' > test3.out 2>&1
 
 # test4: opt (grad)
 python run_limited.py mlmm opt -i r_complex_layered.pdb --parm7 p_complex.parm7 -q -1 -m 1 --opt-mode grad --max-cycles 5 --thresh gau_loose --dump --out-dir test4 > test4.out 2>&1
@@ -160,7 +160,7 @@ python run_limited.py mlmm path-search -i r_complex_layered.pdb p_complex_layere
 grep -Fq "====== [seg_000_refine] GSM ======" test17.out || { echo "[smoke] FAIL: tagged recursive GSM section heading missing" >&2; exit 1; }
 
 # test18: all (no tsopt/thermo/dft)
-python run_limited.py mlmm all -i r_complex.pdb p_complex.pdb -c PRE -r 6.0 --ligand-charge 'PRE:0' -q -1 -m 1 --no-refine-path --max-cycles-gsm 5 --thresh gau_loose --thresh-post gau_loose --no-tsopt --no-thermo --no-dft --out-dir test18 > test18.out 2>&1
+python run_limited.py mlmm all -i r_complex.pdb p_complex.pdb -c PRE -r 6.0 --ligand-charge 'PRE:-2' -q -1 -m 1 --no-refine-path --max-cycles-gsm 5 --thresh gau_loose --thresh-post gau_loose --no-tsopt --no-thermo --no-dft --out-dir test18 > test18.out 2>&1
 
 # test19: tsopt (radius-hessian 0.0)
 python run_limited.py mlmm tsopt -i p_complex.pdb --parm7 p_complex.parm7 --model-pdb pocket_r.pdb -q -1 -m 1 --opt-mode grad --max-cycles 5 --hessian-cutoff 0.0 --active-dof-mode ml-only --thresh gau_loose --out-dir test19 > test19.out 2>&1
@@ -254,7 +254,7 @@ mlmm oniom-import -i test31.gjf -o test34 > test34.out 2>&1
 # --- refine-path ---
 
 # test35: all (--refine-path)
-python run_limited.py mlmm all -i r_complex.pdb p_complex.pdb -c PRE -r 6.0 --ligand-charge 'PRE:0' -q -1 -m 1 --refine-path --max-cycles-gsm 5 --thresh gau_loose --thresh-post gau_loose --no-tsopt --no-thermo --no-dft --out-dir test35 > test35.out 2>&1
+python run_limited.py mlmm all -i r_complex.pdb p_complex.pdb -c PRE -r 6.0 --ligand-charge 'PRE:-2' -q -1 -m 1 --refine-path --max-cycles-gsm 5 --thresh gau_loose --thresh-post gau_loose --no-tsopt --no-thermo --no-dft --out-dir test35 > test35.out 2>&1
 
 # test36: MLIP/MM embedding remains accepted by the CLI.
 mlmm opt -i r_complex_layered.pdb --parm7 p_complex.parm7 -q -1 -m 1 --opt-mode grad --max-cycles 3 --thresh gau_loose --embedcharge --embedcharge-cutoff 6.0 --dry-run --out-dir test36 > test36.out 2>&1
@@ -279,7 +279,7 @@ python run_limited.py mlmm opt -i r_complex_layered.pdb --parm7 p_complex.parm7 
 # On this smoke input, software stack, and reused MM topology, exact artifact
 # drift is a regression for the tested stack. Topology generation is outside
 # the flag's scope, so run b reuses run a's parm7.
-det_args="-i r_complex.pdb p_complex.pdb -c PRE -r 6.0 --ligand-charge PRE:0 -q -1 -m 1 --no-refine-path --max-cycles-gsm 5 --thresh gau_loose --thresh-post gau_loose --no-tsopt --no-thermo --no-dft --deterministic"
+det_args="-i r_complex.pdb p_complex.pdb -c PRE -r 6.0 --ligand-charge PRE:-2 -q -1 -m 1 --no-refine-path --max-cycles-gsm 5 --thresh gau_loose --thresh-post gau_loose --no-tsopt --no-thermo --no-dft --deterministic"
 mlmm all $det_args --out-dir test41_a > test41_a.out 2>&1
 mapfile -t test41_parms < <(find test41_a/mm_parm -maxdepth 1 -type f -name '*.parm7' -print)
 if [[ "${#test41_parms[@]}" -ne 1 ]]; then
@@ -321,7 +321,7 @@ fi
 # --- --coord-type CLI plumbing (throttled, fast) ---
 
 # test42: `all --coord-type cart` — explicit cart (== default), verifies CLI plumbing.
-python run_limited.py mlmm all -i r_complex.pdb p_complex.pdb -c PRE -r 6.0 --ligand-charge PRE:0 -q -1 -m 1 --coord-type cart --no-refine-path --max-cycles-gsm 5 --thresh gau_loose --thresh-post gau_loose --no-tsopt --no-thermo --no-dft --out-dir test42 > test42.out 2>&1
+python run_limited.py mlmm all -i r_complex.pdb p_complex.pdb -c PRE -r 6.0 --ligand-charge PRE:-2 -q -1 -m 1 --coord-type cart --no-refine-path --max-cycles-gsm 5 --thresh gau_loose --thresh-post gau_loose --no-tsopt --no-thermo --no-dft --out-dir test42 > test42.out 2>&1
 
 # test43: `sp` (single-point ONIOM) — energy + forces.
 mlmm sp -i r_complex_layered.pdb --real-parm7 p_complex.parm7 -q -1 -m 1 --out-dir test43 > test43.out 2>&1
@@ -335,13 +335,13 @@ mlmm sp -i r_complex_layered.pdb --real-parm7 p_complex.parm7 -q -1 -m 1 --hess 
 # convergence.
 
 # test45: full `all` cart — default thresh, no max-cycles cap.
-mlmm all -i r_complex.pdb p_complex.pdb -c PRE -r 6.0 --ligand-charge PRE:0 -q -1 -m 1 --out-dir test45 > test45.out 2>&1
+mlmm all -i r_complex.pdb p_complex.pdb -c PRE -r 6.0 --ligand-charge PRE:-2 -q -1 -m 1 --out-dir test45 > test45.out 2>&1
 
 # test46: `all` dlc — verifies the DLC code-path lights up end-to-end.
 # Capped at max-cycles 5 + thresh gau_loose + --no-tsopt/thermo/dft so this
 # lane exercises DLC setup and trajectory handling without requiring a
 # converged HEI. test45 keeps the no-cap default-behaviour check.
-python run_limited.py mlmm all -i r_complex.pdb p_complex.pdb -c PRE -r 6.0 --ligand-charge PRE:0 -q -1 -m 1 --coord-type dlc --no-refine-path --max-cycles-gsm 5 --thresh gau_loose --thresh-post gau_loose --no-tsopt --no-thermo --no-dft --out-dir test46 > test46.out 2>&1
+python run_limited.py mlmm all -i r_complex.pdb p_complex.pdb -c PRE -r 6.0 --ligand-charge PRE:-2 -q -1 -m 1 --coord-type dlc --no-refine-path --max-cycles-gsm 5 --thresh gau_loose --thresh-post gau_loose --no-tsopt --no-thermo --no-dft --out-dir test46 > test46.out 2>&1
 
 # --- Per-stage internal-coordinate code-path verification ---
 # Each test is scoped at a 2-3 cycle cap (plus gau_loose where the stage
@@ -390,7 +390,7 @@ python run_limited.py mlmm opt -i r_complex_layered.pdb --parm7 p_complex.parm7 
 # --- Non-default MLIP backend, full pipeline ---
 
 # test47: full `all` with `--backend orb` — exercises the non-default MLIP backend.
-mlmm all -i r_complex.pdb p_complex.pdb -c PRE -r 6.0 --ligand-charge PRE:0 -q -1 -m 1 --backend orb --out-dir test47 > test47.out 2>&1
+mlmm all -i r_complex.pdb p_complex.pdb -c PRE -r 6.0 --ligand-charge PRE:-2 -q -1 -m 1 --backend orb --out-dir test47 > test47.out 2>&1
 python assert_release_result.py provenance test47 --expected-backend orb --expected-model orbmol-v2 --expected-precision fp64 >> test47.out 2>&1
 # test47b: ORB --precision fp32 (IEEE FP32, float32-highest) with an analytical Hessian
 mlmm sp -i r_complex_layered.pdb --parm7 p_complex.parm7 -q -1 -m 1 --backend orb --precision fp32 --hess --hessian-calc-mode Analytical --out-json --out-dir test47b_orb_fp32_hess > test47b_orb_fp32_hess.out 2>&1
@@ -424,7 +424,7 @@ mlmm dft -i r_complex_layered.pdb --parm7 p_complex.parm7 -q -1 -m 1 --func-basi
 python run_limited.py mlmm path-search -i r_complex_layered.pdb p_complex_layered.pdb --parm7 p_complex.parm7 -q -1 -m 1 --mep-mode dmf --dmf-max-iterations 3 --no-preopt --out-dir test56_psdmf > test56_psdmf.out 2>&1
 
 # test57: all --scan-lists (single-PDB scan->path mode of `all`, distinct from the multi-PDB MEP branch)
-python run_limited.py mlmm all -i r_complex.pdb -c PRE -r 6.0 --ligand-charge PRE:0 -q -1 -m 1 --scan-lists "[('PRE 8 O1\'','PRE 8 C3',3.5),('PRE 8 C1','PRE 8 C8',1.5)]" --no-refine-path --max-cycles-gsm 3 --thresh gau_loose --no-tsopt --no-thermo --no-dft --out-dir test57_all_scan > test57_all_scan.out 2>&1
+python run_limited.py mlmm all -i r_complex.pdb -c PRE -r 6.0 --ligand-charge PRE:-2 -q -1 -m 1 --scan-lists "[('PRE 8 O1\'','PRE 8 C3',3.5),('PRE 8 C1','PRE 8 C8',1.5)]" --no-refine-path --max-cycles-gsm 3 --thresh gau_loose --no-tsopt --no-thermo --no-dft --out-dir test57_all_scan > test57_all_scan.out 2>&1
 
 # --- refine-path opt-in (recursive path_search) extra coverage ---
 # The `all` default is now single-pass path-opt; exercise the recursive
@@ -434,7 +434,7 @@ python run_limited.py mlmm all -i r_complex.pdb -c PRE -r 6.0 --ligand-charge PR
 # test58: extract MULTI-INPUT via space-separated '-i a.pdb b.pdb' (one flag, two paths).
 # Regression guard: a single -i with several space-separated paths must NOT drop the 2nd input.
 # A single -o yields one multi-MODEL PDB, so both endpoints must appear (-> exactly 2 MODEL records).
-mlmm extract -i r_complex.pdb p_complex.pdb -c PRE -r 5.0 --no-exclude-backbone --ligand-charge 'PRE:0' -o pocket_multi.pdb > test58_multi_extract.out 2>&1
+mlmm extract -i r_complex.pdb p_complex.pdb -c PRE -r 5.0 --no-exclude-backbone --ligand-charge 'PRE:-2' -o pocket_multi.pdb > test58_multi_extract.out 2>&1
 n_models=$(grep -c '^MODEL' pocket_multi.pdb 2>/dev/null || true)
 if [ "${n_models:-0}" -ne 2 ]; then
   echo "[extract-multi] test58: space-separated '-i a b' yielded ${n_models:-0} MODEL records (expected 2); the 2nd input was dropped" >> test58_multi_extract.out
@@ -442,7 +442,7 @@ if [ "${n_models:-0}" -ne 2 ]; then
 fi
 
 # test59: all --scan-lists --refine-path (single-PDB scan -> recursive path_search)
-python run_limited.py mlmm all -i r_complex.pdb -c PRE -r 6.0 --ligand-charge PRE:0 -q -1 -m 1 --scan-lists "[('PRE 8 O1\'','PRE 8 C3',3.5),('PRE 8 C1','PRE 8 C8',1.5)]" --refine-path --max-cycles-gsm 3 --thresh gau_loose --no-tsopt --no-thermo --no-dft --out-dir test59_rp_scan > test59_rp_scan.out 2>&1
+python run_limited.py mlmm all -i r_complex.pdb -c PRE -r 6.0 --ligand-charge PRE:-2 -q -1 -m 1 --scan-lists "[('PRE 8 O1\'','PRE 8 C3',3.5),('PRE 8 C1','PRE 8 C8',1.5)]" --refine-path --max-cycles-gsm 3 --thresh gau_loose --no-tsopt --no-thermo --no-dft --out-dir test59_rp_scan > test59_rp_scan.out 2>&1
 
 # test60: --backend-model routing — a non-default model must reach the resolved
 # runtime header. Dry-run avoids downloading the alternate model.
@@ -621,7 +621,7 @@ mlmm all \
     -i test72_r_complex.pdb test72_p_complex.pdb \
     -c PRE \
     -r 4.0 \
-    --ligand-charge 'PRE:0' \
+    --ligand-charge 'PRE:-2' \
     -q -1 \
     -m 1 \
     --deterministic \
@@ -661,13 +661,13 @@ python assert_release_result.py path-search-max-depth test74_ps_max_depth0 >> te
 mlmm scan -i r_complex_layered.pdb --parm7 p_complex.parm7 -q -1 -m 1 --scan-lists "[(1,2,3,35.5,35.6),(1,2,3,4,-28.6,-28.5)]" --dry-run --out-dir test75_scan_angular > test75_scan_angular.out 2>&1
 
 # test76: all accepts angle and dihedral targets without an extra mode flag.
-mlmm all -i r_complex.pdb -c PRE -r 6.0 --ligand-charge 'PRE:0' -q -1 -m 1 --scan-lists "[(1,2,3,35.6),(1,2,3,4,-28.5)]" --dry-run --out-dir test76_all_angular > test76_all_angular.out 2>&1
+mlmm all -i r_complex.pdb -c PRE -r 6.0 --ligand-charge 'PRE:-2' -q -1 -m 1 --scan-lists "[(1,2,3,35.6),(1,2,3,4,-28.5)]" --dry-run --out-dir test76_all_angular > test76_all_angular.out 2>&1
 
 # test77: resume post-processing without recomputing or changing the saved MEP.
 test77_path_summary="test18/_work/path_opt/summary.json"
 test -s "$test77_path_summary" || { echo "[smoke] FAIL test77: source MEP summary missing" > test77_resume.out; exit 1; }
 test77_before=$(sha256sum "$test77_path_summary" | awk '{print $1}')
-python run_limited.py mlmm all -i r_complex.pdb p_complex.pdb -c PRE -r 6.0 --ligand-charge 'PRE:0' -q -1 -m 1 --no-refine-path --max-cycles-gsm 5 --thresh gau_loose --thresh-post gau_loose --tsopt --tsopt-max-cycles 1 --resume-segment 1 --out-dir test18 > test77_resume.out 2>&1
+python run_limited.py mlmm all -i r_complex.pdb p_complex.pdb -c PRE -r 6.0 --ligand-charge 'PRE:-2' -q -1 -m 1 --no-refine-path --max-cycles-gsm 5 --thresh gau_loose --thresh-post gau_loose --tsopt --tsopt-max-cycles 1 --resume-segment 1 --out-dir test18 > test77_resume.out 2>&1
 test77_after=$(sha256sum "$test77_path_summary" | awk '{print $1}')
 test "$test77_before" = "$test77_after" || { echo "[smoke] FAIL test77: resume changed the saved MEP summary" >> test77_resume.out; exit 1; }
 python - <<'PY'

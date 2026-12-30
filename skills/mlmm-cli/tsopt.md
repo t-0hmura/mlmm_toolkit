@@ -93,9 +93,10 @@ that `all` follows into IRC. With a reference direction (the MEP tangent in
 `all` unless `--no-tsopt-from-mep-tan`, or `--ref-mode`), it is the imaginary
 mode closest to that direction, `reaction_mode_source` is
 `"mep-reference-overlap"`, and `reaction_mode_overlap` gives the overlap.
-Otherwise, or when the final Hessian was computed again, it is the lowest
-imaginary mode and the source is `"lowest-imaginary"`, as always for Dimer and
-for `tsopt` without `--ref-mode`. Neither value shows that the mode is the
+Without a reference direction, it follows the mode tracked by the optimizer
+(`"optimizer-followed"`, including Dimer's last direction when available),
+falling back to the lowest imaginary mode (`"lowest-imaginary"`) when no
+tracked mode is available. Neither value shows that the mode is the
 reaction: check that the `vib/imag_*_trj.xyz` of that frequency moves the
 bonds that form or break.
 

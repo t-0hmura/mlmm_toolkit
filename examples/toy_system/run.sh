@@ -12,13 +12,13 @@ cp -- "$fixture_dir"/*.pdb "$fixture_dir"/*.parm7 "$fixture_dir"/*.rst7 "$work_d
 cd -- "$work_dir" || exit 1
 
 # test1: extract
-mlmm extract -i r_complex.pdb -c PRE -r 5.0 --ligand-charge 'PRE:0' -o pocket_r.pdb > test1.out 2>&1
+mlmm extract -i r_complex.pdb -c PRE -r 5.0 --ligand-charge 'PRE:-2' -o pocket_r.pdb > test1.out 2>&1
 
 # test2: define-layer
 mlmm define-layer -i r_complex.pdb --model-pdb pocket_r.pdb --radius-freeze 8.0 -o r_toy.pdb > test2.out 2>&1
 
 # test3: mm-parm
-mlmm mm-parm -i r_complex.pdb --ligand-charge 'PRE:0' > test3.out 2>&1
+mlmm mm-parm -i r_complex.pdb --ligand-charge 'PRE:-2' > test3.out 2>&1
 
 # test4: opt (grad)
 mlmm opt -i r_toy.pdb --parm p_toy.parm7 -q -1 -m 1 --opt-mode grad --dump --out-dir test4 > test4.out 2>&1
@@ -63,10 +63,10 @@ mlmm path-opt -i r_toy.pdb p_toy.pdb --parm p_toy.parm7 -q -1 -m 1 --mep-mode dm
 mlmm path-search -i r_toy.pdb p_toy.pdb --parm p_toy.parm7 -q -1 -m 1 --out-dir test17 > test17.out 2>&1
 
 # test18: all (no tsopt/thermo/dft)
-mlmm all -i r_complex.pdb p_complex.pdb -c PRE -r 6.0 --ligand-charge 'PRE:0' -q -1 -m 1 --no-tsopt --no-thermo --no-dft --out-dir test18 > test18.out 2>&1
+mlmm all -i r_complex.pdb p_complex.pdb -c PRE -r 6.0 --ligand-charge 'PRE:-2' -q -1 -m 1 --no-tsopt --no-thermo --no-dft --out-dir test18 > test18.out 2>&1
 
 # test19: all (tsopt + thermo + dft)
-mlmm all -i r_complex.pdb p_complex.pdb -c PRE -r 6.0 --ligand-charge 'PRE:0' -q -1 -m 1 --tsopt --thermo --dft --out-dir test19 > test19.out 2>&1
+mlmm all -i r_complex.pdb p_complex.pdb -c PRE -r 6.0 --ligand-charge 'PRE:-2' -q -1 -m 1 --tsopt --thermo --dft --out-dir test19 > test19.out 2>&1
 
 # test20: all (--parm + --model-pdb override, reuse test19 outputs)
 mlmm all -i r_complex.pdb p_complex.pdb --parm test19/mm_parm/r_complex.parm7 --model-pdb test19/ml_region.pdb -q -1 -m 1 --no-tsopt --no-thermo --no-dft --out-dir test20 > test20.out 2>&1

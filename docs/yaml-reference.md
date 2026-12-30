@@ -466,6 +466,7 @@ Direct Max Flux settings for MEP optimization.
 
 ```yaml
 dmf:
+ backend: gpu # DMF backend: "gpu" (dmf.torch / CUDA) or "cpu" (dmf / NumPy)
  max_cycles: 3000 # DMF/IPOPT iteration cap
  tol: tight # IPOPT dual_inf_tol: tight (0.04) | middle (0.10) | loose (0.20) or a positive float (overridden by --dmf-tol)
  correlated: true # Correlated DMF propagation
@@ -519,7 +520,7 @@ search:
 
 ### `stopt`
 
-String optimizer settings for path-opt and path-search. Controls the GS/DMF string
+String optimizer settings for path-opt and path-search. Controls GrowingString
 optimization (not individual node optimization).
 
 ```yaml
@@ -546,7 +547,7 @@ stopt:
 **Notes:**
 - `stopt.lbfgs` / `stopt.rfo` configure the selected single-structure
   optimizer for endpoint preoptimization, HEI±1 refinement, and kink nodes.
-- The outer `stopt` keys control the string optimizer (GS or DMF wrapper)
+- The outer `stopt` keys control the GrowingString optimizer (DMF uses the `dmf` section)
 - The path commands set the output directory and prefix of each of their runs themselves.
 
 ---
@@ -797,11 +798,11 @@ bias:
 
 ### `bond`
 
-MLIP-based bond-change detection.
+Covalent-radius bond-change detection.
 
 ```yaml
 bond:
- device: auto # MLIP device for bond analysis
+ device: auto # Compute device for pairwise distance evaluation
  bond_factor: 1.2 # Covalent-radius scaling for cutoff
  margin_fraction: 0.05 # Fractional tolerance for comparisons
  delta_fraction: 0.05 # Minimum relative change to flag bond formation/breaking
@@ -835,7 +836,7 @@ gs:
  climb_lanczos: true
 
 opt:
- thresh: gau
+ # thresh: gau # optional override (also overrides tsopt's baker default when set)
  max_cycles: 100000 # optimizer cycle cap
  dump: false
  out_dir: ./result_all/

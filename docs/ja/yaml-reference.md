@@ -205,6 +205,7 @@ calc:
  embedcharge_cutoff: null # ML 領域からの MM 点電荷カットオフ (Å)。null は ML 領域から 1・2 結合の MM 原子を除く全 MM 原子
  embedcharge_reference: null # embedcharge_cutoff を測る構造。null は入力の PDB
  embedcharge_step: 0.001 # 埋め込み補正用の数値 Hessian ステップ（dft では未使用）
+ embedcharge_hessian: null # full または approx。null は xTB 補正と MACE-POLAR で approx、dft と embed() 付き calc_file では full
  xtb_cmd: xtb # xTB 実行コマンド
  xtb_acc: 0.2 # xTB 精度パラメータ
  xtb_workdir: tmp # xTB 作業ディレクトリ
@@ -428,6 +429,7 @@ Direct Max Flux（DMF）による MEP 最適化。
 
 ```yaml
 dmf:
+ backend: gpu # DMF バックエンド: "gpu" (dmf.torch / CUDA) または "cpu" (dmf / NumPy)
  max_cycles: 3000 # DMF/IPOPT反復上限
  tol: tight # IPOPT dual_inf_tol: tight(0.04) | middle(0.10) | loose(0.20) または正の float（--dmf-tol で上書き）
  correlated: true # 相関 DMF 伝搬
@@ -481,7 +483,7 @@ search:
 
 ### `stopt`
 
-ストリング最適化（GS/DMF）の設定。path-opt と path-search で使用。
+GrowingString 最適化の設定。path-opt と path-search で使用（DMF は `dmf` セクションで設定）。
 
 ```yaml
 stopt:
@@ -748,11 +750,11 @@ bias:
 
 ### `bond`
 
-MLIP ベースの結合変化検出。
+共有結合半径に基づく結合変化検出。
 
 ```yaml
 bond:
- device: auto # MLIP デバイス
+ device: auto # 原子間距離計算のデバイス
  bond_factor: 1.2 # 共有結合半径スケーリング
  margin_fraction: 0.05 # 比較の分率許容値
  delta_fraction: 0.05 # 結合形成/切断を検出する最小相対変化
@@ -786,7 +788,7 @@ gs:
  climb_lanczos: true
 
 opt:
- thresh: gau
+ # thresh: gau # 任意の上書き（指定すると tsopt のデフォルト baker も上書き）
  max_cycles: 100000 # オプティマイザサイクル上限
  dump: false
  out_dir: ./result_all/
