@@ -15,7 +15,7 @@ belong with the workflow orchestration layer rather than ``io`` or ``backends``.
 """
 from __future__ import annotations
 
-from typing import List, Optional, Sequence, Tuple
+from typing import Any, List, Mapping, Optional, Sequence, Tuple
 
 import numpy as np
 from ase.calculators.calculator import Calculator
@@ -332,35 +332,44 @@ class HarmonicBiasCalculator:
                     constrained.update(int(atom) for atom in atoms)
         return tuple(sorted(constrained))
 
+    @staticmethod
+    def _attach_true_energy(result: dict, base: Mapping[str, Any]) -> dict:
+        true_e = base.get("true_energy", base.get("energy"))
+        if true_e is not None:
+            result["true_energy"] = float(true_e)
+        return result
+
     def get_forces(self, elem, coords):
         coords_bohr = np.asarray(coords, dtype=float).reshape(-1, 3)
         base = self.base.get_forces(elem, coords_bohr)
         Ebias, Fbias = self._bias_energy_forces_bohr(coords_bohr)
-        return compose_additive_pes_result(
+        res = compose_additive_pes_result(
             base,
             n_atoms=coords_bohr.shape[0],
             energy_delta=Ebias,
             force_delta_full=Fbias,
             constrained_atoms=self._constrained_atoms,
         )
+        return self._attach_true_energy(res, base)
 
     def get_energy(self, elem, coords):
         coords_bohr = np.asarray(coords, dtype=float).reshape(-1, 3)
         base = self.base.get_energy(elem, coords_bohr)
         if not self._restraints:
-            return clone_pes_result(base)
+            return self._attach_true_energy(clone_pes_result(base), base)
         Ebias, _ = self._bias_energy_forces_bohr(coords_bohr)
-        return compose_additive_pes_result(
+        res = compose_additive_pes_result(
             base,
             n_atoms=coords_bohr.shape[0],
             energy_delta=Ebias,
         )
+        return self._attach_true_energy(res, base)
 
     def get_hessian(self, elem, coords):
         coords_bohr = np.asarray(coords, dtype=float).reshape(-1, 3)
         base = self.base.get_hessian(elem, coords_bohr)
         if not self._restraints:
-            return clone_pes_result(base)
+            return self._attach_true_energy(clone_pes_result(base), base)
         hessian_dofs = hessian_coordinate_dofs(base, n_atoms=coords_bohr.shape[0])
         energy, forces, hessian = harmonic_internal_energy_forces_hessian(
             coords_bohr,
@@ -370,7 +379,7 @@ class HarmonicBiasCalculator:
             hessian_dofs=hessian_dofs,
         )
         assert hessian is not None
-        return compose_additive_pes_result(
+        res = compose_additive_pes_result(
             base,
             n_atoms=coords_bohr.shape[0],
             energy_delta=energy,
@@ -379,6 +388,7 @@ class HarmonicBiasCalculator:
             constrained_atoms=self._constrained_atoms,
             hessian_constrained_atoms=self._hessian_constrained_atoms,
         )
+        return self._attach_true_energy(res, base)
 
     def get_energy_and_forces(self, elem, coords):
         res = self.get_forces(elem, coords)

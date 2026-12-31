@@ -640,6 +640,8 @@ class Optimizer(metaclass=abc.ABCMeta):
         self.coords.pop()
         self.cart_coords.pop()
         self.energies.pop()
+        if len(self.true_energies) > len(self.energies):
+            self.true_energies.pop()
         self.forces.pop()
         self.steps.pop()
         self._rollback_trial_state()

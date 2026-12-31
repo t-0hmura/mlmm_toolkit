@@ -472,6 +472,79 @@ def test_dihedral_unwrap_and_xyz_unbiased_helper():
     assert xyz_string_with_energy(_BiasedGeom(), energy=float("nan")).splitlines()[1] == ""
 
 
+def test_restrained_optimizer_xyz_outputs_write_unbiased_energy_only(tmp_path):
+    import torch
+    from pysisyphus.constants import ANG2BOHR
+    from pysisyphus.Geometry import Geometry
+    from pysisyphus.optimizers.LBFGS import LBFGS
+    from pysisyphus.optimizers.RFOptimizer import RFOptimizer
+    from mlmm.io.xyz_trajectory import parse_xyz_energy_comment
+    from mlmm.workflows._hessian_device import HessianDeviceCalculator
+    from mlmm.workflows.restraints import HarmonicBiasCalculator
+
+    class _BaseDimer:
+        def __init__(self, e0: float = -1.25, r_eq_ang: float = 1.0):
+            self.e0 = e0
+            self.r_eq = r_eq_ang * ANG2BOHR
+
+        def get_forces(self, atoms, coords):
+            c = np.asarray(coords, dtype=float).reshape(2, 3)
+            diff = c[1] - c[0]
+            r = float(np.linalg.norm(diff))
+            k = 0.2
+            e = self.e0 + 0.5 * k * (r - self.r_eq) ** 2
+            u = diff / r
+            f1 = -k * (r - self.r_eq) * u
+            return {"energy": e, "forces": np.concatenate((-f1, f1))}
+
+        get_energy = get_forces
+
+        def get_hessian(self, atoms, coords):
+            res = self.get_forces(atoms, coords)
+            res["hessian"] = torch.eye(6, dtype=torch.float64) * 0.2
+            return res
+
+    base = _BaseDimer(e0=-1.25, r_eq_ang=1.0)
+    biased = HarmonicBiasCalculator(base, k=50.0, pairs=[(0, 1, 2.0)])
+    coords0 = np.array([0.0, 0.0, 0.0, 1.4 * ANG2BOHR, 0.0, 0.0])
+
+    geom = Geometry(("H", "H"), coords0.copy(), coord_type="cart")
+    geom.set_calculator(biased)
+    opt = LBFGS(geom, out_dir=tmp_path / "lbfgs", dump=True, max_cycles=10)
+    opt.run()
+
+    final_unbiased = base.get_energy(geom.atoms, geom.cart_coords)["energy"]
+    assert geom.energy > final_unbiased + 1e-3
+    final_xyz = (tmp_path / "lbfgs" / "final_geometry.xyz").read_text(encoding="utf-8")
+    assert parse_xyz_energy_comment(final_xyz.splitlines()[1])[0] == pytest.approx(final_unbiased, abs=1e-7)
+
+    trj_lines = (tmp_path / "lbfgs" / "optimization_trj.xyz").read_text(encoding="utf-8").splitlines()
+    assert len(trj_lines) >= 4 and len(trj_lines) % 4 == 0
+    for start in range(0, len(trj_lines), 4):
+        frame_e = parse_xyz_energy_comment(trj_lines[start + 1])[0]
+        c0 = np.array([float(x) for x in trj_lines[start + 2].split()[1:4]]) * ANG2BOHR
+        c1 = np.array([float(x) for x in trj_lines[start + 3].split()[1:4]]) * ANG2BOHR
+        expected = base.get_energy(("H", "H"), np.concatenate((c0, c1)))["energy"]
+        assert frame_e == pytest.approx(expected, abs=1e-7)
+
+    assert parse_xyz_energy_comment(geom.copy_all().as_xyz().splitlines()[1])[0] == pytest.approx(final_unbiased, abs=1e-7)
+
+    geom_rfo = Geometry(("H", "H"), coords0.copy(), coord_type="cart")
+    geom_rfo.set_calculator(HessianDeviceCalculator(biased, torch.device("cpu")))
+    rfo = RFOptimizer(geom_rfo, out_dir=tmp_path / "rfo", max_cycles=5)
+    rfo.run()
+    rfo_unbiased = base.get_energy(geom_rfo.atoms, geom_rfo.cart_coords)["energy"]
+    rfo_xyz = (tmp_path / "rfo" / "final_geometry.xyz").read_text(encoding="utf-8")
+    assert parse_xyz_energy_comment(rfo_xyz.splitlines()[1])[0] == pytest.approx(rfo_unbiased, abs=1e-7)
+
+    zero_base = _BaseDimer(e0=0.0, r_eq_ang=1.4)
+    zero_biased = HarmonicBiasCalculator(zero_base, k=50.0, pairs=[(0, 1, 2.0)])
+    geom_z = Geometry(("H", "H"), coords0.copy(), coord_type="cart")
+    geom_z.set_calculator(zero_biased)
+    assert geom_z.energy > 1e-2
+    assert parse_xyz_energy_comment(geom_z.as_xyz().splitlines()[1])[0] == pytest.approx(0.0, abs=1e-8)
+
+
 # ---------------------------------------------------------------------------
 # summary.json.bk backup + warning; trj2fig CSV 2-column 8-digit
 # ---------------------------------------------------------------------------
