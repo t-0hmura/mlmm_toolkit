@@ -24,19 +24,25 @@ def _atom(serial, name, x, *, residue="LIG", element="C"):
     )
 
 
-@pytest.mark.parametrize(("residue", "hydrogens", "cap_atoms", "expected"), [
-    ("NME", ("H1", "H2", "H3"), ("C",), 0),
-    ("ALA", ("HT1", "HT2", "HT3"), ("NT", "HNT", "CAT"), 0),
-    ("ALA", ("HT1", "HT2", "HT3"), (), 1),
+@pytest.mark.parametrize(("residue", "atoms", "expected"), [
+    ("NME", [("N", "N"), ("H", "H"), ("C", "C"), ("H1", "H"), ("H2", "H"), ("H3", "H")], 0),
+    ("ALA", [
+        ("N", "N"), ("H", "H"), ("CA", "C"), ("HA", "H"), ("C", "C"), ("O", "O"),
+        ("CB", "C"), ("HB1", "H"), ("HB2", "H"), ("HB3", "H"),
+        ("NT", "N"), ("HNT", "H"), ("CAT", "C"), ("HT1", "H"), ("HT2", "H"), ("HT3", "H"),
+    ], 0),
+    ("ALA", [
+        ("N", "N"), ("HT1", "H"), ("HT2", "H"), ("HT3", "H"),
+        ("CA", "C"), ("HA", "H"), ("C", "C"), ("O", "O"),
+        ("CB", "C"), ("HB1", "H"), ("HB2", "H"), ("HB3", "H"),
+    ], 1),
 ])
 def test_full_structure_charge_distinguishes_termini_from_methyl_caps(
-    tmp_path, residue, hydrogens, cap_atoms, expected,
+    tmp_path, residue, atoms, expected,
 ):
     from mlmm.workflows.charge_prep import _derive_charge_from_ligand_charge
 
     source = tmp_path / "input.pdb"
-    atoms = [("N", "N"), *((name, name[0]) for name in cap_atoms)]
-    atoms.extend((name, "H") for name in hydrogens)
     source.write_text(
         "".join(_atom(i, name, float(i), residue=residue, element=element)
                 for i, (name, element) in enumerate(atoms, 1))
@@ -47,31 +53,35 @@ def test_full_structure_charge_distinguishes_termini_from_methyl_caps(
 
 
 @pytest.mark.parametrize(("residue", "both", "expected"), [
-    ("HIS", True, 0), ("HID", True, 0), ("HIE", True, 0),
-    ("HIS", False, 0), ("HIP", True, 1),
+    ("HIS", True, None), ("HID", True, None), ("HIE", True, None),
+    ("HIS", False, 0), ("HIP", True, 1), ("HIP", False, None),
 ])
-def test_extract_warns_for_histidine_counted_as_neutral_by_name(
-    tmp_path, capsys, residue, both, expected,
+def test_extract_strict_histidine_protonation_composition(
+    tmp_path, residue, both, expected,
 ):
+    from click import ClickException
+
     source = tmp_path / "input.pdb"
-    content = _atom(1, "ND1", 1.0, residue=residue, element="N")
-    content += _atom(2, "HD1", 2.0, residue=residue, element="H")
-    content += _atom(3, "NE2", 3.0, residue=residue, element="N")
+    sidechain = [
+        ("CB", "C"), ("HB2", "H"), ("HB3", "H"),
+        ("CG", "C"), ("ND1", "N"), ("HD1", "H"),
+        ("CE1", "C"), ("HE1", "H"), ("NE2", "N"),
+        ("CD2", "C"), ("HD2", "H"),
+    ]
     if both:
-        content += _atom(4, "HE2", 4.0, residue=residue, element="H")
+        sidechain.append(("HE2", "H"))
+    content = "".join(
+        _atom(idx, aname, float(idx), residue=residue, element=elem)
+        for idx, (aname, elem) in enumerate(sidechain, 1)
+    )
     source.write_text(content + "END\n")
 
-    result = extract.extract_api([str(source)], residue, [str(tmp_path / "out.pdb")], radius=0)
-
-    assert result["charge_summary"]["total_charge"] == expected
-    warning = capsys.readouterr().err
-    if both and expected == 0:
-        assert (
-            f"[extract] A:1 {residue} has HD1 and HE2; counted 0 by its name (HIP counts +1)."
-            in warning
-        )
+    if expected is None:
+        with pytest.raises(ClickException, match="composition does not match"):
+            extract.extract_api([str(source)], residue, [str(tmp_path / "out.pdb")], radius=0)
     else:
-        assert "has HD1 and HE2" not in warning
+        result = extract.extract_api([str(source)], residue, [str(tmp_path / "out.pdb")], radius=0)
+        assert result["charge_summary"]["total_charge"] == expected
 
 
 @pytest.mark.parametrize(("input_kind", "input_count", "merged"), [

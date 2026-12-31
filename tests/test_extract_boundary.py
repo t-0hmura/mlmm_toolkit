@@ -751,7 +751,7 @@ def test_proline_after_proline_keeps_its_preceding_residue(tmp_path):
     for row in _PEPTIDE.splitlines():
         resseq, resname, name, x, y, z = row.split()
         resseq = int(resseq)
-        if resseq == 3 and name == "H":
+        if resseq == 3 and name in ("H", "OD1", "OD2"):
             continue
         if resseq == 3:
             resname = "PRO"
@@ -759,6 +759,14 @@ def test_proline_after_proline_keeps_its_preceding_residue(tmp_path):
         if resseq == 4 and name in ("CA", "CG"):
             pos[name] = xyz
         rows.append((resseq, resname, name, xyz))
+    # Complete the pyrrolidine ring atoms (CD, HG2, HG3, HD2, HD3) for PRO 3 (C5H7NO).
+    rows.extend([
+        (3, "PRO", "CD", (8.65, 4.78, 0.45)),
+        (3, "PRO", "HG2", (7.40, 6.45, 1.80)),
+        (3, "PRO", "HG3", (7.60, 6.45, 0.05)),
+        (3, "PRO", "HD2", (8.30, 4.10, 1.25)),
+        (3, "PRO", "HD3", (8.55, 4.30, -0.50)),
+    ])
     lines = [
         _atom_line("ATOM", serial, name, resname, resseq, xyz, name[0])
         for serial, (resseq, resname, name, xyz) in enumerate(rows, 1)
@@ -838,7 +846,9 @@ def _audit_peptide(rename=None, omit=()):
 def test_audit_carbon_caps_with_nonstandard_atom_names(tmp_path, residue, atoms, n_caps):
     rows = [("ATOM", atom, residue, 1, xyz, atom[0]) for atom, xyz in atoms]
     rows.append(("HETATM", "C1", "LIG", 200, (3.7, 0.8, 0), "C"))
-    output, result = _audit_run(tmp_path, rows, selected_resn=f"A:{residue}:1")
+    output, result = _audit_run(
+        tmp_path, rows, selected_resn=f"A:{residue}:1", ligand_charge=f"{residue}:0"
+    )
     assert result["uncapped_boundaries"] == []
     model, caps = _read_model(output)
     assert result["n_link_hydrogens"] == n_caps
@@ -888,6 +898,9 @@ def test_audit_d_proline_keeps_ring_and_previous_peptide_bond(tmp_path):
 def test_audit_ace_retains_methyl_and_carbonyl(tmp_path, n_inputs, force):
     rows = [
         ("ATOM", "CH3", "ACE", 1, (0, 0, 0), "C"),
+        ("ATOM", "HH31", "ACE", 1, (-0.36, 0.89, 0.51), "H"),
+        ("ATOM", "HH32", "ACE", 1, (-0.36, -0.89, 0.51), "H"),
+        ("ATOM", "HH33", "ACE", 1, (-0.36, 0.0, -1.03), "H"),
         ("ATOM", "C", "ACE", 1, (1.51, 0, 0), "C"),
         ("ATOM", "O", "ACE", 1, (2.11, 1.05, 0), "O"),
         ("ATOM", "N", "PRO", 2, (2.17, -1.17, 0), "N"),
@@ -1003,6 +1016,8 @@ def test_audit_disulfide_partner_of_added_neighbor_is_kept(tmp_path, n_inputs, c
             for r in rows]
     rows.extend([
         ("ATOM", "CB", "CYX", 20, (4.438, 5.647, -0.145), "C"),
+        ("ATOM", "HB2", "CYX", 20, (4.000, 6.600, -0.400), "H"),
+        ("ATOM", "HB3", "CYX", 20, (3.700, 4.900, -0.400), "H"),
         ("ATOM", "SG", "CYX", 20, (5.872, 5.392, 0.946), "S"),
         ("HETATM", "C1", "LIG", 200, center_xyz, "C"),
     ])
@@ -1041,8 +1056,13 @@ def test_charmm_primary_ammonium_counts_and_uses_author_number(tmp_path):
 
     source = tmp_path / "complex.pdb"
     lines = []
-    for serial, name in enumerate(("N", "HT1", "HT2", "HT3", "CB"), 1):
-        lines.append(_atom_line("ATOM", serial, name, "ALA", 42, (float(serial), 0.0, 0.0), name[0]))
+    ala_atoms = (
+        ("N", "N"), ("HT1", "H"), ("HT2", "H"), ("HT3", "H"),
+        ("CA", "C"), ("HA", "H"), ("C", "C"), ("O", "O"),
+        ("CB", "C"), ("HB1", "H"), ("HB2", "H"), ("HB3", "H"),
+    )
+    for serial, (name, elem) in enumerate(ala_atoms, 1):
+        lines.append(_atom_line("ATOM", serial, name, "ALA", 42, (float(serial), 0.0, 0.0), elem))
     text = "".join(lines)
     source.write_text(text[:6] + "A0000" + text[11:] + "END\n")
     output = tmp_path / "model.pdb"
@@ -1057,17 +1077,33 @@ def test_extract_nhyp_is_an_amino_acid_with_n_terminal_charge(tmp_path, layout):
     from mlmm.workflows.extract import extract_api
 
     source = _write_pro_termini(tmp_path / "peptide", "standard")
+    # Hydroxyproline (NHYP) adds a side-chain hydroxyl oxygen (OD1) compared to NPRO (C5H9NO -> C5H9NO2).
     if layout == "cif":
+        from Bio.PDB.Atom import Atom as _BioAtom
+
         structure = PDBParser(QUIET=True).get_structure("peptide", source)
-        structure[0]["A"][1].resname = "NHYP"
+        res1 = structure[0]["A"][1]
+        res1.resname = "NHYP"
+        cg_coord = res1["CG"].get_coord()
+        res1.add(_BioAtom("OD1", cg_coord + np.array([1.4, 0.0, 0.0]), 0.0, 1.0, " ", " OD1", 999, "O"))
         writer = MMCIFIO()
         writer.set_structure(structure)
         source = source.with_suffix(".cif")
         writer.save(str(source))
     else:
-        lines = [line[:17] + "NHYP" + line[21:]
-                 if line.startswith("ATOM") and int(line[22:26]) == 1 else line
-                 for line in source.read_text().splitlines(keepends=True)]
+        lines = []
+        od1_inserted = False
+        for line in source.read_text().splitlines(keepends=True):
+            if line.startswith("ATOM") and int(line[22:26]) == 1:
+                line = line[:17] + "NHYP" + line[21:]
+                lines.append(line)
+                if not od1_inserted and line[12:16].strip() == "CG":
+                    cx, cy, cz = float(line[30:38]), float(line[38:46]), float(line[46:54])
+                    od1_line = _atom_line("ATOM", 999, "OD1", "HYP", 1, (cx + 1.4, cy, cz), "O")
+                    lines.append(od1_line[:17] + "NHYP" + od1_line[21:])
+                    od1_inserted = True
+            else:
+                lines.append(line)
         source.write_text("".join(lines))
     summary = extract_api([str(source)], "A:1", [str(tmp_path / "model.pdb")],
                           radius=0.0)["charge_summary"]

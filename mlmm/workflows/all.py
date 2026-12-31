@@ -6913,12 +6913,29 @@ def cli(
         convert_xyz_to_pdb(full_path, ref_pdb_for_topology, source_pdb)
         return source_pdb
 
-    # With extraction skipped, --detect-layer always reads the input layers.
-    # An explicit --model-pdb owns ML membership while the input B-factors
-    # retain their movable/frozen MM assignments. Recomputing either case here
-    # would replace the user's layer boundary with define-layer's default
-    # radius.
-    honor_input_bfactors = bool(skip_extract and detect_layer)
+    # With extraction skipped, honor input B-factors only when every atom in
+    # every input PDB carries valid 3-layer landmark values (0/10/20).
+    # Ordinary crystallographic B-factors (e.g. >= 15) must run define-layer
+    # so pre-alignment does not misclassify them as FrozenMM=20.
+    _input_layer_counts: List[Dict[str, int]] = []
+    if skip_extract and detect_layer:
+        for idx, full_pdb in enumerate(extract_inputs):
+            pdb_for_layer = _coordinate_layer_source(full_pdb, idx)
+            _input_layer_counts.append(
+                _summarize_existing_bfactor_layers(pdb_for_layer)
+            )
+    _all_inputs_have_bfactor_layers = bool(_input_layer_counts) and all(
+        c["other"] == 0 and (c["ml"] + c["movable"] + c["frozen"]) > 0
+        for c in _input_layer_counts
+    )
+    honor_input_bfactors = bool(
+        skip_extract and detect_layer and _all_inputs_have_bfactor_layers
+    )
+    if skip_extract and detect_layer and not _all_inputs_have_bfactor_layers:
+        _echo_detail(
+            "[all] Input PDB B-factors are not layer-encoded (0/10/20 only); "
+            "running define-layer automatically."
+        )
     if honor_input_bfactors:
         _echo_detail(
             "[all] Extraction skipped and --detect-layer is on; honoring input PDB "
@@ -7872,6 +7889,9 @@ def cli(
             eT_dft_mlmm = _dft_total_mlmm_energy_ha(dT)
             eP_dft_mlmm = _dft_total_mlmm_energy_ha(dP)
             dft_all_ok = all(e is not None for e in (eR_dft, eT_dft, eP_dft))
+            dft_mlmm_all_ok = all(
+                e is not None for e in (eR_dft_mlmm, eT_dft_mlmm, eP_dft_mlmm)
+            )
             if not dft_all_ok:
                 _failed_states = [s for s, e in zip(["R", "TS", "P"], [eR_dft, eT_dft, eP_dft]) if e is None]
                 _echo(f"[dft] WARNING: DFT failed for state(s): {', '.join(_failed_states)}. Skipping DFT diagrams.", err=True)
@@ -7898,9 +7918,9 @@ def cli(
                                 precision=2,
                             )
                         _dft_mlmm_values = {
-                            "R": _dft_total_mlmm_energy_ha(dR),
-                            "TS": _dft_total_mlmm_energy_ha(dT),
-                            "P": _dft_total_mlmm_energy_ha(dP),
+                            "R": eR_dft_mlmm,
+                            "TS": eT_dft_mlmm,
+                            "P": eP_dft_mlmm,
                         }
                         _echo_state_energies(
                             "dft",
@@ -7920,13 +7940,23 @@ def cli(
                                 unit="kcal/mol",
                                 precision=2,
                             )
-                        dft_seg_energies.append((eR_dft, eT_dft, eP_dft))
-                    dft_diag = _write_public_segment_diagram(
-                        seg_dir / "energy_diagram_DFT",
-                        labels=["R", ts_label, "P"],
-                        energies_eh=[eR_dft, eT_dft, eP_dft],
-                        title_note=f"({dft_method_fallback})",
-                    )
+                    if dft_mlmm_all_ok:
+                        if not ts_only:
+                            dft_seg_energies.append((eR_dft_mlmm, eT_dft_mlmm, eP_dft_mlmm))
+                        dft_diag = _write_public_segment_diagram(
+                            seg_dir / "energy_diagram_DFT",
+                            labels=["R", ts_label, "P"],
+                            energies_eh=[eR_dft_mlmm, eT_dft_mlmm, eP_dft_mlmm],
+                            title_note=f"({dft_method_fallback} // ML/MM)",
+                        )
+                    else:
+                        _seg_prefix = "" if ts_only else f"seg {seg_idx}: "
+                        _echo(
+                            f"[dft] WARNING: {_seg_prefix}ML(DFT)/MM subtractive "
+                            "total energy is unavailable; DFT energy diagram "
+                            "skipped (no raw ML-region DFT substitution).",
+                            err=True,
+                        )
                 except Exception as e:
                     _echo(f"[dft] WARNING: failed to build DFT diagram: {e}", err=True)
 
@@ -8050,7 +8080,7 @@ def cli(
                     energies_au=[eR_dft, eT_dft, eP_dft],
                     ref_energy=eR_dft,
                     au_to_kcal=AU2KCALPERMOL,
-                    diagram_path=str((seg_dir / "energy_diagram_DFT").with_suffix(".png")) if plot_enabled() else None,
+                    diagram_path=None,
                     structures=_structs_seg,
                 )
                 record["dft"]["settings"] = dft_result_settings
@@ -8060,7 +8090,11 @@ def cli(
                     energies_au=[eR_dft_mlmm, eT_dft_mlmm, eP_dft_mlmm],
                     ref_energy=eR_dft_mlmm,
                     au_to_kcal=AU2KCALPERMOL,
-                    diagram_path=None,
+                    diagram_path=(
+                        str((seg_dir / "energy_diagram_DFT").with_suffix(".png"))
+                        if plot_enabled() and dft_diag is not None
+                        else None
+                    ),
                     structures=_structs_seg,
                 )
             if GR_dftMLIP is not None and GT_dftMLIP is not None and GP_dftMLIP is not None:
@@ -8532,7 +8566,7 @@ def cli(
                 energies_au=[eR_dft, eT_dft, eP_dft],
                 ref_energy=eR_dft,
                 au_to_kcal=AU2KCALPERMOL,
-                diagram_path=str((tsroot / "energy_diagram_DFT").with_suffix(".png")) if plot_enabled() else None,
+                diagram_path=None,
                 structures=_structs,
             )
         if eR_dft_mlmm is not None and eT_dft_mlmm is not None and eP_dft_mlmm is not None:
@@ -8541,7 +8575,11 @@ def cli(
                 energies_au=[eR_dft_mlmm, eT_dft_mlmm, eP_dft_mlmm],
                 ref_energy=eR_dft_mlmm,
                 au_to_kcal=AU2KCALPERMOL,
-                diagram_path=None,
+                diagram_path=(
+                    str((tsroot / "energy_diagram_DFT").with_suffix(".png"))
+                    if plot_enabled() and dft_diag is not None
+                    else None
+                ),
                 structures=_structs,
             )
         if GR_dftMLIP is not None and GT_dftMLIP is not None and GP_dftMLIP is not None:
@@ -8661,7 +8699,7 @@ def cli(
             for stem, level in (
                 ("energy_diagram_MLIP", "mlip"),
                 ("energy_diagram_G_MLIP", "gibbs_mlip"),
-                ("energy_diagram_DFT", "dft"),
+                ("energy_diagram_DFT", "dft_mlmm"),
                 ("energy_diagram_G_DFT_plus_MLIP", "gibbs_dft_mlip"),
             ):
                 src = tsroot / f"{stem}.png"
@@ -9644,7 +9682,7 @@ def cli(
     if resuming:
         _restore_prior_energy("mlip", tsopt_seg_energies)
         _restore_prior_energy("gibbs_mlip", g_mlip_seg_energies)
-        _restore_prior_energy("dft", dft_seg_energies)
+        _restore_prior_energy("dft_mlmm", dft_seg_energies)
         _restore_prior_energy("gibbs_dft_mlip", g_dft_mlip_seg_energies)
         # The inherited segments keep their stops before IRC.
         for prior in post_segment_logs:
@@ -9854,7 +9892,7 @@ def cli(
         (do_thermo and same_thermo, g_mlip_seg_energies, "energy_diagram_G_MLIP_all",
          f"({_primary_diagram_label} + Thermal Correction; all segments)", "ΔG (kcal/mol)"),
         (comparable_dft, dft_seg_energies, "energy_diagram_DFT_all",
-         f"({dft_method_fallback}; all segments)", None),
+         f"({dft_method_fallback} // ML/MM; all segments)", None),
         (comparable_dft and do_thermo and same_thermo, g_dft_mlip_seg_energies, "energy_diagram_G_DFT_plus_MLIP_all",
          f"({dft_method_fallback} // ML/MM + Thermal Correction; all segments)", "ΔG (kcal/mol)"),
     ]

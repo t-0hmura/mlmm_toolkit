@@ -54,10 +54,13 @@ def test_charmm_c_terminal_charge_matches_extract(tmp_path):
     pdb = tmp_path / "charmm.pdb"
     pdb.write_text(
         _atom_line(1, "N", "GLY", "A", 1, 0, 0, 0, "N", 0)
-        + _atom_line(2, "CA", "GLY", "A", 1, 1.4, 0, 0, "C", 0)
-        + _atom_line(3, "C", "GLY", "A", 1, 2.9, 0, 0, "C", 0)
-        + _atom_line(4, "OT1", "GLY", "A", 1, 3.5, 1.1, 0, "O", 0)
-        + _atom_line(5, "OT2", "GLY", "A", 1, 3.5, -1.1, 0, "O", 0)
+        + _atom_line(2, "H", "GLY", "A", 1, -0.5, 0.8, 0, "H", 0)
+        + _atom_line(3, "CA", "GLY", "A", 1, 1.4, 0, 0, "C", 0)
+        + _atom_line(4, "HA2", "GLY", "A", 1, 1.4, 1.0, 0, "H", 0)
+        + _atom_line(5, "HA3", "GLY", "A", 1, 1.4, -1.0, 0, "H", 0)
+        + _atom_line(6, "C", "GLY", "A", 1, 2.9, 0, 0, "C", 0)
+        + _atom_line(7, "OT1", "GLY", "A", 1, 3.5, 1.1, 0, "O", 0)
+        + _atom_line(8, "OT2", "GLY", "A", 1, 3.5, -1.1, 0, "O", 0)
         + "END\n",
         encoding="utf-8",
     )

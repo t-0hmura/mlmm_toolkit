@@ -106,11 +106,12 @@ def _echo_warning(msg: str, *args: Any) -> None:
 
 N_TERMINAL_H = {"H1", "H2", "H3", "HT1", "HT2", "HT3", "HN1", "HN2"}
 C_TERMINAL_CARBOXYLATE_O = {"OXT", "OT2"}
+C_TERMINAL_PROTON_H = {"HXT", "HOXT"}
 C_TERMINAL_O = C_TERMINAL_CARBOXYLATE_O | {"OT1"}
 
 BACKBONE_ATOMS: Set[str] = {
     "N", "C", "O", "CA", "H", "HN", "HA", "HA2", "HA3",
-} | N_TERMINAL_H | C_TERMINAL_O
+} | N_TERMINAL_H | C_TERMINAL_O | C_TERMINAL_PROTON_H
 # When --exclude-backbone true, remove the full main-chain set:
 BACKBONE_ALL: Set[str] = BACKBONE_ATOMS
 PROLINE_RESNAMES = frozenset({"PRO", "HYP", "DPR"})
@@ -122,6 +123,7 @@ PROLINE_RING_MAIN_CHAIN = {"N", "CA", "HA", "H", "H1", "H2", "H3"}
 # mlmm.domain.add_elem_info now read the SAME tables, so editing one can no
 # longer change one kind of inference without the other.
 from mlmm.core.residue_data import (
+    AMINO_ACID_COMPOSITIONS,
     AMINO_ACIDS as _CANONICAL_AMINO_ACIDS,
     CAP_RESNAMES,
     ION,
@@ -131,6 +133,9 @@ from mlmm.core.residue_data import (
     DISULFIDE_CUTOFF,
     EXACT_EPS,
     ResidueKey,
+    expected_residue_composition,
+    format_composition,
+    observed_residue_composition,
 )
 
 # Mutable working copy — the SINGLE mutation boundary. `--modified-residue`
@@ -1251,7 +1256,7 @@ def _proline_terminal_ncaps(structure, selected_ids: Set[Tuple], *, amino_acids:
 
 RULE_NSIDE_KEEP: Set[str] = {"CA", "HA", "HA2", "HA3", "C", "O"}
 RULE_CSIDE_KEEP: Set[str] = {"N", "H", "HN", "CA", "HA", "HA2", "HA3"}
-RULE_CTERM_KEEP: Set[str] = RULE_NSIDE_KEEP | C_TERMINAL_O
+RULE_CTERM_KEEP: Set[str] = RULE_NSIDE_KEEP | C_TERMINAL_O | C_TERMINAL_PROTON_H
 RULE_NTERM_KEEP: Set[str] = RULE_CSIDE_KEEP | N_TERMINAL_H
 
 
@@ -1933,6 +1938,18 @@ def amino_acids_with_modified_residues(modified_residue: str = "") -> Dict[str, 
     return amino_acids
 
 
+def _explicit_modified_residue_names(modified_residue: str = "") -> Set[str]:
+    names: Set[str] = set()
+    for token in (modified_residue or "").replace(" ", ",").split(","):
+        token = token.strip()
+        if not token:
+            continue
+        name = token.split(":", 1)[0].strip().upper()
+        if name:
+            names.add(name)
+    return names
+
+
 def compute_charge_summary(structure,
                            selected_ids: Set[Tuple],
                            substrate_ids: Set[Tuple],
@@ -1941,7 +1958,8 @@ def compute_charge_summary(structure,
                            keep_ccap_ids: Set[Tuple] | None = None,
                            *,
                            neutral_ids: Set[Tuple] | None = None,
-                           amino_acids: Mapping[str, int] = AMINO_ACIDS) -> Dict[str, Any]:
+                           amino_acids: Mapping[str, int] = AMINO_ACIDS,
+                           explicit_charge_resnames: Set[str] | None = None) -> Dict[str, Any]:
     """
     Compute model charge summary.
 
@@ -1973,7 +1991,12 @@ def compute_charge_summary(structure,
     keep_ncap_ids = keep_ncap_ids or set()
     keep_ccap_ids = keep_ccap_ids or set()
     neutral_ids = neutral_ids or set()
+    explicit_resnames = {str(n).strip().upper() for n in (explicit_charge_resnames or set())}
     terminal_corrections: List[Tuple[str, Any, int]] = []
+
+    total_spec, mapping_spec = _parse_ligand_charge_option(ligand_charge)
+    matched_override_resnames: Set[str] = set()
+    composition_mismatches: List[str] = []
 
     per_map: Dict[Tuple, float] = {}
     aa_charge = 0.0
@@ -1989,39 +2012,72 @@ def compute_charge_summary(structure,
 
     for fid in fids_in_order:
         res = structure[fid[1]][fid[2]].child_dict[fid[3]]
+        raw_rn = residue_auth_identity(res)[3].upper()
         rn = standard_resname(res)
         if rn in WATER_RES:
             q = 0.0
         elif rn in amino_acids:
             q = float(amino_acids[rn])
-            if rn not in {"NTER", "CTER"} and (
-                fid in neutral_ids
-                or (q == AMINO_ACIDS.get(rn) and {a.get_name() for a in res} <= BACKBONE_ATOMS)
-            ):
-                q = 0.0  # main-chain piece without its charged side chain (pdb2pocket models)
-            if (rn in {"HIS", "HID", "HIE"} and q == 0 and fid not in neutral_ids
-                    and {"HD1", "HE2"} <= {a.get_name() for a in res}):
-                _echo_warning(
-                    "[extract] %s has HD1 and HE2; counted 0 by its name (HIP counts +1).",
-                    _fmt_res_id(res),
+            atom_names = {a.get_name().strip().upper() for a in res}
+            is_main_chain_only = (
+                rn not in {"GLY", "ACE", "NME", "NHE", "FOR", "NTER", "CTER"}
+                and (
+                    fid in neutral_ids
+                    or (q == AMINO_ACIDS.get(rn) and atom_names <= BACKBONE_ATOMS)
                 )
+            )
+            is_explicit_override = (
+                rn in explicit_resnames
+                or raw_rn in explicit_resnames
+                or rn not in AMINO_ACIDS
+                or amino_acids[rn] != AMINO_ACIDS.get(rn)
+            )
+            overridden_by_ligand_map = False
+            if is_main_chain_only:
+                q = 0.0  # main-chain piece without its charged side chain (pdb2pocket models)
+            elif not is_explicit_override and rn in AMINO_ACID_COMPOSITIONS:
+                expected_comp = expected_residue_composition(rn, atom_names)
+                observed_comp = observed_residue_composition(
+                    (a.get_name(), getattr(a, "element", "")) for a in res
+                )
+                if expected_comp is not None and observed_comp != expected_comp:
+                    override_key = None
+                    if mapping_spec is not None:
+                        if raw_rn in mapping_spec:
+                            override_key = raw_rn
+                        elif rn in mapping_spec:
+                            override_key = rn
+                    if override_key is not None:
+                        q = float(mapping_spec[override_key])
+                        matched_override_resnames.add(override_key)
+                        overridden_by_ligand_map = True
+                    else:
+                        composition_mismatches.append(
+                            f"  - {_fmt_res_id(res)} (nominal charge {int(amino_acids[rn]):+d}): "
+                            f"observed {format_composition(observed_comp)}, "
+                            f"expected {format_composition(expected_comp)}"
+                        )
             if rn == "NTER" and fid not in keep_ncap_ids:
                 q = 0.0
-            elif rn == "CTER" and fid not in keep_ccap_ids:
+            elif rn == "CTER" and (
+                fid not in keep_ccap_ids or bool(atom_names & C_TERMINAL_PROTON_H)
+            ):
                 q = 0.0
-            # Terminal-cap charge: a residue at a true chain terminus whose
-            # terminal cap is KEPT (keep_ncap_ids / keep_ccap_ids from the
-            # truncation logic) carries an ionized-terminus formal charge that
-            # the internal AMINO_ACIDS value omits. Mirror the cap atoms the
-            # truncation preserves for Amber and CHARMM termini.
-            if rn not in {"ACE", "NME"} and (keep_ccap_ids or keep_ncap_ids):
-                atom_names = {a.get_name() for a in res}
-                if fid in keep_ccap_ids and atom_names & C_TERMINAL_CARBOXYLATE_O \
-                        and rn not in C_TERMINAL_RESNAMES:
+            # Terminal-cap charge: -COO- = -1, -NH3+ = +1; protonated -COOH (OXT+HXT) = 0.
+            if not overridden_by_ligand_map and rn not in {"ACE", "NME"} and (keep_ccap_ids or keep_ncap_ids):
+                if (
+                    fid in keep_ccap_ids
+                    and (atom_names & C_TERMINAL_CARBOXYLATE_O)
+                    and not (atom_names & C_TERMINAL_PROTON_H)
+                    and rn not in C_TERMINAL_RESNAMES
+                ):
                     q -= 1.0
                     terminal_corrections.append((residue_auth_identity(res)[3], residue_auth_number(res), -1))
-                if fid in keep_ncap_ids and _has_n_terminal_hydrogens(rn, atom_names) \
-                        and rn not in N_TERMINAL_RESNAMES:
+                if (
+                    fid in keep_ncap_ids
+                    and _has_n_terminal_hydrogens(rn, atom_names)
+                    and rn not in N_TERMINAL_RESNAMES
+                ):
                     q += 1.0
                     terminal_corrections.append((residue_auth_identity(res)[3], residue_auth_number(res), 1))
             aa_charge += q
@@ -2037,8 +2093,15 @@ def compute_charge_summary(structure,
         per_map[fid] = q
         total += q
 
-    # Apply --ligand-charge if provided
-    total_spec, mapping_spec = _parse_ligand_charge_option(ligand_charge)
+    if composition_mismatches:
+        raise click.BadParameter(
+            "Residue atomic composition does not match the expected charge-table entry:\n"
+            + "\n".join(composition_mismatches)
+            + "\nFix the residue name/protonation state in the input structure "
+            "(e.g. ASP vs ASH, GLU vs GLH, HIS/HID/HIE vs HIP), or specify the charge "
+            "explicitly via -l/--ligand-charge (e.g. 'RES:Q'), --modified-residue, or -q/--charge.",
+            param_hint="-l / --ligand-charge or -q / --charge",
+        )
 
     if total_spec is not None:
         # Distribute total across unknown substrate if present, else across all unknowns
@@ -2056,7 +2119,7 @@ def compute_charge_summary(structure,
                 "is ignored — check the substrate/ligand resname.", total_spec)
     elif mapping_spec is not None:
         # Per‑resname mapping. Unspecified unknown residues remain 0.
-        matched_resnames: Set[str] = set()
+        matched_resnames: Set[str] = set(matched_override_resnames)
         for fid in unknown_fids:
             res = structure[fid[1]][fid[2]].child_dict[fid[3]]
             rn = standard_resname(res)
@@ -2800,6 +2863,7 @@ def extract_multi(args: argparse.Namespace, api=False, *, amino_acids: Mapping[s
         keep_ccap_ids=_keys_to_fids(structs[0], keep_ccap_union),
         neutral_ids=_keys_to_fids(structs[0], neutral_keys),
         amino_acids=amino_acids,
+        explicit_charge_resnames=_explicit_modified_residue_names(getattr(args, "modified_residue", "")),
     )
 
     companions = _guard_extract_companions(args, output_templates)
@@ -3061,6 +3125,7 @@ def extract(args: argparse.Namespace, api=False) -> Dict[str, Any]:
             keep_ccap_ids=keep_ccap_ids,
             neutral_ids=neutral_ids,
             amino_acids=amino_acids,
+            explicit_charge_resnames=_explicit_modified_residue_names(getattr(args, "modified_residue", "")),
         )
 
         # Save structure (and optionally append link‑H block)

@@ -43,7 +43,8 @@ def _write_pdb(path: Path) -> Path:
 _TERMINAL_REPS = {"CGLU": -2, "NLYS": +2, "CTER": -1, "NTER": +1}
 _ION_REPS = {"NA": +1, "ZN": +2, "FE": +3, "CL": -1}
 _D_AMINO_REPS = {"DAL": 0, "DAR": +1, "DAS": -1}
-_MODIFIED_REPS = {"PYL": 0, "LLP": 0}
+_MODIFIED_REPS = {"SEP": -2, "TPO": -2, "PTR": -2, "MSE": 0}
+_ELEMENT_ONLY_PROTEIN_RES = {"SEC", "PYL", "CSO", "CSX", "LLP"}
 
 
 def test_extract_and_element_inference_share_the_same_canonical_tables():
@@ -56,8 +57,9 @@ def test_extract_and_element_inference_share_the_same_canonical_tables():
 
     # extract's working copy is a faithful copy of the canonical table.
     assert dict(extract.AMINO_ACIDS) == canonical
-    # element inference derives its protein-residue set from the same table.
-    assert set(add_elem.PROTEIN_RES) == set(canonical.keys())
+    # element inference derives its protein-residue set from the same table plus
+    # amino-acid names intentionally excluded from automatic charge inference.
+    assert set(add_elem.PROTEIN_RES) == set(canonical.keys()) | _ELEMENT_ONLY_PROTEIN_RES
 
     # Representative charge pairs agree across the exposed table.
     for rn, q in {**_TERMINAL_REPS, **_D_AMINO_REPS, **_MODIFIED_REPS}.items():

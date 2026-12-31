@@ -408,11 +408,50 @@ class RedundantCoords:
         """Wilson B-Matrix"""
         return self.B_prim
 
+    def _project_rigid_from_B(self, B):
+        """Remove rigid-body translation/rotation leakage from pure internal B.
+
+        LinearBend primitives use a space-fixed reference vector and therefore
+        leak a small rigid-rotation component when a near-linear angle deviates
+        from 180 deg.  At the squared eigenvalue threshold ``svd_inv_thresh**2``
+        for ``G = B @ B.T``, that spurious (3N-5)-th eigenvalue would otherwise
+        be inverted instead of discarded.
+        """
+        if (
+            self.hybrid
+            or self.tric
+            or self.freeze_atoms.size > 0
+            or B.shape[1] != self.coords3d.size
+            or self.coords3d.shape[0] < 2
+        ):
+            return B
+        com = self.coords3d.mean(axis=0)
+        rel = self.coords3d - com
+        cols = []
+        for axis in range(3):
+            t = np.zeros_like(self.coords3d)
+            t[:, axis] = 1.0
+            cols.append(t.ravel())
+        for axis in range(3):
+            e = np.zeros(3)
+            e[axis] = 1.0
+            r = np.cross(e, rel).ravel()
+            if np.linalg.norm(r) > 1e-10:
+                cols.append(r)
+        Q, R = np.linalg.qr(np.column_stack(cols))
+        keep = np.abs(np.diag(R)) > 1e-10
+        Q = Q[:, keep]
+        if Q.shape[1] == 0:
+            return B
+        return B - (B @ Q) @ Q.T
+
     def inv_B(self, B):
-        return B.T.dot(svd_inv(B.dot(B.T), thresh=self.svd_inv_thresh, hermitian=True))
+        Bc = self._project_rigid_from_B(B)
+        return Bc.T.dot(svd_inv(Bc.dot(Bc.T), thresh=self.svd_inv_thresh ** 2, hermitian=True))
 
     def inv_Bt(self, B):
-        return svd_inv(B.dot(B.T), thresh=self.svd_inv_thresh, hermitian=True).dot(B)
+        Bc = self._project_rigid_from_B(B)
+        return svd_inv(Bc.dot(Bc.T), thresh=self.svd_inv_thresh ** 2, hermitian=True).dot(Bc)
 
     @property
     def Bt_inv_prim(self):

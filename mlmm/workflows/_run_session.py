@@ -550,7 +550,7 @@ def current_key_output_files(
         "irc_plot_all.png": "Aggregated IRC plot",
         "energy_diagram_MLIP_all.png": "Aggregated ML/MM energy plot",
         "energy_diagram_G_MLIP_all.png": "Aggregated ML/MM Gibbs energy plot",
-        "energy_diagram_DFT_all.png": "Aggregated DFT energy plot",
+        "energy_diagram_DFT_all.png": "Aggregated ML(DFT)/MM energy plot",
         "energy_diagram_G_DFT_plus_MLIP_all.png": (
             "Aggregated DFT//MLIP/MM Gibbs energy plot"
         ),

@@ -1442,11 +1442,13 @@ def _select_flatten_targets_for_geom(
 
 def _mode_overlap_with_cartesian(modes, index, masses_amu, active_atoms, direction):
     mode_mw = _expand_mw_mode(modes[index], len(masses_amu), active_atoms)
-    mode = mode_mw.detach().cpu().numpy() / np.sqrt(np.repeat(masses_amu, 3))
-    direction = np.asarray(direction, dtype=float).reshape(-1)
-    return abs(float(np.dot(direction, mode))) / (
-        np.linalg.norm(direction) * np.linalg.norm(mode)
-    )
+    mode_mw_np = mode_mw.detach().cpu().numpy().reshape(-1)
+    masses_sqrt = np.sqrt(np.repeat(np.asarray(masses_amu, dtype=float), 3))
+    direction_mw = np.asarray(direction, dtype=float).reshape(-1) * masses_sqrt
+    denom = float(np.linalg.norm(direction_mw) * np.linalg.norm(mode_mw_np))
+    if not np.isfinite(denom) or denom <= 0.0:
+        return 0.0
+    return abs(float(np.dot(direction_mw, mode_mw_np))) / denom
 
 
 def _dimer_reaction_mode(runner, freqs_cm, modes, negative_indices):
@@ -1838,7 +1840,7 @@ def _unexpected_saddle_order_message(
     """Describe topology under the selected criterion, independent of raw signs."""
     del n_negative
     if n_imag == 0:
-        return "[tsopt] No imaginary mode detected. Try all --refine-path."
+        return "[tsopt] ERROR: No imaginary mode detected (relaxed to a minimum). Try all --refine-path."
     if n_imag > 1:
         if flatten_skip_reason:
             advice = f"Flattening stopped: {flatten_skip_reason}."
@@ -5212,6 +5214,7 @@ def cli(
                 match_mode = getattr(current_optimizer, "record_plateau_target_mode", None)
                 if match_mode and (
                     geometry.internal is not None
+                    or use_microiter
                     or getattr(current_optimizer, "stopped_on_energy_plateau", False)
                 ):
                     match_mode(
@@ -5779,6 +5782,28 @@ def cli(
                         ),
                         err=True,
                     )
+            _heavy_exact_no_imag = (
+                freqs_cm is None
+                and not skip_final_freq
+                and not hessian_postprocessing_ready
+                and getattr(last_optimizer, "_last_exact_validation", None) == "no_imaginary"
+                and getattr(last_optimizer, "_last_exact_n_imaginary", None) == 0
+            )
+            if _heavy_exact_no_imag:
+                _heavy_imag_freqs = []
+                _heavy_n_imag = 0
+                _heavy_n_negative = getattr(
+                    last_optimizer, "_last_exact_n_negative", 0
+                )
+                click.echo(
+                    _unexpected_saddle_order_message(
+                        0,
+                        _heavy_n_negative,
+                        suggest_fp64=_fp64_rerun_suggested(calc_cfg),
+                        flatten_skip_reason=_flatten_skip_reason,
+                    ),
+                    err=True,
+                )
             # Keep the optimizer outcome until the terminal Hessian verdict
             # has been assembled for the selected branch.
             _heavy_stalled = bool(
@@ -6001,11 +6026,15 @@ def cli(
             _tsopt_n_negative = _heavy_n_negative
             _tsopt_energy = _heavy_energy
             _tsopt_saddle_validation = _heavy_saddle_validation
-            _tsopt_hessian_status = _hessian_result_status(
-                n_imaginary=_heavy_n_imag,
-                hessian_error=hessian_error,
-                postprocessing_ready=hessian_postprocessing_ready,
-                explicitly_skipped=bool(skip_final_freq),
+            _tsopt_hessian_status = (
+                "completed"
+                if _heavy_exact_no_imag
+                else _hessian_result_status(
+                    n_imaginary=_heavy_n_imag,
+                    hessian_error=hessian_error,
+                    postprocessing_ready=hessian_postprocessing_ready,
+                    explicitly_skipped=bool(skip_final_freq),
+                )
             )
             _tsopt_hessian_error = hessian_error
             _tsopt_reaction_mode_index = _heavy_reaction_mode_index
@@ -6160,7 +6189,13 @@ def cli(
                     "used": False,
                     "fallback_reason": microiter_fallback_reason,
                 }
-        # Preserve the numerical stop reason, including an accepted plateau.
+        _tsopt_no_imag_failure = (
+            _tsopt_hessian_status == "completed" and _tsopt_n_imag == 0
+        )
+        if _tsopt_no_imag_failure:
+            result_data["scientific_status"] = "failed"
+        # Preserve the numerical stop reason, including an accepted plateau or
+        # a zero-imaginary-mode minimum stop.
         if use_heavy:
             _tsopt_stop_reason = (
                 getattr(last_optimizer, "stop_reason", "") or ""
@@ -6172,6 +6207,12 @@ def cli(
                 getattr(runner, "stop_reason", "") or ""
                 if 'runner' in dir()
                 else ""
+            )
+        if not _tsopt_stop_reason and _tsopt_no_imag_failure:
+            _tsopt_stop_reason = (
+                "Exact saddle validation found no imaginary mode (relaxed to a minimum)."
+                if use_heavy and _tsopt_status != "converged"
+                else "Relaxed to a minimum (no imaginary mode detected)."
             )
         if _tsopt_stop_reason:
             result_data["stop_reason"] = _tsopt_stop_reason

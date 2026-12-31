@@ -48,21 +48,57 @@ def _sample_pdb(*, swap_first_two_atoms: bool = False, drop_last_atom: bool = Fa
 
 def _linear_peptide_pdb():
     names = {112: "CYS", 113: "THR", 114: "ASP"}
+    sidechains = {
+        "ALA": (
+            ("CB", "C", 1.45, 1.50, 0.0),
+            ("HB1", "H", 1.45, 2.55, 0.0),
+            ("HB2", "H", 0.55, 1.50, 0.6),
+            ("HB3", "H", 2.35, 1.50, -0.6),
+        ),
+        "CYS": (
+            ("CB", "C", 1.45, 1.50, 0.0),
+            ("HB2", "H", 0.55, 1.50, 0.6),
+            ("HB3", "H", 2.35, 1.50, -0.6),
+            ("SG", "S", 1.45, 3.30, 0.0),
+            ("HG", "H", 1.45, 4.60, 0.0),
+        ),
+        "THR": (
+            ("CB", "C", 1.45, 1.50, 0.0),
+            ("HB", "H", 0.55, 1.50, 0.6),
+            ("OG1", "O", 1.45, 2.90, 0.0),
+            ("HG1", "H", 1.45, 3.85, 0.0),
+            ("CG2", "C", 2.55, 2.20, 0.6),
+            ("HG21", "H", 2.55, 3.25, 0.6),
+            ("HG22", "H", 3.45, 2.20, 1.1),
+            ("HG23", "H", 2.55, 1.70, 1.5),
+        ),
+        "ASP": (
+            ("CB", "C", 1.45, 1.50, 0.0),
+            ("HB2", "H", 0.55, 1.50, 0.6),
+            ("HB3", "H", 2.35, 1.50, -0.6),
+            ("CG", "C", 1.45, 3.00, 0.0),
+            ("OD1", "O", 0.50, 3.80, 0.0),
+            ("OD2", "O", 2.40, 3.80, 0.0),
+        ),
+    }
     lines = []
     serial = 1
     for offset, resseq in enumerate(range(108, 119)):
         base = offset * 4.2
-        for atom, element, x, y in (
-            ("N", "N", base, 0.0),
-            ("CA", "C", base + 1.45, 0.0),
-            ("C", "C", base + 2.90, 0.0),
-            ("O", "O", base + 3.50, 0.8),
-            ("CB", "C", base + 1.45, 1.5),
-        ):
+        rn = names.get(resseq, "ALA")
+        backbone = (
+            ("N", "N", base, 0.0, 0.0),
+            ("H", "H", base, -1.0, 0.0),
+            ("CA", "C", base + 1.45, 0.0, 0.0),
+            ("HA", "H", base + 1.45, -1.0, 0.0),
+            ("C", "C", base + 2.90, 0.0, 0.0),
+            ("O", "O", base + 3.50, 0.8, 0.0),
+        )
+        for atom, element, x, y, z in (*backbone, *((a, e, base + dx, dy, dz) for a, e, dx, dy, dz in sidechains[rn])):
             lines.append(
                 _atom_line(
-                    serial, atom, names.get(resseq, "ALA"), "A", resseq,
-                    x, y, 0.0, element,
+                    serial, atom, rn, "A", resseq,
+                    x, y, z, element,
                 )
             )
             serial += 1
@@ -124,7 +160,7 @@ def test_zero_radius_cuts_isolated_amino_acid_center_like_other_residues(
 
     atoms = _residue_atoms(output)
     assert set(atoms) == {112}
-    assert atoms[112] == {"CB"}
+    assert atoms[112] == {"CB", "HB2", "HB3", "SG", "HG"}
     assert result["n_link_hydrogens"] == 1
     assert result["uncapped_boundaries"] == []
 
@@ -368,21 +404,30 @@ def test_compute_charge_summary_terminus_cap_charges():
     lines = [
         # chain A: C-terminal ALA (has OXT)
         _atom_line(1, "N", "ALA", "A", 1, 0.0, 0.0, 0.0, "N"),
-        _atom_line(2, "CA", "ALA", "A", 1, 1.5, 0.0, 0.0, "C"),
-        _atom_line(3, "C", "ALA", "A", 1, 2.0, 1.4, 0.0, "C"),
-        _atom_line(4, "O", "ALA", "A", 1, 1.3, 2.4, 0.0, "O"),
-        _atom_line(5, "OXT", "ALA", "A", 1, 3.3, 1.4, 0.0, "O"),
-        _atom_line(6, "CB", "ALA", "A", 1, 2.1, -1.2, 0.0, "C"),
+        _atom_line(2, "H", "ALA", "A", 1, -0.5, -0.8, 0.0, "H"),
+        _atom_line(3, "CA", "ALA", "A", 1, 1.5, 0.0, 0.0, "C"),
+        _atom_line(4, "HA", "ALA", "A", 1, 1.5, 0.0, 1.0, "H"),
+        _atom_line(5, "C", "ALA", "A", 1, 2.0, 1.4, 0.0, "C"),
+        _atom_line(6, "O", "ALA", "A", 1, 1.3, 2.4, 0.0, "O"),
+        _atom_line(7, "OXT", "ALA", "A", 1, 3.3, 1.4, 0.0, "O"),
+        _atom_line(8, "CB", "ALA", "A", 1, 2.1, -1.2, 0.0, "C"),
+        _atom_line(9, "HB1", "ALA", "A", 1, 2.1, -2.2, 0.0, "H"),
+        _atom_line(10, "HB2", "ALA", "A", 1, 3.1, -1.2, 0.0, "H"),
+        _atom_line(11, "HB3", "ALA", "A", 1, 1.5, -1.2, -0.9, "H"),
         "TER\n",
         # chain B: N-terminal ALA (has H1/H2/H3)
-        _atom_line(7, "N", "ALA", "B", 1, 10.0, 0.0, 0.0, "N"),
-        _atom_line(8, "H1", "ALA", "B", 1, 9.5, 0.8, 0.0, "H"),
-        _atom_line(9, "H2", "ALA", "B", 1, 9.5, -0.8, 0.0, "H"),
-        _atom_line(10, "H3", "ALA", "B", 1, 10.8, 0.0, 0.0, "H"),
-        _atom_line(11, "CA", "ALA", "B", 1, 11.5, 0.0, 0.0, "C"),
-        _atom_line(12, "C", "ALA", "B", 1, 12.0, 1.4, 0.0, "C"),
-        _atom_line(13, "O", "ALA", "B", 1, 11.3, 2.4, 0.0, "O"),
-        _atom_line(14, "CB", "ALA", "B", 1, 12.1, -1.2, 0.0, "C"),
+        _atom_line(12, "N", "ALA", "B", 1, 10.0, 0.0, 0.0, "N"),
+        _atom_line(13, "H1", "ALA", "B", 1, 9.5, 0.8, 0.0, "H"),
+        _atom_line(14, "H2", "ALA", "B", 1, 9.5, -0.8, 0.0, "H"),
+        _atom_line(15, "H3", "ALA", "B", 1, 10.8, 0.0, 0.0, "H"),
+        _atom_line(16, "CA", "ALA", "B", 1, 11.5, 0.0, 0.0, "C"),
+        _atom_line(17, "HA", "ALA", "B", 1, 11.5, 0.0, 1.0, "H"),
+        _atom_line(18, "C", "ALA", "B", 1, 12.0, 1.4, 0.0, "C"),
+        _atom_line(19, "O", "ALA", "B", 1, 11.3, 2.4, 0.0, "O"),
+        _atom_line(20, "CB", "ALA", "B", 1, 12.1, -1.2, 0.0, "C"),
+        _atom_line(21, "HB1", "ALA", "B", 1, 12.1, -2.2, 0.0, "H"),
+        _atom_line(22, "HB2", "ALA", "B", 1, 13.1, -1.2, 0.0, "H"),
+        _atom_line(23, "HB3", "ALA", "B", 1, 11.5, -1.2, -0.9, "H"),
         "TER\n", "END\n",
     ]
     structure = _parse_structure("".join(lines), "term")
@@ -563,14 +608,25 @@ def test_extract_insertion_code_required_for_blank_chain(tmp_path):
         resolve_substrate_residues(structure, "60")
 
 
+def _asp_sidechain_entries(resname, resseq, x0, chain, segid):
+    return [
+        ("CB", resname, resseq, x0, "C", "ATOM", chain, " ", segid),
+        ("HB2", resname, resseq, x0 + 0.1, "H", "ATOM", chain, " ", segid),
+        ("HB3", resname, resseq, x0 - 0.1, "H", "ATOM", chain, " ", segid),
+        ("CG", resname, resseq, x0 + 0.2, "C", "ATOM", chain, " ", segid),
+        ("OD1", resname, resseq, x0 + 0.3, "O", "ATOM", chain, " ", segid),
+        ("OD2", resname, resseq, x0 + 0.4, "O", "ATOM", chain, " ", segid),
+    ]
+
+
 @pytest.mark.parametrize("normalize", [False, True])
 def test_extract_distinct_segments_keep_both_aspartates_with_charge_override(tmp_path, normalize):
     from mlmm.workflows.extract import extract_api
 
     source = _audit_structure(tmp_path, [
         ("C1", "LIG", 9, 0.0, "C", "HETATM", " ", " ", ""),
-        ("CB", "ASP", 1, 2.0, "C", "ATOM", " ", " ", "ONE"),
-        ("CB", "ASP", 1, -2.0, "C", "ATOM", " ", " ", "TWO"),
+        *_asp_sidechain_entries("ASP", 1, 2.0, " ", "ONE"),
+        *_asp_sidechain_entries("ASP", 1, -2.0, " ", "TWO"),
     ])
     if normalize:
         text = source.read_text()
@@ -579,12 +635,12 @@ def test_extract_distinct_segments_keep_both_aspartates_with_charge_override(tmp
         output = tmp_path / "single.pdb"
         result = extract_api([str(source)], "LIG", [str(output)], ligand_charge=ligand_charge)
         assert result["charge_summary"]["total_charge"] == -2.0
-        assert sum(line.startswith("ATOM") for line in output.read_text().splitlines()) == 2
+        assert sum(line.startswith("ATOM") and line[12:16].strip() == "CB" for line in output.read_text().splitlines()) == 2
     outputs = [tmp_path / f"multi{index}.pdb" for index in range(2)]
     result = extract_api([str(source)] * 2, "LIG", [str(path) for path in outputs])
     assert result["charge_summary"]["protein_charge"] == -2.0
     for output in outputs:
-        assert sum(line.startswith("ATOM") for line in output.read_text().splitlines()) == 2
+        assert sum(line.startswith("ATOM") and line[12:16].strip() == "CB" for line in output.read_text().splitlines()) == 2
 
 
 def test_extract_multiple_inputs_keep_the_near_copy_of_repeated_residue(tmp_path):
@@ -593,9 +649,9 @@ def test_extract_multiple_inputs_keep_the_near_copy_of_repeated_residue(tmp_path
     inputs = [
         _audit_structure(tmp_path, [
             ("C1", "LIG", 1, 0.0, "C", "HETATM", "A", " ", ""),
-            ("CB", "ASP", 2, 2.0, "C", "ATOM", "A", " ", segment),
+            *_asp_sidechain_entries("ASP", 2, 2.0, "A", segment),
             ("CB", "ALA", 9999, 70.0, "C", "ATOM", "A", " ", ""),
-            ("CB", "ASP", 2, 80.0, "C", "ATOM", "A", " ", segment),
+            *_asp_sidechain_entries("ASP", 2, 80.0, "A", segment),
         ], name=f"input{index}")
         for index, segment in enumerate(("PROA", ""))
     ]
@@ -603,7 +659,7 @@ def test_extract_multiple_inputs_keep_the_near_copy_of_repeated_residue(tmp_path
     extract_api([str(path) for path in inputs], "LIG", [str(path) for path in outputs])
     for output in outputs:
         assert [float(line[30:38]) for line in output.read_text().splitlines()
-                if line.startswith("ATOM") and line[17:20] == "ASP"] == [2.0]
+                if line.startswith("ATOM") and line[17:20] == "ASP" and line[12:16].strip() == "CB"] == [2.0]
 
 
 def test_extract_mixed_case_aspartate_retains_protein_charge_with_override(tmp_path):
@@ -611,7 +667,7 @@ def test_extract_mixed_case_aspartate_retains_protein_charge_with_override(tmp_p
 
     source = _audit_structure(tmp_path, [
         ("C1", "LIG", 1, 0.0, "C", "HETATM", "A", " ", ""),
-        ("CB", "Asp", 2, 2.0, "C", "ATOM", "A", " ", ""),
+        *_asp_sidechain_entries("Asp", 2, 2.0, "A", ""),
     ])
     result = extract_api([str(source)], "LIG", [str(tmp_path / "model.pdb")], ligand_charge="LIG:-2")
     assert result["charge_summary"]["protein_charge"] == -1.0

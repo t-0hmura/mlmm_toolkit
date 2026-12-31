@@ -112,9 +112,9 @@
    },
    {
     "energies_au": [
-     -99.992,
-     -99.966,
-     -100.0
+     -100.492,
+     -100.466,
+     -100.5
     ],
     "energies_kcal": [
      0.0,
@@ -129,7 +129,7 @@
      "P"
     ],
     "name": "energy_diagram_DFT_all",
-    "title": "(wb97m-v/def2-svp)",
+    "title": "(wb97m-v/def2-svp // ML/MM)",
     "ylabel": "ΔE (kcal/mol)"
    },
    {
@@ -161,7 +161,7 @@
    "segment_1"
   ],
   "key_output_files": {
-   "energy_diagram_DFT_all.png": "Aggregated DFT energy plot",
+   "energy_diagram_DFT_all.png": "Aggregated ML(DFT)/MM energy plot",
    "energy_diagram_G_DFT_plus_MLIP_all.png": "Aggregated DFT//MLIP/MM Gibbs energy plot",
    "energy_diagram_G_MLIP_all.png": "Aggregated ML/MM Gibbs energy plot",
    "energy_diagram_MLIP_all.png": "Aggregated ML/MM energy plot",
@@ -215,7 +215,7 @@
     "dft": {
      "barrier_kcal": 16.315246325641898,
      "delta_kcal": -5.020075792500397,
-     "diagram": "<tmp>/out/segments/seg_01/energy_diagram_DFT.png",
+     "diagram": null,
      "energies_au": [
       -99.992,
       -99.966,
@@ -240,7 +240,7 @@
     "dft_mlmm": {
      "barrier_kcal": 16.315246325641898,
      "delta_kcal": -5.020075792500397,
-     "diagram": null,
+     "diagram": "<tmp>/out/segments/seg_01/energy_diagram_DFT.png",
      "energies_au": [
       -100.492,
       -100.466,

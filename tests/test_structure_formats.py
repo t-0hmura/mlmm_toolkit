@@ -2105,7 +2105,7 @@ def test_extract_peptide_at_internal_chain_boundary(tmp_path):
     ligand = [("HETATM", "C", "C1", "LIG", "LIGAND", 1, 2.8, 2.6, 0, 0)]
     _audit_cif(src, waters + peptide + ligand)
     model = tmp_path / "model.pdb"
-    extract_api([str(src)], "LIG", [str(model)], radius=1.2)
+    extract_api([str(src)], "LIG", [str(model)], radius=1.2, ligand_charge="PRO:0")
     atoms = {(line[17:20], line[12:16].strip()) for line in model.read_text().splitlines()
              if line.startswith("ATOM  ")}
     assert {("ASP", "C"), ("PRO", "N")} <= atoms
@@ -2206,8 +2206,10 @@ def test_extract_cif_reports_input_terminal_number(tmp_path):
         for name, element, xyz in [
             ("N", "N", (0, 0, 0)), ("H1", "H", (-1, 0, 0)),
             ("H2", "H", (0, 1, 0)), ("H3", "H", (0, 0, 1)),
-            ("CA", "C", (1.5, 0, 0)), ("C", "C", (3, 0, 0)),
-            ("O", "O", (3, 1.2, 0)), ("CB", "C", (1.5, -1.5, 0)),
+            ("CA", "C", (1.5, 0, 0)), ("HA", "H", (1.5, 0, -1.0)),
+            ("C", "C", (3, 0, 0)), ("O", "O", (3, 1.2, 0)),
+            ("CB", "C", (1.5, -1.5, 0)), ("HB1", "H", (0.6, -2.0, 0)),
+            ("HB2", "H", (2.4, -2.0, 0)), ("HB3", "H", (1.5, -2.0, 0.9)),
         ]
     ])
     result = extract_api([str(src)], "PROTEIN:ALA:500", [str(tmp_path / "model.pdb")])
@@ -2280,7 +2282,8 @@ def test_extract_matches_repeated_residues_in_pdb_and_mmcif(tmp_path, cif_first)
     inputs = [cif, pdb] if cif_first else [pdb, cif]
     outputs = [tmp_path / f"model{i}.pdb" for i in range(2)]
     summary = extract_api([str(path) for path in inputs], "LIG",
-                          [str(path) for path in outputs])["charge_summary"]
+                          [str(path) for path in outputs],
+                          ligand_charge="ASP:-1")["charge_summary"]
     assert summary["protein_charge"] == -1.0
     for path in outputs:
         assert [float(line[30:38]) for line in path.read_text().splitlines()
@@ -2672,7 +2675,7 @@ def test_extract_nme_methyl_survives_segment_end(tmp_path, selected):
         _audit_pdb_atom(6, " O  ", "LIG", "B", 1, (10, 0, 0), "O"),
     ]) + "END\n")
     output = tmp_path / "model.pdb"
-    extract_api([str(source)], "LIG", [str(output)], radius=0, selected_resn=selected, add_linkh=True)
+    extract_api([str(source)], "LIG", [str(output)], radius=0, selected_resn=selected, add_linkh=True, ligand_charge="NME:0")
     assert any(
         line[17:20] == "NME" and line[12:16].strip() == "C"
         for line in output.read_text().splitlines() if line.startswith(("ATOM  ", "HETATM"))
@@ -2718,7 +2721,7 @@ def test_altloc_keeps_calcium_at_same_position_as_protein(tmp_path):
         assert [(r.group_pdb, r.resname, r.element) for r in records if r.element == "Ca"] == [
             ("HETATM", "CA", "Ca"),
         ]
-    summary = extract_api([str(source)], "LIG", [str(tmp_path / "model.pdb")], radius=8)["charge_summary"]
+    summary = extract_api([str(source)], "LIG", [str(tmp_path / "model.pdb")], radius=8, ligand_charge="GLU:-1")["charge_summary"]
     assert (summary["ion_total_charge"], summary["total_charge"]) == (2, 1)
 
 

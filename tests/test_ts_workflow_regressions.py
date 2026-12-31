@@ -95,7 +95,11 @@ def test_read_hess_only_seeds_the_search(tmp_path, monkeypatch, mode, minimum, r
     assert len(calls) == 1
     if minimum:
         assert result.exit_code == 1, (result.output, result.exception)
+        assert payload["scientific_status"] == "failed"
         assert payload["optimization_status"] == "not_converged"
+        assert payload["n_imaginary_modes"] == 0
+        assert payload["saddle_validation"] == "no_imaginary"
+        assert payload["hessian_status"] == "completed"
         assert payload["safeguards"]["last_exact_n_imaginary"] == 0
         assert not dumped.exists()
     else:

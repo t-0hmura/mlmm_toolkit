@@ -54,22 +54,27 @@ HINT_MESSAGE = (
     "  - Hydrogens are present on the ligand (--add-h adds them to a ligand only when PDBFixer can download its CCD definition and the atom names match).\n"
 )
 
-# The files loaded after leaprc.protein.ff19SB redefine the Lennard-Jones
-# parameters of these four atom types (XC is the alpha carbon). ff19SB values
-# are loaded last; LEaP skips a type without a MASS line.
+# The files loaded after leaprc.protein.ff19SB and leaprc.phosaa19SB reload
+# parm10.dat, overwriting these Lennard-Jones parameters (XC is the alpha
+# carbon, OP is the monoanionic phosphate oxygen) and the phosphohistidine
+# CC-NA-P-OP torsion. Loading this frcmod last restores them without reloading
+# frcmod.ff19SB / frcmod.phosaa19SB (which would duplicate CMAP terms). LEaP
+# skips a type without a MASS line.
 FF19SB_LJ_FRCMOD_NAME = "ff19SB_lj.frcmod"
-FF19SB_LJ_FRCMOD = """Lennard-Jones parameters of ff19SB (parm19.dat and frcmod.ff19SB)
+FF19SB_LJ_FRCMOD = """Lennard-Jones and dihedral parameters of ff19SB/phosaa19SB overwritten by parm10.dat
 MASS
 XC 12.01         0.360
 S  32.06         2.900
 SH 32.06         2.900
 HS 1.008         0.135
+OP 16.00         0.434
 
 BOND
 
 ANGLE
 
 DIHE
+CC-NA-P -OP   1    0.021517    180.0             3.
 
 IMPROPER
 
@@ -78,6 +83,7 @@ NONB
   S           1.9825  0.2824
   SH          1.9825  0.2824
   HS          0.6112  0.0124
+  OP          1.7493  0.2100
 
 """
 

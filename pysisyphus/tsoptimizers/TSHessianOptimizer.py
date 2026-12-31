@@ -392,19 +392,17 @@ class TSHessianOptimizer(HessianOptimizer):
         self.log("Determining initial TS mode to follow uphill.")
         if self.reference_mode is not None:
             ref_mode = self._reference_mode_for_eigenspace(eigvecs)
-            eigvecs_np = (
-                eigvecs.detach().cpu().numpy()
-                if isinstance(eigvecs, torch.Tensor)
-                else np.asarray(eigvecs)
-            )
-            overlaps = eigvecs_np.T @ ref_mode
+            overlaps = self._metric_overlaps(eigvecs, ref_mode)
             selected_root = self._select_initial_reference_root(eigvals, overlaps)
             self.roots = [selected_root]
             self._initial_reference_root_index = int(selected_root)
             self._initial_reference_root_overlap = float(abs(overlaps[selected_root]))
             self._initial_reference_root_eigenvalue = float(eigvals[selected_root])
             used_str = (
-                "overlap-band/curvature selection with Cartesian "
+                "overlap-band/curvature selection with mass-weighted Cartesian "
+                "path/reference mode"
+                if self._cartesian_sqrt_masses(int(eigvecs.shape[0])) is not None
+                else "overlap-band/curvature selection with Cartesian "
                 "path/reference mode"
             )
         # Select an initial TS-mode by highest overlap with eigenvectors from
@@ -513,6 +511,120 @@ class TSHessianOptimizer(HessianOptimizer):
             f"Using root(s) {self.roots} with eigenvalues "
             f"{array2string(self.ts_mode_eigvals, precision=6)} as TS mode.\n"
         )
+
+    def _cartesian_sqrt_masses(self, n_eig):
+        """Return sqrt(atomic masses) on the optimizer's Cartesian DOFs, or None."""
+        geometry = getattr(self, "geometry", None)
+        if (
+            geometry is None
+            or getattr(geometry, "coord_type", "cart") not in ("cart", "cartesian")
+            or self._mode_jacobian() is not None
+        ):
+            return None
+        atomic_numbers = getattr(geometry, "atomic_numbers", None)
+        if atomic_numbers is None or len(atomic_numbers) == 0:
+            return None
+        from pysisyphus.normal_modes import _safe_masses_amu
+
+        masses_3n = np.repeat(
+            np.asarray(_safe_masses_amu(atomic_numbers), dtype=float), 3
+        )
+        masses = None
+        if getattr(self, "using_active_dofs", False) and getattr(self, "active_dof_indices", None) is not None:
+            inds = np.asarray(self.active_dof_indices, dtype=int).reshape(-1)
+            if inds.size == n_eig and (
+                inds.size == 0
+                or (int(inds.min()) >= 0 and int(inds.max()) < masses_3n.size)
+            ):
+                masses = masses_3n[inds]
+        if masses is None and masses_3n.size == n_eig:
+            masses = masses_3n
+        if masses is None:
+            for attr in ("hess_active_dof_indices", "active_dof_indices"):
+                raw_inds = getattr(geometry, attr, None)
+                if raw_inds is None:
+                    continue
+                inds = np.asarray(raw_inds, dtype=int).reshape(-1)
+                if inds.size == n_eig and (
+                    inds.size == 0
+                    or (int(inds.min()) >= 0 and int(inds.max()) < masses_3n.size)
+                ):
+                    masses = masses_3n[inds]
+                    break
+        if masses is None or np.any(~np.isfinite(masses)) or np.any(masses <= 0.0):
+            return None
+        return np.sqrt(masses)
+
+    def _metric_overlaps(self, basis_vectors, reference):
+        """Signed overlaps in the mass-weighted metric for Cartesian spaces.
+
+        PHVA normal modes live in mass-weighted coordinates ``M^{1/2} dx``.
+        Evaluating overlaps between Cartesian Hessian eigenvectors and a
+        Cartesian reference/PHVA vector with the same ``M``-metric eliminates
+        spurious matches to soft positive translation-like modes caused by
+        heavy/light mass ratios, while reducing to the Euclidean inner product
+        for internal coordinates or equal-mass systems.
+        """
+        is_torch = isinstance(basis_vectors, torch.Tensor)
+        is_1d = int(basis_vectors.ndim) == 1 if is_torch else np.asarray(basis_vectors).ndim == 1
+        n_eig = int(basis_vectors.shape[0])
+        sqrt_m = self._cartesian_sqrt_masses(n_eig)
+
+        if is_torch:
+            ref_t = torch.as_tensor(
+                reference, dtype=basis_vectors.dtype, device=basis_vectors.device
+            ).reshape(-1)
+            if sqrt_m is not None:
+                sm_t = torch.as_tensor(
+                    sqrt_m, dtype=basis_vectors.dtype, device=basis_vectors.device
+                )
+                ref_w = sm_t * ref_t
+                basis_w = sm_t * basis_vectors if is_1d else sm_t[:, None] * basis_vectors
+            else:
+                ref_w = ref_t
+                basis_w = basis_vectors
+            ref_norm = float(torch.linalg.norm(ref_w).detach().cpu())
+            if not np.isfinite(ref_norm) or ref_norm <= 0.0:
+                return 0.0 if is_1d else np.zeros(int(basis_vectors.shape[1]), dtype=float)
+            ref_unit = ref_w / ref_norm
+            if is_1d:
+                b_norm = float(torch.linalg.norm(basis_w).detach().cpu())
+                if not np.isfinite(b_norm) or b_norm <= 0.0:
+                    return 0.0
+                return float(torch.dot(basis_w, ref_unit).detach().cpu()) / b_norm
+            b_norms = torch.linalg.norm(basis_w, dim=0)
+            raw = basis_w.T @ ref_unit
+            valid = torch.isfinite(b_norms) & (b_norms > 0.0)
+            safe_norms = torch.where(valid, b_norms, torch.ones_like(b_norms))
+            out = torch.where(valid, raw / safe_norms, torch.zeros_like(raw))
+            return out.detach().cpu().numpy().astype(float, copy=False)
+
+        basis_np = np.asarray(basis_vectors, dtype=float)
+        ref_np = (
+            reference.detach().cpu().numpy()
+            if isinstance(reference, torch.Tensor)
+            else np.asarray(reference, dtype=float)
+        ).reshape(-1)
+        if sqrt_m is not None:
+            ref_w = sqrt_m * ref_np
+            basis_w = sqrt_m * basis_np if is_1d else sqrt_m[:, None] * basis_np
+        else:
+            ref_w = ref_np
+            basis_w = basis_np
+        ref_norm = float(np.linalg.norm(ref_w))
+        if not np.isfinite(ref_norm) or ref_norm <= 0.0:
+            return 0.0 if is_1d else np.zeros(int(basis_np.shape[1]), dtype=float)
+        ref_unit = ref_w / ref_norm
+        if is_1d:
+            b_norm = float(np.linalg.norm(basis_w))
+            if not np.isfinite(b_norm) or b_norm <= 0.0:
+                return 0.0
+            return float(np.dot(basis_w, ref_unit)) / b_norm
+        b_norms = np.linalg.norm(basis_w, axis=0)
+        raw = basis_w.T @ ref_unit
+        valid = np.isfinite(b_norms) & (b_norms > 0.0)
+        safe_norms = np.where(valid, b_norms, 1.0)
+        return np.where(valid, raw / safe_norms, 0.0)
 
     def _select_initial_reference_root(self, eigvals, signed_overlaps):
         """Choose a soft root when an MEP tangent spans near-tied modes.
@@ -771,7 +883,7 @@ class TSHessianOptimizer(HessianOptimizer):
             mode = mode_from_mw(modes, int(index))
             if mode is not None:
                 candidate = np.asarray(mode, dtype=float)
-                overlap = abs(float(np.dot(reference, candidate)))
+                overlap = abs(float(self._metric_overlaps(candidate, reference)))
                 if neg_mask[index]:
                     candidates.append((int(index), overlap, candidate))
                 else:
@@ -1006,7 +1118,7 @@ class TSHessianOptimizer(HessianOptimizer):
                 if self.reference_mode is not None:
                     reference = self._transported_target_mode_for_eigenspace(eigvecs)
                     overlaps = [
-                        abs(float(np.dot(reference, candidate)))
+                        abs(float(self._metric_overlaps(candidate, reference)))
                         for candidate in candidate_modes
                     ]
                     selected = int(np.argmax(overlaps))
@@ -1827,23 +1939,24 @@ class TSHessianOptimizer(HessianOptimizer):
                 )
                 if reference.shape[0] != eigvecs.shape[0]:
                     reference = self.active_from_full(reference)
-                overlaps = torch.abs(eigvecs.T @ reference)
-                negative = eigvals < -self.small_eigval_thresh
+                overlaps = np.abs(self._metric_overlaps(eigvecs, reference))
+                negative = (
+                    (eigvals < -self.small_eigval_thresh).detach().cpu().numpy()
+                    if isinstance(eigvals, torch.Tensor)
+                    else np.asarray(eigvals) < -self.small_eigval_thresh
+                )
                 if self.reference_mode is not None:
-                    selected = int(torch.argmax(overlaps).item())
-                elif bool(negative.any()):
-                    overlaps = torch.where(
-                        negative, overlaps, torch.full_like(overlaps, -1.0)
-                    )
-                    selected = int(torch.argmax(overlaps).item())
+                    selected = int(np.argmax(overlaps))
+                elif np.any(negative):
+                    selected = int(np.argmax(np.where(negative, overlaps, -1.0)))
                 else:
                     selected = None
             else:
                 reference = np.asarray(as_numpy(reference), dtype=float)
                 if reference.shape[0] != eigvecs.shape[0]:
                     reference = self.active_from_full(reference)
-                overlaps = np.abs(eigvecs.T @ reference)
-                negative = eigvals < -self.small_eigval_thresh
+                overlaps = np.abs(self._metric_overlaps(eigvecs, reference))
+                negative = np.asarray(eigvals) < -self.small_eigval_thresh
                 if self.reference_mode is not None:
                     selected = int(np.argmax(overlaps))
                 else:

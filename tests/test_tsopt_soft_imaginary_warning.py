@@ -92,4 +92,4 @@ def test_unexported_soft_mode_is_not_reported_as_no_imaginary_mode() -> None:
     # A genuinely positive spectrum still reports the absent imaginary mode.
     message, is_diagnostic = _dimer_mode_export_message(0, 0, 5.0, 18.0)
     assert is_diagnostic is True
-    assert message == "[tsopt] No imaginary mode detected. Try all --refine-path."
+    assert message == "[tsopt] ERROR: No imaginary mode detected (relaxed to a minimum). Try all --refine-path."

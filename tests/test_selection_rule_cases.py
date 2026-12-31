@@ -47,7 +47,7 @@ def test_end_cap_before_a_selected_proline_is_kept_whole(tmp_path):
             ("ATOM", "C", "ACE", 3, xyz[(3, "C")]), ("ATOM", "O", "ACE", 3, xyz[(3, "O")])]
     rows += [r for r in _peptide_rows() if r[3] >= 4] + [("HETATM", "C1", "LIG", 200, PRO_SITE)]
     output = tmp_path / "model.pdb"
-    result = extract_rule([str(_write_rows(tmp_path / "in.pdb", rows))], "LIG", [str(output)])
+    result = extract_rule([str(_write_rows(tmp_path / "in.pdb", rows))], "LIG", [str(output)], ligand_charge="ACE:0")
 
     assert set(_residues(output)[("ACE", 3)]) == {"CH3", "H1", "C", "O"}
     assert result["uncapped_boundaries"] == []
@@ -70,7 +70,7 @@ def test_end_cap_methyl_counts_for_the_distance_of_its_unit(tmp_path):
 
     # Both are first sphere, nonpolar: the farther ALA 13 (3.45 Å) is removed first.
     output = tmp_path / "model.pdb"
-    extract_rule([str(source)], "LIG", [str(output)], max_atoms=16)
+    extract_rule([str(source)], "LIG", [str(output)], max_atoms=16, ligand_charge="ACE:0")
     residues = _residues(output)
     assert ("ACE", 1) in residues and ("ALA", 13) not in residues
 
@@ -109,7 +109,7 @@ def test_c_terminal_carboxylate_of_a_chosen_side_chain_is_a_salt_bridge_partner(
     assert [(u.sphere, u.charged, u.reason) for u in terminal] == [(2, True, "salt bridge")]
 
     output = tmp_path / "model.pdb"
-    extract_rule([str(source)], "LIG", [str(output)])
+    extract_rule([str(source)], "LIG", [str(output)], ligand_charge="ALA:0,LYS:1")
     assert {"C", "O", "OXT"} <= set(_residues(output)[("ALA", 14)])
 
 
@@ -170,13 +170,13 @@ def test_min_atoms_does_not_prefer_partners_of_removed_units(tmp_path):
     # ASN 20 is removed for --max-atoms; W303 bonds only to it, so the nearest residue comes first.
     source = str(_write_rows(tmp_path / "in.pdb", _min_atoms_rows()))
     output = tmp_path / "model.pdb"
-    extract_rule([source], "LIG", [str(output)], max_atoms=7, min_atoms=4)
+    extract_rule([source], "LIG", [str(output)], max_atoms=7, min_atoms=4, ligand_charge="ALA:0,ASN:0,SER:0,THR:0")
     residues = _residues(output)
     assert ("ALA", 50) in residues and ("HOH", 303) not in residues
 
     # The same with two inputs.
     outputs = [str(tmp_path / "m1.pdb"), str(tmp_path / "m2.pdb")]
-    extract_rule([source, source], "LIG", outputs, max_atoms=7, min_atoms=4)
+    extract_rule([source, source], "LIG", outputs, max_atoms=7, min_atoms=4, ligand_charge="ALA:0,ASN:0,SER:0,THR:0")
     residues = _residues(tmp_path / "m1.pdb")
     assert ("ALA", 50) in residues and ("HOH", 303) not in residues
 
@@ -185,7 +185,7 @@ def test_min_atoms_counts_selected_residues_as_hydrogen_bond_partners(tmp_path):
     # 11 atoms; W303 (bound to ASN 20) and THR 61 (bound to the kept SER 60) come before ALA 50.
     output = tmp_path / "model.pdb"
     extract_rule([str(_write_rows(tmp_path / "in.pdb", _min_atoms_rows()))], "LIG", [str(output)],
-                selected_resn="A:SER:60", min_atoms=13)
+                selected_resn="A:SER:60", min_atoms=13, ligand_charge="ALA:0,ASN:0,SER:0,THR:0")
     residues = _residues(output)
     assert ("THR", 61) in residues and ("ALA", 50) not in residues
 
@@ -357,14 +357,14 @@ def _chain():
     ids=["AIB", "PCA", "SAR", "between-residues"],
 )
 def test_kept_carbon_bonded_to_a_removed_atom_gets_a_cap_hydrogen(tmp_path, build, center, n_caps):
-    _, result = _run(tmp_path, build(), center)
+    _, result = _run(tmp_path, build(), center, ligand_charge="AIB:0,PCA:0,SAR:0")
     assert result["uncapped_boundaries"] == []
     assert result["n_link_hydrogens"] == n_caps
 
 
 @pytest.mark.parametrize("n_inputs", [1, 2])
 def test_aib_keeps_the_ca_between_its_two_methyl_carbons(tmp_path, n_inputs):
-    model, result = _run(tmp_path, _aib(), "LIG", n_inputs=n_inputs)
+    model, result = _run(tmp_path, _aib(), "LIG", n_inputs=n_inputs, ligand_charge="AIB:0")
     assert {a for a in model[("AIB", 2)] if not a.startswith("H")} == {"CA", "CB1", "CB2"}
     text = (tmp_path / "model.pdb").read_text(encoding="utf-8").split("ENDMDL")[0]
     caps = [np.array([float(line[k:k + 8]) for k in (30, 38, 46)])

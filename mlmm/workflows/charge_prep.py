@@ -49,6 +49,7 @@ def infer_present_terminal_cap_ids(
 ) -> tuple[set[tuple], set[tuple]]:
     """Return selected amino acids with explicit NH3+ (PRO/HYP NH2+) or COO- terminal atoms."""
 
+    from mlmm.core.residue_data import C_TERMINAL_PROTON_H
     from mlmm.io.structure_formats import standard_resname
     from mlmm.workflows.extract import (
         AMINO_ACIDS,
@@ -68,7 +69,7 @@ def infer_present_terminal_cap_ids(
         atom_names = {atom.get_name().strip().upper() for atom in res.get_atoms()}
         if _has_n_terminal_hydrogens(rn, atom_names):
             keep_ncap_ids.add(fid)
-        if atom_names & C_TERMINAL_CARBOXYLATE_O:
+        if (atom_names & C_TERMINAL_CARBOXYLATE_O) and not (atom_names & C_TERMINAL_PROTON_H):
             keep_ccap_ids.add(fid)
     return keep_ncap_ids, keep_ccap_ids
 

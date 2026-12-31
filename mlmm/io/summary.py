@@ -1734,7 +1734,7 @@ def write_summary_log(dest: Path, payload: Dict[str, Any]) -> None:
             f"DFT/MM Gibbs {state_triplet} (all segments)" if primary_is_dft
             else f"ML/MM Gibbs {state_triplet} (all segments)"
         ),
-        "energy_diagram_DFT_all.png": f"DFT {state_triplet} (all segments)",
+        "energy_diagram_DFT_all.png": f"ML(DFT)/MM {state_triplet} (all segments)",
         "energy_diagram_G_DFT_plus_MLIP_all.png": f"DFT//MLIP/MM Gibbs {state_triplet} (all segments)",
         "irc_plot_all.png": "Aggregated IRC plot",
         # _work/ scratch subdirectories

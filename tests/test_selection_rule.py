@@ -512,7 +512,7 @@ def test_c_terminal_main_chain_of_a_selected_residue_brings_no_salt_bridge(tmp_p
                               for i, (rec, name, resname, resseq, xyz) in enumerate(rows, start=1))
                       + "END\n", encoding="utf-8")
     output = tmp_path / "model.pdb"
-    extract_rule([str(source)], "LIG", [str(output)])
+    extract_rule([str(source)], "LIG", [str(output)], ligand_charge="ALA:0,LYS:1")
 
     residues = _residues(output)
     assert set(residues) == {("ALA", 1)}
@@ -602,7 +602,7 @@ def test_end_cap_reached_by_a_peptide_unit_is_kept_whole(tmp_path):
              ("ATOM", "CH3", "NME", 3, xyz[(3, "CA")]), ("ATOM", "HH31", "NME", 3, xyz[(3, "HA")])]
     rows.append(("HETATM", "C1", "LIG", 200, BACKBONE_SITE))
     output = tmp_path / "model.pdb"
-    result = extract_rule([str(_write_rows(tmp_path / "in.pdb", rows))], "LIG", [str(output)])
+    result = extract_rule([str(_write_rows(tmp_path / "in.pdb", rows))], "LIG", [str(output)], ligand_charge="NME:0")
 
     assert set(_residues(output)[("NME", 3)]) == {"N", "H", "CH3", "HH31"}
     assert result["uncapped_boundaries"] == []
@@ -612,7 +612,7 @@ def test_proline_brought_for_a_proline_brings_its_own_n_side_neighbor(tmp_path):
     # Residue 3 renamed PRO: PRO 4 brings PRO 3, whose ring N needs ALA 2.
     rows = _peptide_rows(rename={3: "PRO"}, skip={(3, "H")}) + [("HETATM", "C1", "LIG", 200, PRO_SITE)]
     output = tmp_path / "model.pdb"
-    result = extract_rule([str(_write_rows(tmp_path / "in.pdb", rows))], "LIG", [str(output)])
+    result = extract_rule([str(_write_rows(tmp_path / "in.pdb", rows))], "LIG", [str(output)], ligand_charge="PRO:0")
 
     residues = _residues(output)
     assert {("ALA", 2), ("PRO", 3), ("PRO", 4)} <= set(residues)
@@ -654,7 +654,7 @@ def test_end_cap_touching_a_center_with_its_methyl_is_kept_whole(tmp_path):
     rows += [r for r in _peptide_rows() if r[3] >= 2]
     rows.append(("HETATM", "C1", "LIG", 200, ACE_SITE))
     output = tmp_path / "model.pdb"
-    result = extract_rule([str(_write_rows(tmp_path / "in.pdb", rows))], "LIG", [str(output)])
+    result = extract_rule([str(_write_rows(tmp_path / "in.pdb", rows))], "LIG", [str(output)], ligand_charge="ACE:0")
 
     residues = _residues(output)
     assert set(residues[("ACE", 1)]) == {"CH3", "C", "O", "H1"}
