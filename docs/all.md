@@ -174,7 +174,7 @@ The energy diagrams are named by method:
 | `energy_diagram_MEP.png` | The MEP search finishes | MEP energy profile over all segments |
 | `energy_diagram_MLIP.png` | `--tsopt` | R → TS → P, ML/MM energy |
 | `energy_diagram_G_MLIP.png` | `--thermo` | R → TS → P, ML/MM Gibbs energy |
-| `energy_diagram_DFT.png` | `--dft` | R → TS → P, DFT energy of the ML region on the ML/MM geometries |
+| `energy_diagram_DFT.png` | `--dft` | R → TS → P, ML(DFT)/MM energy on the ML/MM geometries |
 | `energy_diagram_G_DFT_plus_MLIP.png` | `--dft` and `--thermo` | R → TS → P, ML(DFT)/MM energy plus the ML/MM thermal correction |
 | `energy_diagram_*_all.png` | Same as the diagram without `_all` | The same diagram over all segments, at the top of the output directory |
 | `irc_plot.png` (in `seg_NN/irc/`), `irc_plot_all.png` | `--tsopt` | IRC energy profile of one segment, and of all segments |

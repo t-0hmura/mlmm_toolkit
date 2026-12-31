@@ -178,7 +178,7 @@ A barrier or reaction energy of hundreds to thousands of kcal/mol usually means 
 - `energy_diagram_MEP.png`: MEP energies over all segments, without thermochemistry.
 - `energy_diagram_MLIP_all.png`: R → TS → P with ML/MM energies (`--tsopt`).
 - `energy_diagram_G_MLIP_all.png`: ML/MM Gibbs energies with QRRHO thermochemistry (`--thermo`).
-- `energy_diagram_DFT_all.png`: DFT energies of the ML region on the ML/MM geometries (`--dft`).
+- `energy_diagram_DFT_all.png`: ML(DFT)/MM energies on the ML/MM geometries (`--dft`).
 - `energy_diagram_G_DFT_plus_MLIP_all.png`: ML(DFT)/MM energies plus the ML/MM thermal correction (`--dft` and `--thermo`).
 
 Each `segments/seg_NN/` has the same diagrams for its own step, without `_all`, and `irc/irc_plot.png` shows its IRC. Energies are in kcal/mol relative to the first state. When the PNG cannot be written, the console prints a `NOTE`, and the values stay in `summary.json["energy_diagrams"]`.

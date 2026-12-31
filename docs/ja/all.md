@@ -174,7 +174,7 @@ result_all/
 | `energy_diagram_MEP.png` | MEP 探索の完了時 | 全セグメントの MEP のエネルギー |
 | `energy_diagram_MLIP.png` | `--tsopt` | R → TS → P、ML/MM のエネルギー |
 | `energy_diagram_G_MLIP.png` | `--thermo` | R → TS → P、ML/MM のギブズエネルギー |
-| `energy_diagram_DFT.png` | `--dft` | R → TS → P、ML/MM の構造での ML 領域の DFT のエネルギー |
+| `energy_diagram_DFT.png` | `--dft` | R → TS → P、ML/MM の構造での ML(DFT)/MM のエネルギー |
 | `energy_diagram_G_DFT_plus_MLIP.png` | `--dft` と `--thermo` | R → TS → P、ML(DFT)/MM のエネルギーに ML/MM の熱補正を足した値 |
 | `energy_diagram_*_all.png` | `_all` の無い図と同じ | 全セグメントをまとめた図（出力ディレクトリの直下） |
 | `irc_plot.png`（`seg_NN/irc/` の中）、`irc_plot_all.png` | `--tsopt` | 1 つのセグメントと全セグメントの IRC のエネルギー |

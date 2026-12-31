@@ -81,7 +81,8 @@ mlmm tsopt -i ts_guess.pdb --parm7 real.parm7 --model-pdb ml_region.pdb \
 
 | 終わり方 | 端末の判定の行 | `tsopt` が残すもの | `all` の次の動作 |
 | --- | --- | --- | --- |
-| 収束 | `[microiter] Converged!` または `[tsopt] Numerical optimization converged.` の後に `[tsopt] Wrote N final imaginary mode(s).`。n_imag ≥ 2 では `[tsopt] WARNING: Higher-order stationary point (n_imag=N). …` も出て、n_imag = 0 では `[tsopt] No imaginary mode detected. …` | final geometry、n_imag、虚振動モード | n_imag ≥ 1 なら IRC へ進み、n_imag = 0 なら IRC の前で止まる |
+| 収束（n_imag ≥ 1） | `[microiter] Converged!` または `[tsopt] Numerical optimization converged.` の後に `[tsopt] Wrote N final imaginary mode(s).`。n_imag ≥ 2 では `[tsopt] WARNING: Higher-order stationary point (n_imag=N). …` も出る | final geometry、n_imag、虚振動モード（終了コード 0） | IRC へ進む |
+| 極小点へ緩和（n_imag = 0） | `[tsopt] ERROR: No imaginary mode detected (relaxed to a minimum). Try all --refine-path.` | final geometry、`n_imaginary_modes: 0`、`saddle_validation: "no_imaginary"`、`stop_reason`（終了コード 1） | IRC の前で止まる |
 | 力の最大値と RMS の条件を満たした後、エネルギーが変わらなくなって停止 | `[microiter] Stalled (energy plateau; not converged)` または `[tsopt] Stalled (energy plateau; not converged)`。n_imag = 1 なら続いて `[tsopt] Accepted the force-converged plateau after exact saddle validation.` | final geometry、n_imag、虚振動モード、`stopped_on_energy_plateau: true`。n_imag = 1 なら `optimization_status: converged` | n_imag = 1 なら IRC へ進み、それ以外は IRC の前で止まる |
 | `--max-cycles` に達して未収束 | `[microiter] Reached max macro iterations (M).` または `[tsopt] Reached max cycles (N/M).` | final geometry（Hessian なし） | IRC の前で止まる |
 | `--skip-final-freq` を付けて収束 | `[tsopt] WARNING: Skipped post-convergence frequency analysis (--skip-final-freq). …`（Dimer 法では `[tsopt] WARNING: TS saddle-point order is not verified (--skip-final-freq).`） | final geometry | IRC の前で止まる |
