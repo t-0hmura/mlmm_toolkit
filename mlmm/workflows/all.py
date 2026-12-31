@@ -314,7 +314,7 @@ def _resolve_calculator_template(
     embedcharge_cutoff: Optional[float],
     link_atom_method: Optional[str],
     mm_backend: Optional[str],
-    openmm_cpu_fp64: Optional[bool],
+    openmm_cpu_fp64: Optional[bool] = None,
     use_cmap: Optional[bool],
 ) -> _ResolvedCalculatorTemplate:
     """Materialize the effective calculator mapping exactly once.
@@ -1409,8 +1409,8 @@ def _validate_all_dry_run_semantics(
             scan_lists_raw,
             atom_meta=atom_meta,
             one_based=bool(scan_one_based),
-            forbid_int_indices=prepared_inputs[0].has_altloc_removed,
-            altloc_source=prepared_inputs[0].display_path,
+            forbid_int_indices=bool(getattr(prepared_inputs[0], "has_altloc_removed", False)),
+            altloc_source=getattr(prepared_inputs[0], "display_path", ""),
         )
 
 
@@ -7082,10 +7082,11 @@ def cli(
             "embedcharge_cutoff": embedcharge_cutoff,
             "link_atom_method": _resolved_calc_values.get("link_atom_method"),
             "mm_backend": _resolved_calc_values.get("mm_backend"),
-            "openmm_cpu_fp64": _resolved_calc_values.get("openmm_cpu_fp64"),
             "use_cmap": _resolved_calc_values.get("use_cmap"),
         }
     )
+    if _resolved_calc_values.get("openmm_cpu_fp64"):
+        _resume_calculator_identity["openmm_cpu_fp64"] = True
     if _resolved_calc_values.get("calc_file"):
         _custom_source = Path(_resolved_calc_values["calc_file"]).expanduser().resolve()
         _resume_calculator_identity["calc_file"] = {
@@ -8796,8 +8797,8 @@ def cli(
             scan_lists_raw,
             atom_meta=full_atom_meta,
             one_based=scan_one_based_use,
-            forbid_int_indices=_prepared_all_inputs[0].has_altloc_removed,
-            altloc_source=_prepared_all_inputs[0].display_path,
+            forbid_int_indices=bool(getattr(_prepared_all_inputs[0], "has_altloc_removed", False)),
+            altloc_source=getattr(_prepared_all_inputs[0], "display_path", ""),
         )
         scan_stage_literals: List[str] = []
         for stage in converted_scan_stages:

@@ -896,7 +896,7 @@ def cli(
                     one_based_default=one_based,
                     atom_meta=pdb_atom_meta,
                     option_name="--scan-lists",
-                    forbid_int_indices=prepared_input.has_altloc_removed,
+                    forbid_int_indices=bool(getattr(prepared_input, "has_altloc_removed", False)),
                     altloc_source=prepared_input.display_path,
                 )
                 scan_source = f"--scan-lists ({spec_path})"
@@ -907,7 +907,7 @@ def cli(
                     one_based=scan_one_based,
                     atom_meta=pdb_atom_meta,
                     option_name="--scan-lists",
-                    forbid_int_indices=prepared_input.has_altloc_removed,
+                    forbid_int_indices=bool(getattr(prepared_input, "has_altloc_removed", False)),
                     altloc_source=prepared_input.display_path,
                 )
             axis1, axis2 = parsed

@@ -251,6 +251,7 @@ class Geometry:
 
         self._masses = None
         self._energy = None
+        self.true_energy = None
         self._forces = None
         self._hessian = None
         self.within_partial_hessian = None
@@ -510,7 +511,7 @@ class Geometry:
         new_geom = self.copy(coord_type, coord_kwargs)
         new_geom.set_calculator(self.calculator)
         new_geom.energy = self._energy
-        new_geom.true_energy = self.true_energy
+        new_geom.true_energy = getattr(self, "true_energy", None)
         if self._forces is not None:
             new_geom.cart_forces = self._forces
         if self._hessian is not None:
@@ -822,13 +823,12 @@ class Geometry:
 
         # Prepend (new) energy, if present; prefer unbiased true_energy when a
         # restraint/bias wrapper provides it so XYZ outputs never record biased energies.
-        xyz_energy = (
-            self.true_energy if self.true_energy is not None else self._energy
-        )
+        true_energy = getattr(self, "true_energy", None)
+        xyz_energy = true_energy if true_energy is not None else self._energy
         if (
             xyz_energy is not None
             and np.isfinite(xyz_energy)
-            and (self.true_energy is not None or xyz_energy)
+            and (true_energy is not None or xyz_energy)
         ):
             en_str = f"{float(xyz_energy): >{en_width}.8f} , "
         else:

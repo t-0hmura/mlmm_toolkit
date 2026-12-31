@@ -837,7 +837,7 @@ def cli(
                         atom_meta=pdb_atom_meta,
                         option_name="--scan-lists",
                         return_bidirectional_markers=True,
-                        forbid_int_indices=prepared_input.has_altloc_removed,
+                        forbid_int_indices=bool(getattr(prepared_input, "has_altloc_removed", False)),
                         altloc_source=prepared_input.display_path,
                     )
                     scan_source = f"--scan-lists ({spec_path})"
@@ -847,7 +847,7 @@ def cli(
                         parsed, _ = parse_scan_list_triples(
                             raw, one_based=scan_one_based, atom_meta=pdb_atom_meta,
                             option_name=f"--scan-lists #{idx}",
-                            forbid_int_indices=prepared_input.has_altloc_removed,
+                            forbid_int_indices=bool(getattr(prepared_input, "has_altloc_removed", False)),
                             altloc_source=prepared_input.display_path,
                         )
                         stages.append(parsed)
@@ -863,7 +863,7 @@ def cli(
                             Path(raw), expected_len=expected_len,
                             one_based_default=one_based, atom_meta=pdb_atom_meta,
                             option_name="--scan-lists",
-                            forbid_int_indices=prepared_input.has_altloc_removed,
+                            forbid_int_indices=bool(getattr(prepared_input, "has_altloc_removed", False)),
                             altloc_source=prepared_input.display_path,
                         )
                     else:
@@ -876,7 +876,7 @@ def cli(
                         parsed, _ = parse_scan_list_quads(
                             raw, expected_len=len(obj), one_based=one_based,
                             atom_meta=pdb_atom_meta, option_name=f"--scan-lists #{idx}",
-                            forbid_int_indices=prepared_input.has_altloc_removed,
+                            forbid_int_indices=bool(getattr(prepared_input, "has_altloc_removed", False)),
                             altloc_source=prepared_input.display_path,
                         )
                     first_stage = len(stages)

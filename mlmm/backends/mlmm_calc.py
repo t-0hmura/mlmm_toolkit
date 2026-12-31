@@ -2947,7 +2947,7 @@ class OpenMMCalculator(Calculator):
         """
         from mlmm.io.hessian_calc import hessian_calc
 
-        if self.device != "cuda" and not self.cpu_fp64:
+        if getattr(self, "device", None) == "cpu" and not getattr(self, "cpu_fp64", False):
             msg = (
                 "OpenMM CPU platform uses single precision; finite-difference MM Hessian "
                 "may exhibit noticeable frequency noise (~several cm^-1). Use the default "

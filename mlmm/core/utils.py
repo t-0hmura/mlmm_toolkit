@@ -3006,10 +3006,10 @@ def reject_altloc_integer_indices(
     """Reject integer atom-index specifications when altloc conformer removal shifted atom numbering."""
     if not prepared_inputs or not indices:
         return
-    if isinstance(prepared_inputs, PreparedInputStructure):
-        items: Sequence[PreparedInputStructure] = (prepared_inputs,)
+    if isinstance(prepared_inputs, (list, tuple)):
+        items: Sequence[Any] = prepared_inputs
     else:
-        items = prepared_inputs
+        items = (prepared_inputs,)
     for prepared in items:
         if getattr(prepared, "has_altloc_removed", False):
             hint = (

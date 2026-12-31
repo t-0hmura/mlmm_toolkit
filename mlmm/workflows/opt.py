@@ -1755,8 +1755,8 @@ def cli(
             dist_freeze_raw,
             one_based=bool(one_based),
             atom_meta=pdb_atom_meta,
-            forbid_int_indices=prepared_input.has_altloc_removed,
-            altloc_source=prepared_input.display_path,
+            forbid_int_indices=bool(getattr(prepared_input, "has_altloc_removed", False)),
+            altloc_source=getattr(prepared_input, "display_path", ""),
         )
     except click.BadParameter as e:
         click.echo(f"ERROR: {e}", err=True)
