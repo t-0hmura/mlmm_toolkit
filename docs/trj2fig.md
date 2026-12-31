@@ -73,8 +73,8 @@ result.json     # Summary (with --out-json)
 summary.json    # Same content as result.json (with --out-json)
 ```
 
-* **CSV columns**: `frame`, `energy_hartree`, and the plotted value in the `--unit` unit. The third column is named `delta_kcal` or `delta_hartree` with a reference, and `energy_kcal` or `energy_hartree` with `-r none`.
-* **`result.json`** is written in the directory of the first output. It has `n_frames`, `min_energy_hartree`, `max_energy_hartree`, `energy_source` (`trajectory_comment` or `mlip_recomputed`), and `output_files`, the written files in order. `mlip_backend`, `mlip_model`, `mlip_model_label`, `mlip_task`, and `mlip_precision` are filled only when the energies were recomputed, and are null otherwise. See [JSON Output Reference](json-output.md#trj2fig).
+* **CSV columns**: `frame`, `energy_hartree`, and the plotted value in the `--unit` unit (`delta_kcal` or `delta_hartree` with a reference, or `energy_kcal` with `-r none --unit kcal`). With `-r none --unit hartree`, the CSV has two columns (`frame`, `energy_hartree`) to avoid duplicating the Hartree column.
+* **`result.json`** is written in the directory of the first output. It has `n_frames`, `min_energy_hartree`, `max_energy_hartree`, `energy_source` (`trajectory_comment` or `mlip_recomputed`), and `output_files`, the written files in order. `mlip_backend`, `mlip_model`, `mlip_model_label`, `mlip_task`, and `mlip_precision` are filled only when the energies were recomputed, and are null otherwise. If `summary.json` already exists in that directory, it is backed up to `summary.json.bk` with a warning before overwriting. See [JSON Output Reference](json-output.md#trj2fig).
 
 ---
 

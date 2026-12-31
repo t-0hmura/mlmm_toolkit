@@ -101,6 +101,11 @@ Options:
                                   'openmm'. hessian_ff computes the MM Hessian
                                   analytically; openmm uses finite differences.
                                   [default: (hessian_ff)]
+  --openmm-cpu-fp64 / --no-openmm-cpu-fp64
+                                  When using '--mm-backend openmm' on CPU,
+                                  switch to OpenMM's double-precision Reference
+                                  platform instead of the single-precision CPU
+                                  platform.  [default: (no-openmm-cpu-fp64)]
   --cmap / --no-cmap              Preserve CMAP terms in both real and model MM
                                   layers when present in parm7.  [default:
                                   (cmap)]

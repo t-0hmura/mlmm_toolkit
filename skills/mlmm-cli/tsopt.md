@@ -49,9 +49,11 @@ How the run ended decides whether n_imag is reported:
 - `converged`: the console prints `[microiter] Converged!` or
   `[tsopt] Numerical optimization converged.`, then
   `[tsopt] Wrote N final imaginary mode(s).`. The final Hessian is computed.
-- `stalled`: the energy-plateau stop of `--stop-plateau` (off by default)
-  fired, and the console prints `Stalled (energy plateau; not converged)`. The
-  Hessian is still computed, so n_imag is reported for an unconverged geometry.
+- `stalled`: the force-gated energy-plateau stop of `--stop-plateau` (on by
+  default for TS) fired and the terminal Hessian found n_imag ≠ 1 (when
+  n_imag = 1, the plateau stop is accepted as `converged` with
+  `stopped_on_energy_plateau: true`). The Hessian is always computed after a
+  plateau stop, so n_imag is reported.
 - `not_converged`: the optimizer stopped without converging, usually at
   `--max-cycles` (`[microiter] Reached max macro iterations (M).` or
   `[tsopt] Reached max cycles (N/M).`); any other stop writes its cause to

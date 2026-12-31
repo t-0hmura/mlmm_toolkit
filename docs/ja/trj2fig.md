@@ -73,8 +73,8 @@ result.json     # 要約（--out-json 指定時）
 summary.json    # result.json と同じ内容（--out-json 指定時）
 ```
 
-* **CSV の列**: `frame`、`energy_hartree`、図に描いた値（`--unit` の単位）の 3 列です。3 列目の名前は、基準があるときは `delta_kcal` か `delta_hartree`、`-r none` では `energy_kcal` か `energy_hartree` です。
-* **`result.json`** は最初の出力と同じディレクトリに書き出します。`n_frames`、`min_energy_hartree`、`max_energy_hartree`、`energy_source`（`trajectory_comment` か `mlip_recomputed`）と、書き出したファイルを順に並べた `output_files` を持ちます。`mlip_backend`・`mlip_model`・`mlip_model_label`・`mlip_task`・`mlip_precision` はエネルギーを計算し直したときだけ値が入り、それ以外では null です。[JSON 出力の一覧](json-output.md#trj2fig)を参照してください。
+* **CSV の列**: `frame`、`energy_hartree`、図に描いた値（`--unit` の単位。基準があるときは `delta_kcal` か `delta_hartree`、`-r none --unit kcal` では `energy_kcal`）の 3 列です。`-r none --unit hartree` のときは重複を避けるため `frame` と `energy_hartree` の 2 列になります。
+* **`result.json`** は最初の出力と同じディレクトリに書き出します。`n_frames`、`min_energy_hartree`、`max_energy_hartree`、`energy_source`（`trajectory_comment` か `mlip_recomputed`）と、書き出したファイルを順に並べた `output_files` を持ちます。`mlip_backend`・`mlip_model`・`mlip_model_label`・`mlip_task`・`mlip_precision` はエネルギーを計算し直したときだけ値が入り、それ以外では null です。同じディレクトリに既存の `summary.json` がある場合は、`summary.json.bk` に退避し警告を出してから上書きします。[JSON 出力の一覧](json-output.md#trj2fig)を参照してください。
 
 ---
 

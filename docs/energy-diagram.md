@@ -64,7 +64,7 @@ result.json          # execution_status, scientific_status, n_points, and files 
 summary.json         # Same content as result.json (with --out-json)
 ```
 
-`result.json` and `summary.json` are written in the directory of the image. They record the number of points and the image path, not the values or the labels.
+`result.json` and `summary.json` are written in the directory of the image. They record the number of points and the image path, not the values or the labels. If `summary.json` already exists in that directory, it is backed up to `summary.json.bk` with a warning before overwriting.
 
 ---
 

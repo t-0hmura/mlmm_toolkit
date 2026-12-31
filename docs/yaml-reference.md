@@ -166,6 +166,8 @@ calc:
  uma_model: uma-s-1p2p1 # uma-s-1p2p1 | uma-s-1p2p1-ft-d4rev | uma-s-1p2 | uma-m-1p1
  uma_task_name: omol # Task tag recorded in UMA batches (UMA backend only)
  uma_precision: fp32 # tf32 | fp32 | fp64 (UMA backend numerical precision; tf32 = TF32 matmul)
+ uma_inference_settings: null # Optional dict overriding fairchem.core InferenceSettings fields (UMA only)
+ uma_overrides: null # Optional dict passed as overrides to UMA predictor loaders
 
  # --- ORB backend settings ---
  orb_model: orbmol-v2  # ORB model name (ORB backend only): orbmol-v2 | orb_v3_conservative_omol
@@ -217,6 +219,7 @@ calc:
  mm_backend: hessian_ff # MM backend: "hessian_ff" | "openmm"; Hessian method is selected by mm_fd below
  use_cmap: true         # Preserve parm7 CMAP in both REAL and MODEL MM layers
  mm_device: cpu # Device for MM calculation: "cuda" or "cpu" (hessian_ff is CPU-only)
+ openmm_cpu_fp64: false # OpenMM CPU only: use double-precision Reference platform instead of single-precision CPU platform (slower; avoids CPU finite-difference Hessian precision drift)
  mm_cuda_idx: 0 # CUDA device index for MM calculation (OpenMM only)
  mm_threads: 16 # Number of threads for MM calculation
  workers: 1 # Local ML worker processes (supported backends only)

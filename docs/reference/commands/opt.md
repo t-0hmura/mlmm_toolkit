@@ -123,6 +123,11 @@ Options:
                                   'openmm'. hessian_ff computes the MM Hessian
                                   analytically; openmm uses finite differences.
                                   [default: (hessian_ff)]
+  --openmm-cpu-fp64 / --no-openmm-cpu-fp64
+                                  When using '--mm-backend openmm' on CPU,
+                                  switch to OpenMM's double-precision Reference
+                                  platform instead of the single-precision CPU
+                                  platform.  [default: (no-openmm-cpu-fp64)]
   --mm-only / --no-mm-only        Skip the MLIP component entirely and minimize
                                   using only the MM force field on the full
                                   system. Layers (movable/frozen) are still

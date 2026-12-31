@@ -165,6 +165,8 @@ calc:
  uma_model: uma-s-1p2p1 # UMA モデル名: uma-s-1p2p1, uma-s-1p2p1-ft-d4rev, uma-s-1p2, uma-m-1p1
  uma_task_name: omol # UMA バッチに記録されるタスクタグ (backend=uma 時)
  uma_precision: fp32 # tf32 | fp32 | fp64 (UMA バックエンドの数値精度。tf32 は TF32 matmul)
+ uma_inference_settings: null # UMA の fairchem.core InferenceSettings の各フィールドを上書きする辞書
+ uma_overrides: null # UMA 予測器ローダーの overrides へ渡す辞書
 
  # --- ORB バックエンドの設定 ---
  orb_model: orbmol-v2  # ORB モデル名 (backend=orb 時): orbmol-v2, orb_v3_conservative_omol
@@ -216,6 +218,7 @@ calc:
  mm_backend: hessian_ff # MM バックエンド: "hessian_ff" | "openmm"。Hessian の方法は下の mm_fd で選ぶ
  use_cmap: true         # parm7 の CMAP を REAL と MODEL の両 MM 層で保持
  mm_device: cpu # MM デバイス (hessian_ff は CPU のみ、OpenMM は CUDA/CPU 対応)
+ openmm_cpu_fp64: false # OpenMM CPU 専用: 単精度 CPU の代わりに倍精度 Reference プラットフォームを使用（遅いが CPU 有限差分 Hessian の単精度誤差を回避）
  mm_cuda_idx: 0 # MM CUDA インデックス (OpenMM のみ)
  mm_threads: 16 # MM 計算のスレッド数
  workers: 1 # ローカル ML worker process 数（対応 backend のみ）

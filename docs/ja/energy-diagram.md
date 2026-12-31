@@ -64,7 +64,7 @@ result.json          # execution_status、scientific_status、n_points、files�
 summary.json         # result.json と同じ内容（--out-json 指定時）
 ```
 
-`result.json` と `summary.json` は画像と同じディレクトリに書き出します。記録するのは点の数と画像のパスで、値とラベルは含みません。
+`result.json` と `summary.json` は画像と同じディレクトリに書き出します。記録するのは点の数と画像のパスで、値とラベルは含みません。同じディレクトリに既存の `summary.json` がある場合は、`summary.json.bk` に退避し警告を出してから上書きします。
 
 ---
 
