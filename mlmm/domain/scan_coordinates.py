@@ -110,6 +110,60 @@ def signed_periodic_delta_deg(value: float, target: float) -> float:
     return (float(value) - float(target) + 180.0) % 360.0 - 180.0
 
 
+def unwrap_dihedral_plot_values(
+    values: Sequence[float] | np.ndarray,
+    targets: Sequence[float] | np.ndarray | None = None,
+) -> np.ndarray:
+    """Unwrap realized dihedral angles (deg) for continuous plotting/RBF only.
+
+    Realized CSV columns stay in (-180, +180] deg. For plotting and RBF
+    interpolation across the +-180 deg seam (e.g. +170 -> +190 deg), shift each
+    finite realized angle by multiples of 360 deg to the branch closest to its
+    corresponding scan target.
+    """
+    arr = np.asarray(values, dtype=float).copy()
+    if targets is not None:
+        tgt = np.asarray(targets, dtype=float)
+        has_tgt = np.isfinite(arr) & np.isfinite(tgt)
+        for idx in np.flatnonzero(has_tgt):
+            arr[idx] = float(tgt[idx]) + signed_periodic_delta_deg(
+                float(arr[idx]), float(tgt[idx])
+            )
+        no_tgt = np.isfinite(arr) & ~np.isfinite(tgt)
+        if np.any(no_tgt) and np.any(has_tgt):
+            ref = 0.5 * (float(np.min(arr[has_tgt])) + float(np.max(arr[has_tgt])))
+            for idx in np.flatnonzero(no_tgt):
+                arr[idx] = ref + signed_periodic_delta_deg(float(arr[idx]), ref)
+        return arr
+
+    fin = np.isfinite(arr)
+    if np.count_nonzero(fin) >= 2:
+        vals_fin = arr[fin]
+        raw_span = float(np.max(vals_fin) - np.min(vals_fin))
+        shifted = np.where(vals_fin < 0.0, vals_fin + 360.0, vals_fin)
+        shifted_span = float(np.max(shifted) - np.min(shifted))
+        if shifted_span < raw_span - 1.0e-9:
+            arr[fin] = shifted
+    return arr
+
+
+def is_dihedral_axis_series(
+    label_csv: str | None,
+    unit_value: str | None = None,
+    targets: Sequence[float] | np.ndarray | None = None,
+) -> bool:
+    """Detect whether a surface.csv axis represents a dihedral coordinate."""
+    if label_csv and "dihedral" in str(label_csv).lower():
+        return True
+    if unit_value and str(unit_value).strip().lower() in ("deg", "degree", "degrees"):
+        if targets is not None:
+            tgt = np.asarray(targets, dtype=float)
+            fin = tgt[np.isfinite(tgt)]
+            if fin.size and (np.any(fin < 0.0) or np.any(fin > 180.0)):
+                return True
+    return False
+
+
 def coordinate_delta(kind: str, value: float, target: float) -> float:
     if kind == "dihedral":
         return signed_periodic_delta_deg(value, target)

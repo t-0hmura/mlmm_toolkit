@@ -200,6 +200,7 @@ def _potential_identity(calc_cfg: Mapping) -> Dict[str, Any]:
     # Scalar QM/MM composition knobs.
     for key in (
         "mm_backend",
+        "openmm_cpu_fp64",
         "link_atom_method",
         "embedcharge",
         "embedcharge_cutoff",
@@ -229,8 +230,13 @@ def _potential_identity(calc_cfg: Mapping) -> Dict[str, Any]:
                 pass
         potential[key] = _canon(val)
     backend = str(calc_cfg.get("backend") or "").strip().lower()
-    if backend == "uma" and calc_cfg.get("uma_task_name") is not None:
-        potential["uma_task_name"] = str(calc_cfg["uma_task_name"])
+    if backend == "uma":
+        if calc_cfg.get("uma_task_name") is not None:
+            potential["uma_task_name"] = str(calc_cfg["uma_task_name"])
+        for uma_key in ("uma_inference_settings", "uma_overrides"):
+            val = calc_cfg.get(uma_key)
+            if val is not None:
+                potential[uma_key] = _canon(val)
     effective_mm_mode = normalize_mm_hessian_mode(
         calc_cfg.get("mm_hessian_mode"),
         mm_fd=calc_cfg.get("mm_fd"),

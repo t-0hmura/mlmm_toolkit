@@ -1240,6 +1240,49 @@ def _write_gaussian_ff_params(parm, link_specs=None) -> str:
     # Non-bonded master function: Amber arithmetic mixing + standard exclusions and 1-4 scaling.
     # V-type=3 (Amber arithmetic), C-type=1 (Coulomb), cutoffs 0/0 (no explicit cutoffs here),
     # VScale: 1-2=0, 1-3=0, 1-4=0.5 ; CScale: 1-2=0, 1-3=0, 1-4=Amber default (1/1.2 via -1.2).
+    nonstandard_14_count = 0
+    nonstandard_scee: Set[float] = set()
+    nonstandard_scnb: Set[float] = set()
+    for dih in getattr(parm, "dihedrals", []):
+        if getattr(dih, "ignore_end", False) or getattr(dih, "improper", False):
+            continue
+        dtype = getattr(dih, "type", None)
+        if dtype is None:
+            continue
+        scee_raw = getattr(dtype, "scee", None)
+        scnb_raw = getattr(dtype, "scnb", None)
+        bad_scee = False
+        bad_scnb = False
+        if scee_raw is not None:
+            try:
+                scee_val = float(scee_raw)
+                if scee_val > 0.0 and abs(scee_val - 1.2) > 1.0e-4:
+                    bad_scee = True
+                    nonstandard_scee.add(round(scee_val, 4))
+            except (TypeError, ValueError):
+                pass
+        if scnb_raw is not None:
+            try:
+                scnb_val = float(scnb_raw)
+                if scnb_val > 0.0 and abs(scnb_val - 2.0) > 1.0e-4:
+                    bad_scnb = True
+                    nonstandard_scnb.add(round(scnb_val, 4))
+            except (TypeError, ValueError):
+                pass
+        if bad_scee or bad_scnb:
+            nonstandard_14_count += 1
+    if nonstandard_14_count:
+        detail_parts = []
+        if nonstandard_scee:
+            detail_parts.append(f"SCEE={sorted(nonstandard_scee)}")
+        if nonstandard_scnb:
+            detail_parts.append(f"SCNB={sorted(nonstandard_scnb)}")
+        click.echo(
+            f"[oniom-export] WARNING: {nonstandard_14_count} dihedral(s) in parm7 use "
+            f"non-standard 1-4 scaling ({', '.join(detail_parts)}). Gaussian NonBon supports "
+            "only one global 1-4 pair and is emitted with standard Amber defaults "
+            "(1/1.2 electrostatic, 1/2.0 vdW); GLYCAM/custom 1-4 energies will differ from AMBER."
+        )
     lines.append("! Nonbonded master function (Amber defaults)")
     lines.append("NonBon 3 1 0 0 0.0 0.0 0.5 0.0 0.0 -1.2")
 

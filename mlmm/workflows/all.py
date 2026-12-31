@@ -183,6 +183,7 @@ from mlmm.core.utils import (
     format_elapsed,
     has_valid_layer_bfactors,
     prepare_input_structure,
+    reject_altloc_integer_indices,
     PreparedInputStructure,
     load_yaml_dict,
     load_pdb_atom_metadata,
@@ -313,6 +314,7 @@ def _resolve_calculator_template(
     embedcharge_cutoff: Optional[float],
     link_atom_method: Optional[str],
     mm_backend: Optional[str],
+    openmm_cpu_fp64: Optional[bool],
     use_cmap: Optional[bool],
 ) -> _ResolvedCalculatorTemplate:
     """Materialize the effective calculator mapping exactly once.
@@ -347,6 +349,8 @@ def _resolve_calculator_template(
         resolved["link_atom_method"] = str(link_atom_method).lower()
     if mm_backend is not None:
         resolved["mm_backend"] = str(mm_backend).lower()
+    if openmm_cpu_fp64 is not None:
+        resolved["openmm_cpu_fp64"] = bool(openmm_cpu_fp64)
     if use_cmap is not None:
         resolved["use_cmap"] = bool(use_cmap)
 
@@ -1316,6 +1320,9 @@ def _parse_scan_lists_literals(
     scan_lists_raw: Sequence[str],
     atom_meta: Optional[Sequence[Dict[str, Any]]] = None,
     one_based: bool = True,
+    *,
+    forbid_int_indices: bool = False,
+    altloc_source: Optional[Path] = None,
 ) -> List[List[Tuple[Any, ...]]]:
     """Parse ``--scan-lists`` literals without re-basing atom indices.
 
@@ -1342,6 +1349,8 @@ def _parse_scan_lists_literals(
             atom_meta=atom_meta,
             option_name=f"--scan-lists #{idx_stage}",
             return_one_based=one_based,
+            forbid_int_indices=forbid_int_indices,
+            altloc_source=altloc_source,
         )
         if not tuples:
             raise click.BadParameter(
@@ -1400,6 +1409,8 @@ def _validate_all_dry_run_semantics(
             scan_lists_raw,
             atom_meta=atom_meta,
             one_based=bool(scan_one_based),
+            forbid_int_indices=prepared_inputs[0].has_altloc_removed,
+            altloc_source=prepared_inputs[0].display_path,
         )
 
 
@@ -3043,6 +3054,7 @@ def _irc_and_match(seg_idx: int,
                    embedcharge_explicit: bool = False,
                    link_atom_method: Optional[str] = None,
                    mm_backend: Optional[str] = None,
+                   openmm_cpu_fp64: Optional[bool] = None,
                    use_cmap: Optional[bool] = None,
                    irc_step_size: Optional[float] = None,
                    irc_max_cycles: Optional[int] = None,
@@ -3141,6 +3153,7 @@ def _irc_and_match(seg_idx: int,
         embedcharge_explicit=embedcharge_explicit,
         link_atom_method=link_atom_method,
         mm_backend=mm_backend,
+        openmm_cpu_fp64=openmm_cpu_fp64,
         use_cmap=use_cmap,
         args_yaml=args_yaml,
         precision=precision,
@@ -3505,6 +3518,7 @@ def _run_tsopt_on_hei(hei_pdb: Path,
                       embedcharge_explicit: bool = False,
                       link_atom_method: Optional[str] = None,
                       mm_backend: Optional[str] = None,
+                      openmm_cpu_fp64: Optional[bool] = None,
                       use_cmap: Optional[bool] = None,
                       ref_pdb: Optional[Path] = None,
                       start_xyz: Optional[Path] = None,
@@ -3636,6 +3650,7 @@ def _run_tsopt_on_hei(hei_pdb: Path,
             embedcharge_explicit=embedcharge_explicit,
             link_atom_method=link_atom_method,
             mm_backend=mm_backend,
+            openmm_cpu_fp64=openmm_cpu_fp64,
             use_cmap=use_cmap,
             precision=precision,
         )
@@ -3996,6 +4011,7 @@ def _run_freq_for_state(pdb_path: Path,
                         embedcharge_explicit: bool = False,
                         link_atom_method: Optional[str] = None,
                         mm_backend: Optional[str] = None,
+                        openmm_cpu_fp64: Optional[bool] = None,
                         use_cmap: Optional[bool] = None,
                         xyz_path: Optional[Path] = None,
                         scf_checkpoint: Optional[Path] = None,
@@ -4056,6 +4072,7 @@ def _run_freq_for_state(pdb_path: Path,
         embedcharge_explicit=embedcharge_explicit,
         link_atom_method=link_atom_method,
         mm_backend=mm_backend,
+        openmm_cpu_fp64=openmm_cpu_fp64,
         use_cmap=use_cmap,
         args_yaml=args_yaml,
         precision=precision,
@@ -4146,6 +4163,7 @@ def _run_opt_for_state(
     embedcharge_explicit: bool = False,
     link_atom_method: Optional[str] = None,
     mm_backend: Optional[str] = None,
+    openmm_cpu_fp64: Optional[bool] = None,
     use_cmap: Optional[bool] = None,
     thresh: Optional[str] = None,
     print_every: Optional[int] = None,
@@ -4239,6 +4257,7 @@ def _run_opt_for_state(
             embedcharge_explicit=embedcharge_explicit,
             link_atom_method=link_atom_method,
             mm_backend=mm_backend,
+            openmm_cpu_fp64=openmm_cpu_fp64,
             use_cmap=use_cmap,
             precision=precision,
         )
@@ -4482,6 +4501,7 @@ def _run_dft_for_state(pdb_path: Path,
                        embedcharge_explicit: bool = False,
                        link_atom_method: Optional[str] = None,
                        mm_backend: Optional[str] = None,
+                       openmm_cpu_fp64: Optional[bool] = None,
                        use_cmap: Optional[bool] = None,
                        xyz_path: Optional[Path] = None) -> Dict[str, Any]:
     """
@@ -4529,6 +4549,7 @@ def _run_dft_for_state(pdb_path: Path,
         embedcharge_explicit=embedcharge_explicit,
         link_atom_method=link_atom_method,
         mm_backend=mm_backend,
+        openmm_cpu_fp64=openmm_cpu_fp64,
         use_cmap=use_cmap,
         args_yaml=args_yaml,
     )
@@ -5200,6 +5221,13 @@ def _configure_all_help_visibility(command: click.Command) -> None:
     help="MM backend: 'hessian_ff' (the MM engine bundled with mlmm-toolkit; default) or 'openmm'. hessian_ff computes the MM Hessian analytically; openmm uses finite differences.",
 )
 @click.option(
+    "--openmm-cpu-fp64/--no-openmm-cpu-fp64",
+    "openmm_cpu_fp64",
+    default=None,
+    show_default="no-openmm-cpu-fp64",
+    help="When using '--mm-backend openmm' on CPU, switch to OpenMM's double-precision Reference platform instead of the single-precision CPU platform.",
+)
+@click.option(
     "--cmap/--no-cmap",
     "use_cmap",
     default=None,
@@ -5292,6 +5320,7 @@ def cli(
     embedcharge_hessian: Optional[str],
     link_atom_method: Optional[str],
     mm_backend: Optional[str],
+    openmm_cpu_fp64: Optional[bool],
     use_cmap: Optional[bool],
     tsopt_max_cycles: Optional[int],
     flatten: bool,
@@ -5537,6 +5566,7 @@ def cli(
         embedcharge_cutoff=embedcharge_cutoff,
         link_atom_method=link_atom_method,
         mm_backend=mm_backend,
+        openmm_cpu_fp64=openmm_cpu_fp64,
         use_cmap=use_cmap,
     )
     _resolved_dft_values = resolved_calc_template.materialize()
@@ -5692,6 +5722,11 @@ def cli(
         session.resources.own_cleanup(_prepared_model_pdb)
         model_pdb_override = _prepared_model_pdb.source_path
 
+    reject_altloc_integer_indices(
+        _prepared_all_inputs,
+        effective_freeze_atoms,
+        option_name="--freeze-atoms / geom.freeze_atoms",
+    )
     _validate_all_freeze_atom_bounds(
         effective_freeze_atoms,
         _prepared_all_inputs,
@@ -7047,6 +7082,7 @@ def cli(
             "embedcharge_cutoff": embedcharge_cutoff,
             "link_atom_method": _resolved_calc_values.get("link_atom_method"),
             "mm_backend": _resolved_calc_values.get("mm_backend"),
+            "openmm_cpu_fp64": _resolved_calc_values.get("openmm_cpu_fp64"),
             "use_cmap": _resolved_calc_values.get("use_cmap"),
         }
     )
@@ -7276,6 +7312,7 @@ def cli(
             embedcharge_explicit=embedcharge_explicit,
             link_atom_method=link_atom_method,
             mm_backend=mm_backend,
+            openmm_cpu_fp64=openmm_cpu_fp64,
             use_cmap=use_cmap,
             ref_pdb=ref_pdb,
             start_xyz=ts_start_xyz,
@@ -7376,6 +7413,7 @@ def cli(
                                  embedcharge_explicit=embedcharge_explicit,
                                  link_atom_method=link_atom_method,
                                  mm_backend=mm_backend,
+                                 openmm_cpu_fp64=openmm_cpu_fp64,
                                  use_cmap=use_cmap,
                                  irc_step_size=irc_step_size,
                                  irc_max_cycles=irc_max_cycles,
@@ -7422,6 +7460,16 @@ def cli(
                     )
                 ),
             }
+            if (
+                flipped
+                and plot_enabled()
+                and irc_trj_path
+                and Path(irc_trj_path).is_file()
+                and irc_plot_path
+            ):
+                _merge_irc_trajectories_to_single_plot(
+                    [(Path(irc_trj_path), True)], Path(irc_plot_path)
+                )
         else:
             # _irc_and_match already oriented left/right to the MEP endpoints;
             # ``reverse_irc`` records that the IRC direction was swapped.
@@ -7501,6 +7549,7 @@ def cli(
                     embedcharge_explicit=embedcharge_explicit,
                     link_atom_method=link_atom_method,
                     mm_backend=mm_backend,
+                    openmm_cpu_fp64=openmm_cpu_fp64,
                     use_cmap=use_cmap,
                     thresh=post_thresh_forward,
                     print_every=print_every_override,
@@ -7735,7 +7784,7 @@ def cli(
                 backend=backend,
                 embedcharge=embedcharge, embedcharge_cutoff=embedcharge_cutoff,
                 embedcharge_explicit=embedcharge_explicit,
-                link_atom_method=link_atom_method, mm_backend=mm_backend, use_cmap=use_cmap, xyz_path=xT,
+                link_atom_method=link_atom_method, mm_backend=mm_backend, openmm_cpu_fp64=openmm_cpu_fp64, use_cmap=use_cmap, xyz_path=xT,
                 scf_checkpoint=scf_checkpoints.get("TS"),
                 topology_pdb=getattr(gT, "_tsopt_topology_pdb", None),
             )
@@ -7747,7 +7796,7 @@ def cli(
                 backend=backend,
                 embedcharge=embedcharge, embedcharge_cutoff=embedcharge_cutoff,
                 embedcharge_explicit=embedcharge_explicit,
-                link_atom_method=link_atom_method, mm_backend=mm_backend, use_cmap=use_cmap, xyz_path=x_react,
+                link_atom_method=link_atom_method, mm_backend=mm_backend, openmm_cpu_fp64=openmm_cpu_fp64, use_cmap=use_cmap, xyz_path=x_react,
                 scf_checkpoint=scf_checkpoints.get("R"),
                 topology_pdb=getattr(gT, "_tsopt_topology_pdb", None),  # one set of layers for G of R, TS and P
             )
@@ -7758,7 +7807,7 @@ def cli(
                 backend=backend,
                 embedcharge=embedcharge, embedcharge_cutoff=embedcharge_cutoff,
                 embedcharge_explicit=embedcharge_explicit,
-                link_atom_method=link_atom_method, mm_backend=mm_backend, use_cmap=use_cmap, xyz_path=x_prod,
+                link_atom_method=link_atom_method, mm_backend=mm_backend, openmm_cpu_fp64=openmm_cpu_fp64, use_cmap=use_cmap, xyz_path=x_prod,
                 scf_checkpoint=scf_checkpoints.get("P"),
                 topology_pdb=getattr(gT, "_tsopt_topology_pdb", None),
             )
@@ -7861,21 +7910,21 @@ def cli(
                 dft_root / "R", args_yaml, func_basis=dft_func_basis_use, overrides=dft_overrides,
                 embedcharge=embedcharge, embedcharge_cutoff=embedcharge_cutoff,
                 embedcharge_explicit=embedcharge_explicit,
-                link_atom_method=link_atom_method, mm_backend=mm_backend, use_cmap=use_cmap, xyz_path=x_react,
+                link_atom_method=link_atom_method, mm_backend=mm_backend, openmm_cpu_fp64=openmm_cpu_fp64, use_cmap=use_cmap, xyz_path=x_react,
             )
             dT = _run_dft_for_state(
                 pT, q_int, spin, real_parm7_path, ml_region_pdb, detect_layer,
                 dft_root / "TS", args_yaml, func_basis=dft_func_basis_use, overrides=dft_overrides,
                 embedcharge=embedcharge, embedcharge_cutoff=embedcharge_cutoff,
                 embedcharge_explicit=embedcharge_explicit,
-                link_atom_method=link_atom_method, mm_backend=mm_backend, use_cmap=use_cmap, xyz_path=xT,
+                link_atom_method=link_atom_method, mm_backend=mm_backend, openmm_cpu_fp64=openmm_cpu_fp64, use_cmap=use_cmap, xyz_path=xT,
             )
             dP = _run_dft_for_state(
                 p_prod, q_int, spin, real_parm7_path, ml_region_pdb, detect_layer,
                 dft_root / "P", args_yaml, func_basis=dft_func_basis_use, overrides=dft_overrides,
                 embedcharge=embedcharge, embedcharge_cutoff=embedcharge_cutoff,
                 embedcharge_explicit=embedcharge_explicit,
-                link_atom_method=link_atom_method, mm_backend=mm_backend, use_cmap=use_cmap, xyz_path=x_prod,
+                link_atom_method=link_atom_method, mm_backend=mm_backend, openmm_cpu_fp64=openmm_cpu_fp64, use_cmap=use_cmap, xyz_path=x_prod,
             )
             # _dft_energy_ha returns None for a failed DFT child or a non-finite
             # energy, so a failed payload never enters a diagram.
@@ -8744,7 +8793,11 @@ def cli(
         # Honour --scan-one-based CLI toggle (None defaults to 1-based for backward compat).
         scan_one_based_use = True if scan_one_based is None else bool(scan_one_based)
         converted_scan_stages = _parse_scan_lists_literals(
-            scan_lists_raw, atom_meta=full_atom_meta, one_based=scan_one_based_use,
+            scan_lists_raw,
+            atom_meta=full_atom_meta,
+            one_based=scan_one_based_use,
+            forbid_int_indices=_prepared_all_inputs[0].has_altloc_removed,
+            altloc_source=_prepared_all_inputs[0].display_path,
         )
         scan_stage_literals: List[str] = []
         for stage in converted_scan_stages:
@@ -8800,6 +8853,7 @@ def cli(
             embedcharge_explicit=embedcharge_explicit,
             link_atom_method=link_atom_method,
             mm_backend=mm_backend,
+            openmm_cpu_fp64=openmm_cpu_fp64,
             use_cmap=use_cmap,
         )
 
@@ -9029,6 +9083,7 @@ def cli(
             embedcharge_explicit=embedcharge_explicit,
             link_atom_method=link_atom_method,
             mm_backend=mm_backend,
+            openmm_cpu_fp64=openmm_cpu_fp64,
             use_cmap=use_cmap,
         )
 
@@ -9121,6 +9176,7 @@ def cli(
                 embedcharge_explicit=embedcharge_explicit,
                 link_atom_method=link_atom_method,
                 mm_backend=mm_backend,
+                openmm_cpu_fp64=openmm_cpu_fp64,
                 use_cmap=use_cmap,
                 args_yaml=args_yaml,
             )

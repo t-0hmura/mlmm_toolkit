@@ -183,8 +183,64 @@ UMA_PRECISIONS = ("tf32", "fp32", "fp64")
 _TF32_HINT = r"TensorFloat32 tensor cores for float32 matrix multiplication available but not enabled"
 
 
+_UMA_SET_FIELDS = frozenset({
+    "predict_untrained_forces",
+    "predict_untrained_stress",
+    "predict_untrained_hessian",
+})
+
+
+def _normalize_uma_inference_settings_overrides(
+    overrides: Optional[Dict[str, Any]],
+) -> Dict[str, Any]:
+    """Validate and normalize user YAML overrides for FAIR-Chem InferenceSettings."""
+    if overrides is None:
+        return {}
+    if not isinstance(overrides, dict):
+        raise ValueError(
+            "calc.uma_inference_settings must be a mapping of FAIR-Chem "
+            f"InferenceSettings fields, got {type(overrides).__name__}."
+        )
+    fields = getattr(_UMAInferenceSettings, "__dataclass_fields__", None)
+    if fields:
+        unknown = sorted(set(overrides) - set(fields))
+        if unknown:
+            valid = ", ".join(sorted(fields))
+            raise ValueError(
+                f"Unknown FAIR-Chem InferenceSettings field(s) in "
+                f"calc.uma_inference_settings: {', '.join(unknown)}. "
+                f"Valid fields: {valid}."
+            )
+    normalized: Dict[str, Any] = {}
+    for key, value in overrides.items():
+        if key in _UMA_SET_FIELDS and isinstance(value, (list, tuple, set, frozenset)):
+            normalized[key] = set(value)
+        else:
+            normalized[key] = value
+    return normalized
+
+
+def _normalize_uma_predictor_overrides(
+    overrides: Optional[Dict[str, Any]],
+) -> Optional[Dict[str, Any]]:
+    """Validate optional FAIR-Chem predictor config overrides (Hydra dict)."""
+    if overrides is None:
+        return None
+    if not isinstance(overrides, dict):
+        raise ValueError(
+            "calc.uma_overrides must be a mapping of FAIR-Chem predictor overrides, "
+            f"got {type(overrides).__name__}."
+        )
+    return dict(overrides)
+
+
 def _uma_inference_settings(
-    precision: str, *, analytical_hessian: bool, parallel: bool, compile_model: bool = False
+    precision: str,
+    *,
+    analytical_hessian: bool,
+    parallel: bool,
+    compile_model: bool = False,
+    uma_inference_settings: Optional[Dict[str, Any]] = None,
 ):
     """Explicit FAIR-Chem InferenceSettings for a UMA precision token.
 
@@ -201,15 +257,19 @@ def _uma_inference_settings(
 
     ML/MM analytical Hessians need a double backward that the compiled model
     does not support, so that route keeps FAIR-Chem's other defaults and is
-    never compiled.
+    never compiled. Any key in ``uma_inference_settings`` overrides the
+    corresponding FAIR-Chem ``InferenceSettings`` field.
     """
+    user_overrides = _normalize_uma_inference_settings_overrides(uma_inference_settings)
     tf32 = precision == "tf32"
     if analytical_hessian:
-        return _UMAInferenceSettings(
+        kwargs: Dict[str, Any] = dict(
             tf32=tf32,
             compile=False,
             base_precision_dtype="float64" if precision == "fp64" else "float32",
         )
+        kwargs.update(user_overrides)
+        return _UMAInferenceSettings(**kwargs)
     kwargs = dict(
         tf32=tf32,
         activation_checkpointing=False,
@@ -222,6 +282,7 @@ def _uma_inference_settings(
         kwargs["base_precision_dtype"] = "float64"
     if tf32 and not parallel and "nitro" in getattr(_UMAInferenceSettings, "__dataclass_fields__", {}):
         kwargs.update(nitro=True, compile=False)
+    kwargs.update(user_overrides)
     return _UMAInferenceSettings(**kwargs)
 
 
@@ -302,13 +363,16 @@ def _local_uma_checkpoint(model: str) -> Optional[_LocalUMACheckpoint]:
     return _LocalUMACheckpoint(str(checkpoint), **references)
 
 
-def _uma_serial_predictor(model: str, *, device: str, settings: Any) -> Any:
+def _uma_serial_predictor(
+    model: str, *, device: str, settings: Any, overrides: Optional[Dict[str, Any]] = None
+) -> Any:
     """The in-process UMA predictor (workers=1), from MLMM_MODEL_DIR when the
     checkpoint is there and from FAIR-Chem's download otherwise."""
+    extra = {"overrides": overrides} if overrides is not None else {}
     local = _local_uma_checkpoint(model)
     if local is None:
         return pretrained_mlip.get_predict_unit(
-            model, device=device, inference_settings=settings
+            model, device=device, inference_settings=settings, **extra
         )
     if load_predict_unit is None:
         raise ImportError(
@@ -324,14 +388,22 @@ def _uma_serial_predictor(model: str, *, device: str, settings: Any) -> Any:
         device=device,
         atom_refs=local.atom_refs,
         form_elem_refs=None if form_elem_refs is None else form_elem_refs["refs"],
+        **extra,
     )
 
 
 def _uma_parallel_predictor(
-    model: str, *, device: str, settings: Any, workers: int, workers_per_node: int
+    model: str,
+    *,
+    device: str,
+    settings: Any,
+    workers: int,
+    workers_per_node: int,
+    overrides: Optional[Dict[str, Any]] = None,
 ) -> Any:
     """The Ray-backed UMA predictor (workers > 1), from MLMM_MODEL_DIR when the
     checkpoint is there and from FAIR-Chem's download otherwise."""
+    extra = {"overrides": overrides} if overrides is not None else {}
     local = _local_uma_checkpoint(model)
     if local is None:
         path = pretrained_mlip.pretrained_checkpoint_path_from_name(model)
@@ -347,6 +419,7 @@ def _uma_parallel_predictor(
         form_elem_refs=form_elem_refs,
         num_workers=workers,
         num_workers_per_node=workers_per_node,
+        **extra,
     )
 
 
@@ -360,18 +433,21 @@ def _uma_reference_energies(model: str, reference_type: str):
     return pretrained_mlip.get_reference_energies(model, reference_type=reference_type)
 
 
-def _verify_uma_precision(predictor: Any, precision: str) -> None:
+def _verify_uma_precision(
+    predictor: Any, precision: str, *, expected_tf32: Optional[bool] = None
+) -> None:
     """Fail if the loaded predictor does not run the requested matmul mode."""
     settings = getattr(predictor, "inference_settings", None)
     if settings is None:
         return
     loaded = bool(getattr(settings, "tf32", False))
-    if loaded != (precision == "tf32"):
+    target_tf32 = (precision == "tf32") if expected_tf32 is None else bool(expected_tf32)
+    if loaded != target_tf32:
         raise RuntimeError(
             f"UMA was loaded with tf32={loaded}, but --precision {precision} was "
             "requested; the run would not have the requested precision."
         )
-    if precision == "fp32":
+    if precision == "fp32" and not target_tf32:
         warnings.filterwarnings("ignore", message=_TF32_HINT, category=UserWarning)
 
 
@@ -860,6 +936,8 @@ class _UMABackend(_MLBackend):
         workers_per_node: int = 1,
         analytical_hessian: bool = False,
         compile_model: bool = False,
+        uma_inference_settings: Optional[Dict[str, Any]] = None,
+        uma_overrides: Optional[Dict[str, Any]] = None,
     ):
         if not _load_fairchem():
             raise ImportError(
@@ -889,11 +967,13 @@ class _UMABackend(_MLBackend):
         self.workers_per_node = max(int(workers_per_node or 1), 1)
         self.parallel_predict = self.workers > 1
 
+        predictor_overrides = _normalize_uma_predictor_overrides(uma_overrides)
         uma_settings = _uma_inference_settings(
             self.precision,
             analytical_hessian=analytical_hessian,
             parallel=self.parallel_predict,
             compile_model=compile_model,
+            uma_inference_settings=uma_inference_settings,
         )
         if self.parallel_predict:
             # ParallelMLIPPredictUnit spreads inference over `workers` processes but
@@ -911,6 +991,7 @@ class _UMABackend(_MLBackend):
                 settings=uma_settings,
                 workers=self.workers,
                 workers_per_node=self.workers_per_node,
+                overrides=predictor_overrides,
             )
         else:
             # Serial in-process predictor used when workers=1.
@@ -921,9 +1002,16 @@ class _UMABackend(_MLBackend):
             )
             with device_context:
                 self.predictor = _uma_serial_predictor(
-                    uma_model, device=device_str, settings=uma_settings
+                    uma_model,
+                    device=device_str,
+                    settings=uma_settings,
+                    overrides=predictor_overrides,
                 )
-        _verify_uma_precision(self.predictor, self.precision)
+        _verify_uma_precision(
+            self.predictor,
+            self.precision,
+            expected_tf32=bool(getattr(uma_settings, "tf32", self.precision == "tf32")),
+        )
 
         self.uma_task_name = uma_task_name
         self.model_charge = model_charge
@@ -1944,6 +2032,8 @@ def _create_ml_backend(
     uma_model: str = DEFAULT_UMA_MODEL,
     uma_task_name: str = "omol",
     uma_precision: str = "fp32",
+    uma_inference_settings: Optional[Dict[str, Any]] = None,
+    uma_overrides: Optional[Dict[str, Any]] = None,
     workers: int = 1,
     workers_per_node: int = 1,
     orb_model: str = DEFAULT_ORB_MODEL,
@@ -2014,6 +2104,8 @@ def _create_ml_backend(
                 workers_per_node=workers_per_node,
                 analytical_hessian=analytical_hessian,
                 compile_model=compiled,
+                uma_inference_settings=uma_inference_settings,
+                uma_overrides=uma_overrides,
             )
     elif backend == "orb":
         with _announce_model_load(backend, orb_model):
@@ -2232,6 +2324,78 @@ def apply_cmap_policy(top, use_cmap: bool) -> None:
         top.cmaps[:] = []
 
 
+def _warn_noncontiguous_ml_exclusions(real_top, selection) -> Tuple[int, int]:
+    """Warn when a non-contiguous ML selection drops MM-bridged 1-3 exclusions or 1-4 pairs."""
+    sel_set = {int(i) for i in selection}
+    if len(sel_set) <= 1:
+        return 0, 0
+    real_adj: Dict[int, set] = {}
+    sel_adj: Dict[int, set] = {}
+    for bond in getattr(real_top, "bonds", ()):
+        a = int(bond.atom1.idx)
+        b = int(bond.atom2.idx)
+        real_adj.setdefault(a, set()).add(b)
+        real_adj.setdefault(b, set()).add(a)
+        if a in sel_set and b in sel_set:
+            sel_adj.setdefault(a, set()).add(b)
+            sel_adj.setdefault(b, set()).add(a)
+
+    missing_13: List[Tuple[int, int]] = []
+    missing_14: List[Tuple[int, int]] = []
+    for u in sorted(sel_set):
+        r1 = real_adj.get(u, set())
+        r2: set = set()
+        for n1 in r1:
+            r2.update(real_adj.get(n1, ()))
+        r2.discard(u)
+        r2 -= r1
+        r3: set = set()
+        for n2 in r2:
+            r3.update(real_adj.get(n2, ()))
+        r3.discard(u)
+        r3 -= r1
+        r3 -= r2
+
+        cand_13 = [v for v in (r2 & sel_set) if v > u]
+        cand_14 = [v for v in (r3 & sel_set) if v > u]
+        if not cand_13 and not cand_14:
+            continue
+
+        s1 = sel_adj.get(u, set())
+        s2: set = set()
+        for n1 in s1:
+            s2.update(sel_adj.get(n1, ()))
+        s2.discard(u)
+        s2 -= s1
+        s3: set = set()
+        for n2 in s2:
+            s3.update(sel_adj.get(n2, ()))
+        s3.discard(u)
+        s3 -= s1
+        s3 -= s2
+
+        for v in cand_13:
+            if v not in s1 and v not in s2:
+                missing_13.append((u, v))
+        for v in cand_14:
+            if v not in s1 and v not in s2 and v not in s3:
+                missing_14.append((u, v))
+
+    if missing_13 or missing_14:
+        sample = ", ".join(
+            f"({i + 1},{j + 1})" for i, j in (missing_13 + missing_14)[:5]
+        )
+        msg = (
+            f"Non-contiguous ML region drops {len(missing_13)} 1-3 exclusion(s) and "
+            f"{len(missing_14)} 1-4 scaling pair(s) bridged by MM atoms in MODEL-low "
+            f"(1-based atom pairs e.g. {sample}); subtractive ONIOM MM cancellation "
+            "will be incomplete. Include the bridging MM atom(s) in the ML region to avoid this error."
+        )
+        logger.warning(msg)
+        warnings.warn(msg, UserWarning, stacklevel=2)
+    return len(missing_13), len(missing_14)
+
+
 def write_model_parm7(
     real_top,
     selection,
@@ -2257,6 +2421,7 @@ def write_model_parm7(
         shutil.copyfile(str(real_rst7), str(model_rst7))
         return
 
+    _warn_noncontiguous_ml_exclusions(real_top, selection)
     model = real_top[selection]
     model.box = None
     apply_cmap_policy(model, use_cmap)
@@ -2652,6 +2817,7 @@ class OpenMMCalculator(Calculator):
         cuda_idx: int = 0,
         threads: int = 16,
         embedcharge: bool = False,
+        cpu_fp64: bool = False,
         **kwargs,
     ):
         super().__init__(**kwargs)
@@ -2672,6 +2838,7 @@ class OpenMMCalculator(Calculator):
 
         # Expose the resolved device for MLMMCore.compute's ML/MM parallel gate.
         self.device = device
+        self.cpu_fp64 = bool(cpu_fp64)
 
         # Platform selection
         if device == "cuda":
@@ -2682,6 +2849,9 @@ class OpenMMCalculator(Calculator):
                 "DeterministicForces": "true",
                 "CudaUseBlockingSync": "true",
             }
+        elif self.cpu_fp64:
+            platform = Platform.getPlatformByName("Reference")
+            properties = {}
         else:
             platform = Platform.getPlatformByName("CPU")
             properties = {"Threads": str(threads)}
@@ -2776,6 +2946,17 @@ class OpenMMCalculator(Calculator):
             Active atom indices (only if return_partial_hessian=True).
         """
         from mlmm.io.hessian_calc import hessian_calc
+
+        if self.device != "cuda" and not self.cpu_fp64:
+            msg = (
+                "OpenMM CPU platform uses single precision; finite-difference MM Hessian "
+                "may exhibit noticeable frequency noise (~several cm^-1). Use the default "
+                "analytical '--mm-backend hessian_ff', OpenMM on CUDA (double precision), "
+                "or pass '--openmm-cpu-fp64' / YAML 'calc.openmm_cpu_fp64: true' to switch "
+                "to OpenMM's double-precision Reference platform."
+            )
+            logger.warning(msg)
+            warnings.warn(msg, UserWarning, stacklevel=2)
 
         if self._vsite_idx:
             fixed = _fixed_indices_from_constraints(atoms) | set(self._vsite_idx)
@@ -2942,6 +3123,8 @@ class MLMMCore:
         uma_model: str = DEFAULT_UMA_MODEL,
         uma_task_name: str = "omol",
         uma_precision: str = "fp32",
+        uma_inference_settings: Optional[Dict[str, Any]] = None,
+        uma_overrides: Optional[Dict[str, Any]] = None,
         workers: int = 1,
         workers_per_node: int = 1,
         orb_model: str = DEFAULT_ORB_MODEL,
@@ -2966,6 +3149,7 @@ class MLMMCore:
         ml_device: str = "auto",
         ml_cuda_idx: int = 0,
         mm_backend: str = "hessian_ff",
+        openmm_cpu_fp64: bool = False,
         mm_device: str = "cpu",
         mm_cuda_idx: int = 0,
         mm_threads: int = 16,
@@ -3234,11 +3418,13 @@ class MLMMCore:
             self._charge_check_done = False
 
         self.mm_backend = str(mm_backend).strip().lower()
+        self.openmm_cpu_fp64 = bool(openmm_cpu_fp64)
         self._virtual_site_indices = ()
         if self.mm_backend == "openmm":
             self.calc_real_low = OpenMMCalculator(
                 parm7=self.real_parm7, rst7=self.real_rst7, device=mm_device,
                 cuda_idx=mm_cuda_idx, threads=mm_threads, embedcharge=embedcharge,
+                cpu_fp64=self.openmm_cpu_fp64,
             )
             self._virtual_site_indices = tuple(self.calc_real_low._vsite_idx)
         self._update_active_dof_mappings()
@@ -3255,6 +3441,8 @@ class MLMMCore:
                 uma_model=uma_model,
                 uma_task_name=uma_task_name,
                 uma_precision=uma_precision,
+                uma_inference_settings=uma_inference_settings,
+                uma_overrides=uma_overrides,
                 workers=workers,
                 workers_per_node=workers_per_node,
                 orb_model=orb_model,
@@ -3337,7 +3525,8 @@ class MLMMCore:
         if self.mm_backend == "openmm":
             self.calc_model_low = OpenMMCalculator(
                 parm7=self.model_parm7, rst7=self.model_rst7,
-                device=mm_device, cuda_idx=mm_cuda_idx, threads=mm_threads
+                device=mm_device, cuda_idx=mm_cuda_idx, threads=mm_threads,
+                cpu_fp64=self.openmm_cpu_fp64,
             )
         elif self.mm_backend == "hessian_ff":
             self.calc_real_low = hessianffCalculator(
@@ -5058,6 +5247,8 @@ class mlmm(PySiCalc):
         uma_model: str = DEFAULT_UMA_MODEL,
         uma_task_name: str = "omol",
         uma_precision: str = "fp32",
+        uma_inference_settings: Optional[Dict[str, Any]] = None,
+        uma_overrides: Optional[Dict[str, Any]] = None,
         workers: int = 1,
         workers_per_node: int = 1,
         orb_model: str = DEFAULT_ORB_MODEL,
@@ -5085,6 +5276,7 @@ class mlmm(PySiCalc):
         mm_cuda_idx: int = 0,
         mm_threads: int = 16,
         mm_backend: str = "hessian_ff",
+        openmm_cpu_fp64: bool = False,
         freeze_atoms: List[int] | None = None,
         return_partial_hessian: bool = True,
         print_timing: bool = True,
@@ -5130,6 +5322,8 @@ class mlmm(PySiCalc):
             uma_model=uma_model,
             uma_task_name=uma_task_name,
             uma_precision=uma_precision,
+            uma_inference_settings=uma_inference_settings,
+            uma_overrides=uma_overrides,
             workers=workers,
             workers_per_node=workers_per_node,
             orb_model=orb_model,
@@ -5153,6 +5347,7 @@ class mlmm(PySiCalc):
             mm_cuda_idx=mm_cuda_idx,
             mm_threads=mm_threads,
             mm_backend=mm_backend,
+            openmm_cpu_fp64=openmm_cpu_fp64,
             freeze_atoms=self._freeze_atoms,
             hessian_calc_mode=hessian_calc_mode,
             return_partial_hessian=return_partial_hessian,

@@ -71,6 +71,7 @@ from mlmm.core.utils import (
     merge_freeze_atom_indices,
     apply_ref_pdb_override,
     prepare_input_structure,
+    reject_altloc_integer_indices,
     PreparedInputStructure,
     validate_endpoint_atom_identities,
     parse_indices_string,
@@ -1206,6 +1207,13 @@ def _run_dmf_mep(
     help="MM backend: 'hessian_ff' (bundled with mlmm-toolkit) or 'openmm'. hessian_ff computes the MM Hessian analytically; openmm uses finite differences.",
 )
 @click.option(
+    "--openmm-cpu-fp64/--no-openmm-cpu-fp64",
+    "openmm_cpu_fp64",
+    default=None,
+    show_default="no-openmm-cpu-fp64",
+    help="When using '--mm-backend openmm' on CPU, switch to OpenMM's double-precision Reference platform instead of the single-precision CPU platform.",
+)
+@click.option(
     "--cmap/--no-cmap",
     "use_cmap",
     default=None,
@@ -1278,6 +1286,7 @@ def cli(
     embedcharge_hessian: Optional[str],
     link_atom_method: Optional[str],
     mm_backend: Optional[str],
+    openmm_cpu_fp64: Optional[bool],
     use_cmap: Optional[bool],
     out_json: bool,
     precision: Optional[str],
@@ -1391,6 +1400,8 @@ def cli(
             calc_cfg["link_atom_method"] = str(link_atom_method).lower()
         if mm_backend is not None:
             calc_cfg["mm_backend"] = str(mm_backend).lower()
+        if openmm_cpu_fp64 is not None:
+            calc_cfg["openmm_cpu_fp64"] = bool(openmm_cpu_fp64)
         if use_cmap is not None:
             calc_cfg["use_cmap"] = use_cmap
 
@@ -1502,11 +1513,25 @@ def cli(
         if model_indices_str:
             try:
                 model_indices = parse_indices_string(model_indices_str, one_based=model_indices_one_based)
+                reject_altloc_integer_indices(
+                    prepared_inputs,
+                    model_indices,
+                    option_name="--model-indices / calc.model_indices",
+                )
             except click.BadParameter as e:
                 click.echo(f"ERROR: {e}", err=True)
                 sys.exit(2)
         if cli_freeze:
             merge_freeze_atom_indices(geom_cfg, cli_freeze)
+        try:
+            reject_altloc_integer_indices(
+                prepared_inputs,
+                geom_cfg.get("freeze_atoms"),
+                option_name="--freeze-atoms / geom.freeze_atoms",
+            )
+        except click.BadParameter as e:
+            click.echo(f"ERROR: {e}", err=True)
+            sys.exit(2)
 
         freeze_atoms_final = list(geom_cfg.get("freeze_atoms") or [])
         calc_cfg["freeze_atoms"] = freeze_atoms_final

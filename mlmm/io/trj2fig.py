@@ -324,9 +324,14 @@ def write_csv(
     out.parent.mkdir(parents=True, exist_ok=True)
     with out.open("w", newline="", encoding="utf-8") as fh:
         w = csv.writer(fh)
-        w.writerow(["frame", "energy_hartree", colname])
-        for i, (eh, y) in enumerate(zip(energies_hartree, series)):
-            w.writerow([i, f"{eh:.8f}", f"{y:.6f}"])
+        if colname == "energy_hartree":
+            w.writerow(["frame", "energy_hartree"])
+            for i, eh in enumerate(energies_hartree):
+                w.writerow([i, f"{eh:.8f}"])
+        else:
+            w.writerow(["frame", "energy_hartree", colname])
+            for i, (eh, y) in enumerate(zip(energies_hartree, series)):
+                w.writerow([i, f"{eh:.8f}", f"{y:.6f}"])
     emit(f"[trj2fig] Saved CSV -> {out}", detail=True)
 
 
@@ -565,7 +570,12 @@ def cli(
             "output_files": [str(path) for path in written_paths],
             "files": {path.name: str(path) for path in written_paths},
         }
-        write_result_json(out_dir, result_data, command="trj2fig")
+        write_result_json(
+            out_dir,
+            result_data,
+            command="trj2fig",
+            backup_existing_summary=True,
+        )
     from mlmm.core.utils import format_elapsed
 
     emit(

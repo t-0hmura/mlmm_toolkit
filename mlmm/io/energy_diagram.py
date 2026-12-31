@@ -318,7 +318,12 @@ def cli(
             "n_points": len(energies),
             "files": {out_img.name: str(out_img)},
         }
-        write_result_json(out_img.parent, result_data, command="energy-diagram")
+        write_result_json(
+            out_img.parent,
+            result_data,
+            command="energy-diagram",
+            backup_existing_summary=True,
+        )
     from mlmm.core.output import emit
     from mlmm.core.utils import format_elapsed
 

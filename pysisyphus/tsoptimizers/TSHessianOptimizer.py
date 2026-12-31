@@ -854,11 +854,201 @@ class TSHessianOptimizer(HessianOptimizer):
                 self._recovery_mode_from_mw, projection_info=projection_info,
                 internal_jacobian=jacobian, hessian_size=hessian_size,
             ),
+            allow_batch=True,
+            batch_projection_info=projection_info,
+            batch_internal_jacobian=jacobian,
+            batch_hessian_size=hessian_size,
         )
         if self._last_exact_target_mode_is_negative is True and physical_mode is not None:
             self._remember_exact_physical_mode(physical_mode)
 
-    def _match_exact_physical_mode(self, freqs_cm, modes, neg_mask, eigenspace, mode_from_mw):
+    def _max_nonnegative_mw_overlap(
+        self,
+        modes,
+        pos_indices,
+        reference,
+        *,
+        projection_info=None,
+        internal_jacobian=None,
+        hessian_size=None,
+    ):
+        """Vectorized equivalent of max_i |metric_overlap(mode_from_mw(i), reference)|.
+
+        Returns ``None`` if the inputs cannot be handled in batch so the caller
+        can fall back to the per-mode helper.
+        """
+        if modes is None or len(pos_indices) == 0:
+            return 0.0
+        is_torch = isinstance(modes, torch.Tensor)
+        if is_torch:
+            if modes.ndim != 2:
+                return None
+            n_phva_dof = int(modes.shape[1])
+        else:
+            modes_arr = np.asarray(modes, dtype=float)
+            if modes_arr.ndim != 2:
+                return None
+            n_phva_dof = int(modes_arr.shape[1])
+
+        geometry = getattr(self, "geometry", None)
+        atomic_numbers = getattr(geometry, "atomic_numbers", None) if geometry is not None else None
+        if atomic_numbers is None or len(atomic_numbers) == 0:
+            return None
+
+        from pysisyphus.constants import AMU2AU
+        from pysisyphus.normal_modes import _safe_masses_amu
+
+        n_atoms = len(atomic_numbers)
+        full_size = 3 * n_atoms
+        if projection_info is None:
+            projection_info = getattr(self, "_last_rigid_projection_info", None) or {}
+        active_atoms = projection_info.get("active_atoms")
+        if n_phva_dof == full_size:
+            phva_dofs = np.arange(full_size, dtype=int)
+        elif active_atoms is not None and n_phva_dof == 3 * len(active_atoms):
+            act = np.asarray(active_atoms, dtype=int).reshape(-1)
+            if act.size and (int(act.min()) < 0 or int(act.max()) >= n_atoms):
+                return None
+            phva_dofs = (act[:, None] * 3 + np.arange(3, dtype=int)[None, :]).reshape(-1)
+        else:
+            return None
+
+        expected = int(self.cur_H.shape[0]) if hessian_size is None else int(hessian_size)
+        ref_np = (
+            reference.detach().cpu().numpy()
+            if isinstance(reference, torch.Tensor)
+            else np.asarray(reference, dtype=float)
+        ).reshape(-1)
+        if ref_np.size != expected:
+            return None
+
+        masses_amu = np.asarray(_safe_masses_amu(atomic_numbers), dtype=float)
+        masses_amu_3n = np.repeat(masses_amu, 3)
+        if np.any(~np.isfinite(masses_amu_3n)) or np.any(masses_amu_3n <= 0.0):
+            return None
+        pos_idx_arr = np.asarray(pos_indices, dtype=int)
+
+        if internal_jacobian is not None:
+            J = np.asarray(internal_jacobian, dtype=float)
+            if J.ndim != 2 or J.shape != (expected, full_size):
+                return 0.0
+            sqrt_m = self._cartesian_sqrt_masses(expected)
+            ref_w = (sqrt_m * ref_np) if sqrt_m is not None else ref_np
+            ref_norm = float(np.linalg.norm(ref_w))
+            if not np.isfinite(ref_norm) or ref_norm <= 0.0:
+                return 0.0
+            ref_unit = ref_w / ref_norm
+            inv_sqrt_m_phva = 1.0 / np.sqrt(masses_amu_3n[phva_dofs] * AMU2AU)
+            J_eff = J[:, phva_dofs] * inv_sqrt_m_phva[None, :]
+            modes_np = modes.detach().cpu().numpy() if is_torch else modes_arr
+            max_ov = 0.0
+            chunk = 512
+            for start in range(0, len(pos_idx_arr), chunk):
+                batch_idx = pos_idx_arr[start:start + chunk]
+                V = np.asarray(modes_np[batch_idx], dtype=float) @ J_eff.T
+                if sqrt_m is not None:
+                    V_w = V * sqrt_m[None, :]
+                else:
+                    V_w = V
+                cart_norms = np.linalg.norm(V, axis=1)
+                w_norms = cart_norms if sqrt_m is None else np.linalg.norm(V_w, axis=1)
+                valid = (
+                    np.all(np.isfinite(V), axis=1)
+                    & np.isfinite(cart_norms)
+                    & (cart_norms > 0.0)
+                    & np.isfinite(w_norms)
+                    & (w_norms > 0.0)
+                )
+                if np.any(valid):
+                    dots = np.abs(V_w[valid] @ ref_unit)
+                    max_ov = max(max_ov, float(np.max(dots / w_norms[valid])))
+            return max_ov
+
+        # Cartesian optimizer space: determine the exact DOF slice used by active_from_full.
+        opt_dofs = np.arange(full_size, dtype=int)
+        if getattr(self, "using_active_dofs", False) and getattr(self, "_active_dof_indices", None) is not None:
+            inds = np.asarray(self._active_dof_indices, dtype=int).reshape(-1)
+            if inds.size > 0 and np.any(inds < 0):
+                inds = inds[inds >= 0]
+            if inds.size > 0 and full_size != inds.size:
+                max_valid = full_size - 1
+                if np.any(inds > max_valid):
+                    inds = inds[inds <= max_valid]
+                if inds.size > 0 and int(inds.min()) >= 0 and int(inds.max()) < full_size:
+                    opt_dofs = inds
+        if opt_dofs.size != expected:
+            return 0.0
+
+        sqrt_m = self._cartesian_sqrt_masses(expected)
+        ref_w = (sqrt_m * ref_np) if sqrt_m is not None else ref_np
+        ref_norm = float(np.linalg.norm(ref_w))
+        if not np.isfinite(ref_norm) or ref_norm <= 0.0:
+            return 0.0
+        ref_unit = ref_w / ref_norm
+
+        phva_pos = np.full(full_size, -1, dtype=int)
+        phva_pos[phva_dofs] = np.arange(phva_dofs.size, dtype=int)
+        mapped = phva_pos[opt_dofs]
+        valid_opt = mapped >= 0
+        if not np.any(valid_opt):
+            return 0.0
+
+        col_phva = mapped[valid_opt]
+        ref_sub = ref_unit[valid_opt]
+        # Mode conversion multiplies each MW component by 1/sqrt(m_amu * AMU2AU).
+        # The constant 1/sqrt(AMU2AU) cancels in the normalized cosine overlap.
+        if sqrt_m is not None:
+            col_scale = sqrt_m[valid_opt] / np.sqrt(masses_amu_3n[opt_dofs[valid_opt]])
+        else:
+            col_scale = 1.0 / np.sqrt(masses_amu_3n[opt_dofs[valid_opt]])
+        unit_scale = bool(np.allclose(col_scale, 1.0, rtol=0.0, atol=1.0e-12))
+
+        max_ov = 0.0
+        chunk = 2048
+        if is_torch:
+            device = modes.device
+            dtype = torch.float64 if modes.dtype == torch.float64 else torch.float32
+            col_t = torch.as_tensor(col_phva, dtype=torch.long, device=device)
+            ref_t = torch.as_tensor(ref_sub, dtype=dtype, device=device)
+            scale_t = None if unit_scale else torch.as_tensor(col_scale, dtype=dtype, device=device)
+            with torch.no_grad():
+                for start in range(0, len(pos_idx_arr), chunk):
+                    row_t = torch.as_tensor(pos_idx_arr[start:start + chunk], dtype=torch.long, device=device)
+                    sub = modes.index_select(0, row_t).index_select(1, col_t).to(dtype=dtype)
+                    if scale_t is not None:
+                        sub = sub * scale_t
+                    norms = torch.linalg.norm(sub, dim=1)
+                    valid = torch.isfinite(sub).all(dim=1) & torch.isfinite(norms) & (norms > 0.0)
+                    if bool(torch.any(valid).item()):
+                        dots = torch.abs(sub[valid] @ ref_t)
+                        max_ov = max(max_ov, float((dots / norms[valid]).max().detach().cpu()))
+            return max_ov
+
+        for start in range(0, len(pos_idx_arr), chunk):
+            batch_idx = pos_idx_arr[start:start + chunk]
+            sub = np.asarray(modes_arr[batch_idx][:, col_phva], dtype=float)
+            if not unit_scale:
+                sub = sub * col_scale[None, :]
+            norms = np.linalg.norm(sub, axis=1)
+            valid = np.all(np.isfinite(sub), axis=1) & np.isfinite(norms) & (norms > 0.0)
+            if np.any(valid):
+                dots = np.abs(sub[valid] @ ref_sub)
+                max_ov = max(max_ov, float(np.max(dots / norms[valid])))
+        return max_ov
+
+    def _match_exact_physical_mode(
+        self,
+        freqs_cm,
+        modes,
+        neg_mask,
+        eigenspace,
+        mode_from_mw,
+        *,
+        allow_batch=False,
+        batch_projection_info=None,
+        batch_internal_jacobian=None,
+        batch_hessian_size=None,
+    ):
         self._last_exact_target_mode_index = None
         self._last_exact_target_mode_overlap = None
         self._last_exact_target_mode_is_negative = None
@@ -876,18 +1066,18 @@ class TSHessianOptimizer(HessianOptimizer):
         if reference is None:
             return None
         candidates = []
-        other_overlap = 0.0
+        pos_indices = []
         for index in range(len(freqs_cm)):
             if abs(float(freqs_cm[index])) <= 1.0e-6:
                 continue
-            mode = mode_from_mw(modes, int(index))
-            if mode is not None:
-                candidate = np.asarray(mode, dtype=float)
-                overlap = abs(float(self._metric_overlaps(candidate, reference)))
-                if neg_mask[index]:
+            if neg_mask[index]:
+                mode = mode_from_mw(modes, int(index))
+                if mode is not None:
+                    candidate = np.asarray(mode, dtype=float)
+                    overlap = abs(float(self._metric_overlaps(candidate, reference)))
                     candidates.append((int(index), overlap, candidate))
-                else:
-                    other_overlap = max(other_overlap, overlap)
+            elif self.reference_mode is None:
+                pos_indices.append(int(index))
         if not candidates:
             self._last_exact_target_mode_is_negative = False
             return None
@@ -897,9 +1087,31 @@ class TSHessianOptimizer(HessianOptimizer):
         self._last_exact_target_mode_overlap = overlap
         # A path tangent names the imaginary mode to keep. Without one, the followed mode may
         # no longer be imaginary.
-        self._last_exact_target_mode_is_negative = (
-            self.reference_mode is not None or (overlap > 0.0 and overlap >= other_overlap)
-        )
+        if self.reference_mode is not None:
+            is_negative = True
+        else:
+            other_overlap = None
+            if allow_batch:
+                other_overlap = self._max_nonnegative_mw_overlap(
+                    modes,
+                    pos_indices,
+                    reference,
+                    projection_info=batch_projection_info,
+                    internal_jacobian=batch_internal_jacobian,
+                    hessian_size=batch_hessian_size,
+                )
+            if other_overlap is None:
+                other_overlap = 0.0
+                for pos_index in pos_indices:
+                    mode = mode_from_mw(modes, int(pos_index))
+                    if mode is not None:
+                        candidate = np.asarray(mode, dtype=float)
+                        other_overlap = max(
+                            other_overlap,
+                            abs(float(self._metric_overlaps(candidate, reference))),
+                        )
+            is_negative = overlap > 0.0 and overlap >= other_overlap
+        self._last_exact_target_mode_is_negative = is_negative
         self._last_exact_target_mode_reanchored = bool(reanchor)
         return physical_mode
 
@@ -1059,7 +1271,15 @@ class TSHessianOptimizer(HessianOptimizer):
         self._last_exact_n_negative = n_strict
         self._last_exact_cart_coords = self.geometry.cart_coords.copy()
         physical_mode = self._match_exact_physical_mode(
-            freqs_cm, modes, neg_mask, eigvecs, self._recovery_mode_from_mw,
+            freqs_cm,
+            modes,
+            neg_mask,
+            eigvecs,
+            self._recovery_mode_from_mw,
+            allow_batch=True,
+            batch_projection_info=getattr(self, "_last_rigid_projection_info", None),
+            batch_internal_jacobian=None,
+            batch_hessian_size=None,
         )
 
         # The reference tangent guides root following but does not redefine a

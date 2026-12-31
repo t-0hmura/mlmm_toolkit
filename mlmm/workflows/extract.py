@@ -1061,6 +1061,80 @@ def _warn_uncapped_boundary_cuts(cuts: Sequence[Tuple[str, str, float]]) -> None
     )
 
 
+def _detect_missing_loop_termini(
+    structure,
+    selected_ids: Set[Tuple],
+    skip_map: Dict[Tuple, Set[str]],
+    *,
+    amino_acids: Mapping[str, int] = AMINO_ACIDS,
+) -> List[Tuple[str, str, str]]:
+    """Detect kept N/C backbone atoms at non-peptide-bonded internal chain breaks without terminal caps."""
+    has_any_h = any(_normalized_element(a) == "H" for a in structure.get_atoms())
+    breaks: List[Tuple[str, str, str]] = []
+    seen: Set[Tuple[Tuple, str]] = set()
+    for model in structure:
+        for chain in model:
+            aa_residues = [r for r in chain.get_residues() if standard_resname(r) in amino_acids]
+            for idx, res in enumerate(aa_residues):
+                fid = res.get_full_id()
+                if fid not in selected_ids:
+                    continue
+                rn = standard_resname(res)
+                if rn in {"ACE", "NME"}:
+                    continue
+                skip_set = skip_map.get(fid, set())
+                kept = {a.get_name() for a in res if a.get_name() not in skip_set}
+                if idx > 0:
+                    prev_res = aa_residues[idx - 1]
+                    if not are_peptide_adjacent(prev_res, res, amino_acids=amino_acids):
+                        prev_has_oxt = bool({"OXT", "OT2"} & {a.get_name() for a in prev_res})
+                        if (
+                            "N" in kept
+                            and not _has_n_terminal_hydrogens(rn, kept)
+                            and not (prev_has_oxt and not has_any_h)
+                            and (fid, "N") not in seen
+                        ):
+                            seen.add((fid, "N"))
+                            breaks.append((_fmt_fid(structure, fid), "N", "N"))
+                if idx + 1 < len(aa_residues):
+                    next_res = aa_residues[idx + 1]
+                    if not are_peptide_adjacent(res, next_res, amino_acids=amino_acids):
+                        if (
+                            "C" in kept
+                            and not ({"OXT", "OT2"} & kept)
+                            and (fid, "C") not in seen
+                        ):
+                            seen.add((fid, "C"))
+                            breaks.append((_fmt_fid(structure, fid), "C", "C"))
+    return breaks
+
+
+def _warn_missing_loop_termini(
+    structure,
+    selected_ids: Set[Tuple],
+    skip_map: Dict[Tuple, Set[str]],
+    *,
+    amino_acids: Mapping[str, int] = AMINO_ACIDS,
+    tag: str = "[extract]",
+) -> None:
+    breaks = _detect_missing_loop_termini(
+        structure, selected_ids, skip_map, amino_acids=amino_acids,
+    )
+    if not breaks:
+        return
+    shown = "; ".join(f"{res} ({side}-side, uncapped {atom})" for res, side, atom in breaks[:5])
+    remainder = f"; +{len(breaks) - 5} more" if len(breaks) > 5 else ""
+    _echo_warning(
+        "%s Detected %d uncapped chain-break (missing-loop) terminus/termini in the "
+        "extracted pocket: %s%s. The pocket is written as is; verify the missing loop "
+        "or cap the broken backbone terminus manually before calculation.",
+        tag,
+        len(breaks),
+        shown,
+        remainder,
+    )
+
+
 def _uncapped_boundary_records(cuts: Sequence[Tuple[str, str, float]]) -> List[Dict[str, Any]]:
     return [
         {"kept": kept, "removed": removed, "distance": round(distance, 3)}
@@ -2799,6 +2873,13 @@ def extract_multi(args: argparse.Namespace, api=False, *, amino_acids: Mapping[s
         structs, selected_ids_per_struct, skip_maps_per_struct, rule=args.selection == "rule",
     )
     _warn_uncapped_boundary_cuts(uncapped_cuts)
+    _warn_missing_loop_termini(
+        structs[0],
+        selected_ids_per_struct[0],
+        skip_maps_per_struct[0],
+        amino_acids=amino_acids,
+        tag="[extract:multi]",
+    )
     n_caps = len(link_coords_per_struct[0])
     _echo_info("[extract:multi] link-H targets common across models: %d.", n_caps)
 
@@ -3089,6 +3170,13 @@ def extract(args: argparse.Namespace, api=False) -> Dict[str, Any]:
             [complex_struct], [selected_ids], [skip_map], rule=args.selection == "rule",
         )
         _warn_uncapped_boundary_cuts(uncapped_cuts)
+        _warn_missing_loop_termini(
+            complex_struct,
+            selected_ids,
+            skip_map,
+            amino_acids=amino_acids,
+            tag="[extract]",
+        )
 
         kept_atoms = sum(
             1 for fid in selected_ids

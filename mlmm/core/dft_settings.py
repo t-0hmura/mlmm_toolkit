@@ -639,7 +639,9 @@ def finalize_dft_calculator_config(
             "--embedcharge-hessian approx is not available with -b dft; DFT supports only 'full'."
         )
     for key in (
-        "uma_model", "uma_task_name", "uma_precision", "orb_model", "orb_precision",
+        "uma_model", "uma_task_name", "uma_precision",
+        "uma_inference_settings", "uma_overrides",
+        "orb_model", "orb_precision",
         "mace_model", "mace_dtype", "aimnet2_model", "workers", "workers_per_node",
         "embedcharge_step", "embedcharge_hessian", "xtb_cmd", "xtb_acc", "xtb_workdir",
         "xtb_keep_files", "xtb_ncores",

@@ -44,6 +44,7 @@ from mlmm.core.utils import (
     merge_freeze_atom_indices,
     parse_indices_string,
     prepare_input_structure,
+    reject_altloc_integer_indices,
     read_bfactors_from_pdb,
     resolve_ml_layer_assignment,
 )
@@ -298,6 +299,13 @@ def _resolve_sp_ml_region(
     help="MM backend: 'hessian_ff' (the MM engine bundled with mlmm-toolkit; default) or 'openmm'.",
 )
 @click.option(
+    "--openmm-cpu-fp64/--no-openmm-cpu-fp64",
+    "openmm_cpu_fp64",
+    default=None,
+    show_default="no-openmm-cpu-fp64",
+    help="When using '--mm-backend openmm' on CPU, switch to OpenMM's double-precision Reference platform instead of the single-precision CPU platform.",
+)
+@click.option(
     "--cmap/--no-cmap", "use_cmap",
     default=None, show_default="cmap",
     help="Preserve CMAP terms in both real and model MM layers when present in parm7.",
@@ -341,6 +349,7 @@ def cli(
     embedcharge_hessian: Optional[str],
     link_atom_method: Optional[str],
     mm_backend: Optional[str],
+    openmm_cpu_fp64: Optional[bool],
     use_cmap: Optional[bool],
     precision: Optional[str],
     compile_model: Optional[bool],
@@ -409,6 +418,8 @@ def cli(
             calc_cfg["link_atom_method"] = str(link_atom_method).lower()
         if mm_backend is not None:
             calc_cfg["mm_backend"] = str(mm_backend).lower()
+        if openmm_cpu_fp64 is not None:
+            calc_cfg["openmm_cpu_fp64"] = bool(openmm_cpu_fp64)
         if use_cmap is not None:
             calc_cfg["use_cmap"] = bool(use_cmap)
         from mlmm.backends import apply_precision_to_calc_cfg
@@ -487,6 +498,17 @@ def cli(
             from mlmm.core.utils import _parse_freeze_atoms
             extra = _parse_freeze_atoms(freeze_atoms_cli)
             merge_freeze_atom_indices(geom_cfg, extra)
+        reject_altloc_integer_indices(
+            prepared,
+            geom_cfg.get("freeze_atoms"),
+            option_name="--freeze-atoms / geom.freeze_atoms",
+        )
+        if model_indices_str:
+            reject_altloc_integer_indices(
+                prepared,
+                parse_indices_string(model_indices_str, one_based=model_indices_one_based),
+                option_name="--model-indices / calc.model_indices",
+            )
 
         if show_config:
             click.echo(yaml.safe_dump(

@@ -75,6 +75,7 @@ from mlmm.core.utils import (
     format_elapsed,
     merge_freeze_atom_indices,
     prepare_input_structure,
+    reject_altloc_integer_indices,
     load_pdb_atom_metadata,
     parse_scan_list_quads,
     parse_scan_spec_quads,
@@ -91,6 +92,7 @@ from mlmm.core.utils import (
     claim_unique_scan_stem,
     values_from_bounds,
     unbiased_energy_hartree,
+    xyz_string_with_energy,
     snapshot_geometry,
     convert_and_annotate_xyz_to_pdb,
     echo_resolved_device,
@@ -127,6 +129,7 @@ from mlmm.domain.scan_coordinates import (
     coordinate_unit,
     coordinate_value,
     format_coordinate,
+    unwrap_dihedral_plot_values,
 )
 
 # Shared defaults (copied from opt.py to keep ML/MM behavior consistent)
@@ -566,6 +569,13 @@ def _select_closest_state_1d(
     help="MM backend: 'hessian_ff' (the MM engine bundled with mlmm-toolkit; default) or 'openmm'. hessian_ff computes the MM Hessian analytically; openmm uses finite differences.",
 )
 @click.option(
+    "--openmm-cpu-fp64/--no-openmm-cpu-fp64",
+    "openmm_cpu_fp64",
+    default=None,
+    show_default="no-openmm-cpu-fp64",
+    help="When using '--mm-backend openmm' on CPU, switch to OpenMM's double-precision Reference platform instead of the single-precision CPU platform.",
+)
+@click.option(
     "--cmap/--no-cmap",
     "use_cmap",
     default=None,
@@ -635,6 +645,7 @@ def cli(
     embedcharge_hessian: Optional[str],
     link_atom_method: Optional[str],
     mm_backend: Optional[str],
+    openmm_cpu_fp64: Optional[bool],
     use_cmap: Optional[bool],
     out_json: bool,
     print_every: Optional[int],
@@ -685,6 +696,11 @@ def cli(
             if model_indices_str:
                 try:
                     model_indices = parse_indices_string(model_indices_str, one_based=model_indices_one_based)
+                    reject_altloc_integer_indices(
+                        prepared_input,
+                        model_indices,
+                        option_name="--model-indices / calc.model_indices",
+                    )
                 except click.BadParameter as exc:
                     click.echo(f"ERROR: {exc}", err=True)
                     sys.exit(2)
@@ -737,6 +753,15 @@ def cli(
             _convert_yaml_layer_atoms_1to0(calc_cfg)
             if freeze_atoms_list:
                 merge_freeze_atom_indices(geom_cfg, freeze_atoms_list)
+            try:
+                reject_altloc_integer_indices(
+                    prepared_input,
+                    geom_cfg.get("freeze_atoms"),
+                    option_name="--freeze-atoms / geom.freeze_atoms",
+                )
+            except click.BadParameter as exc:
+                click.echo(f"ERROR: {exc}", err=True)
+                sys.exit(2)
             freeze_atoms_final = list(geom_cfg.get("freeze_atoms") or [])
             calc_cfg["freeze_atoms"] = freeze_atoms_final
 
@@ -784,6 +809,8 @@ def cli(
                 calc_cfg["link_atom_method"] = str(link_atom_method).lower()
             if mm_backend is not None:
                 calc_cfg["mm_backend"] = str(mm_backend).lower()
+            if openmm_cpu_fp64 is not None:
+                calc_cfg["openmm_cpu_fp64"] = bool(openmm_cpu_fp64)
             if use_cmap is not None:
                 calc_cfg["use_cmap"] = use_cmap
             from mlmm.core.dft_settings import finalize_dft_calculator_config
@@ -869,6 +896,8 @@ def cli(
                     one_based_default=one_based,
                     atom_meta=pdb_atom_meta,
                     option_name="--scan-lists",
+                    forbid_int_indices=prepared_input.has_altloc_removed,
+                    altloc_source=prepared_input.display_path,
                 )
                 scan_source = f"--scan-lists ({spec_path})"
             else:
@@ -878,6 +907,8 @@ def cli(
                     one_based=scan_one_based,
                     atom_meta=pdb_atom_meta,
                     option_name="--scan-lists",
+                    forbid_int_indices=prepared_input.has_altloc_removed,
+                    altloc_source=prepared_input.display_path,
                 )
             axis1, axis2 = parsed
             kind1, kind2 = coordinate_kind(axis1, is_range=True), coordinate_kind(axis2, is_range=True)
@@ -1057,15 +1088,16 @@ def cli(
                     f"d1 = {d1_ref:.3f} {unit1}, d2 = {d2_ref:.3f} {unit2}"
                 )
 
+                # Unbiased energy of the (pre)optimized structure for inclusion in the PES
+                preopt_energy_h = unbiased_energy_hartree(geom_outer, base_calc)
+
                 # Write preoptimized structure into the grid directory with distance-based name
                 d1_ref_tag = distance_tag(d1_ref)
                 d2_ref_tag = distance_tag(d2_ref)
                 preopt_xyz_path = grid_dir / f"preopt_i{d1_ref_tag}_j{d2_ref_tag}.xyz"
                 preopt_artifact_written = False
                 try:
-                    xyz_pre = geom_outer.as_xyz()
-                    if not xyz_pre.endswith("\n"):
-                        xyz_pre += "\n"
+                    xyz_pre = xyz_string_with_energy(geom_outer, energy=preopt_energy_h)
                     with open(preopt_xyz_path, "w") as handle:
                         handle.write(xyz_pre)
                     preopt_artifact_written = True
@@ -1084,8 +1116,6 @@ def cli(
                         err=True,
                     )
 
-                # Unbiased energy of the (pre)optimized structure for inclusion in the PES
-                preopt_energy_h = unbiased_energy_hartree(geom_outer, base_calc)
                 records.append(
                     {
                         "i": -1,
@@ -1262,12 +1292,10 @@ def cli(
                     )
                     xyz_path = grid_dir / f"{point_stem}.xyz"
                     _artifact_written = False
+                    xyz_block = xyz_string_with_energy(geom_inner, energy=energy_h)
                     try:
-                        xyz = geom_inner.as_xyz()
-                        if not xyz.endswith("\n"):
-                            xyz += "\n"
                         with open(xyz_path, "w") as handle:
-                            handle.write(xyz)
+                            handle.write(xyz_block)
                         _artifact_written = True
 
                         # Convert grid-point XYZ to PDB (with B-factor annotation)
@@ -1301,10 +1329,7 @@ def cli(
                         )
 
                     if dump and trj_blocks is not None:
-                        block = geom_inner.as_xyz()
-                        if not block.endswith("\n"):
-                            block += "\n"
-                        trj_blocks.append(block)
+                        trj_blocks.append(xyz_block)
 
                     records.append(
                         {
@@ -1404,6 +1429,20 @@ def cli(
             # ===== Plots (RBF on a fixed 50×50 grid, unified layout, placed under final_dir) =====
             d1_points = df["d1_A"].to_numpy(dtype=float)
             d2_points = df["d2_A"].to_numpy(dtype=float)
+            if kind1 == "dihedral":
+                d1_targets = (
+                    df["target_d1_A"].to_numpy(dtype=float)
+                    if "target_d1_A" in df.columns
+                    else None
+                )
+                d1_points = unwrap_dihedral_plot_values(d1_points, d1_targets)
+            if kind2 == "dihedral":
+                d2_targets = (
+                    df["target_d2_A"].to_numpy(dtype=float)
+                    if "target_d2_A" in df.columns
+                    else None
+                )
+                d2_points = unwrap_dihedral_plot_values(d2_points, d2_targets)
             z_points = df["energy_kcal"].to_numpy(dtype=float)
             mask = (
                 np.isfinite(d1_points)

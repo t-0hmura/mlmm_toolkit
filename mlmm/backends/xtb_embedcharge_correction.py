@@ -500,8 +500,6 @@ def delta_embedcharge_minus_noembed(
         return 0.0, zero_force, zero_hess
 
     run_ncores = _resolve_ncores(ncores)
-    if need_hessian:
-        run_ncores = min(run_ncores, 2)
 
     req_force = bool(need_forces) or bool(need_hessian)
     qm_charges = [] if need_hessian else None

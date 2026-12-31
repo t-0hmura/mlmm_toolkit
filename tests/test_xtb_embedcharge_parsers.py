@@ -136,10 +136,11 @@ def test_xtb_embedding_hessian_preserves_pair_parallelism(monkeypatch, budget):
     # One pair at the reference geometry and six pairs for the QM displacements.
     assert len(calls) == 14
     assert len({coords for coords, *_ in calls}) == 7
+    expected_worker_cores = 1 if budget == 1 else max(1, budget // 2)
     for first, second in zip(calls[::2], calls[1::2]):
         assert first[0] == second[0]
         assert {first[1], second[1]} == {False, True}
-        assert first[2] == second[2] == 1
+        assert first[2] == second[2] == expected_worker_cores
         if budget == 1:
             assert first[3] == second[3] == caller
         else:

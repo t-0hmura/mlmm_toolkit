@@ -81,6 +81,7 @@ class CoordinateTemplate:
     source_path: Path
     source_format: str
     reason: str
+    altloc_removed_count: int = 0
 
     @property
     def natoms(self) -> int:
@@ -310,7 +311,11 @@ def _coherent_altloc_records(
     return selected, removed
 
 
-def read_mmcif_atom_sites(path: Path | str) -> list[AtomSiteRecord]:
+def read_mmcif_atom_sites(
+    path: Path | str,
+    *,
+    _altloc_removed_out: Optional[list[int]] = None,
+) -> list[AtomSiteRecord]:
     """Read the first coordinate model from an mmCIF atom_site loop."""
 
     from Bio.PDB.MMCIF2Dict import MMCIF2Dict
@@ -405,6 +410,8 @@ def read_mmcif_atom_sites(path: Path | str) -> list[AtomSiteRecord]:
         records.append(record)
 
     records, removed = _coherent_altloc_records(records)
+    if _altloc_removed_out is not None:
+        _altloc_removed_out.append(int(removed))
     if removed:
         logger.warning(
             "mmCIF input %s contained alternate locations; retained one coherent "
@@ -496,6 +503,7 @@ def read_pdb_atom_sites(
     warn_altloc: bool = True,
     original_path: Path | None = None,
     normalize_altloc: bool = True,
+    _altloc_removed_out: Optional[list[int]] = None,
 ) -> tuple[list[AtomSiteRecord], bool]:
     """Read PDB atom records, including common decimal-overflow variants."""
 
@@ -675,6 +683,8 @@ def read_pdb_atom_sites(
     if not normalize_altloc:
         return records, nonstandard
     records, removed = _coherent_altloc_records(records, preserve_repeated_names=True)
+    if _altloc_removed_out is not None:
+        _altloc_removed_out.append(int(removed))
     if removed:
         nonstandard = True
         if warn_altloc:
@@ -1048,12 +1058,15 @@ def normalize_structure_to_pdb(
 
     source = Path(path).expanduser().resolve()
     display_path = original_path.resolve() if original_path is not None else source
+    altloc_removed: list[int] = []
     if is_cif_path(source):
-        records = read_mmcif_atom_sites(source)
+        records = read_mmcif_atom_sites(source, _altloc_removed_out=altloc_removed)
         source_format = "mmcif"
         reason = "mmCIF input"
     elif source.suffix.lower() == ".pdb":
-        records, _ = read_pdb_atom_sites(source, original_path=display_path)
+        records, _ = read_pdb_atom_sites(
+            source, original_path=display_path, _altloc_removed_out=altloc_removed
+        )
         source_format = "pdb"
         reason = "PDB fixed-column size limit"
     else:
@@ -1071,6 +1084,7 @@ def normalize_structure_to_pdb(
         source_path=display_path,
         source_format=source_format,
         reason=reason,
+        altloc_removed_count=int(altloc_removed[0]) if altloc_removed else 0,
     )
     register_coordinate_template(internal, template)
     return internal, template, tmp_dir

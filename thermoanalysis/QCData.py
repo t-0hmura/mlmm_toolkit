@@ -10,6 +10,24 @@ import numpy as np
 # form a linear molecule for the rigid modes, the rotor and the symmetry number.
 LINEAR_TOLERANCE_ANG = 1.0e-2
 
+# Default tolerance for nonlinear point-group detection (Angstrom), matching
+# LINEAR_TOLERANCE_ANG so PDB rounding and standard optimization tolerances
+# preserve the physical rotational symmetry number.
+NONLINEAR_TOLERANCE_ANG = 1.0e-2
+_PYMSYM_THRESHOLDS = {
+    "zero": NONLINEAR_TOLERANCE_ANG,
+    "geometry": NONLINEAR_TOLERANCE_ANG,
+    "angle": NONLINEAR_TOLERANCE_ANG,
+    "equivalence": 0.5 * NONLINEAR_TOLERANCE_ANG,
+    "eigfact": NONLINEAR_TOLERANCE_ANG,
+    "permutation": 5.0 * NONLINEAR_TOLERANCE_ANG,
+}
+
+
+def _is_pymsym_c1_error(exc: BaseException) -> bool:
+    """Return True when libmsym signals an asymmetric C1 molecule via reorientation error."""
+    return "point group has no primary axis" in str(exc).lower()
+
 
 def _line_fit(coords3d):
     """Return centred coordinates and the axis of their least-squares line."""
@@ -100,6 +118,7 @@ def detect_point_group_and_symmetry_number(atomic_numbers, coords3d):
         point_group = "Dinfh" if centrosymmetric else "Cinfv"
         return point_group, symmetry_number_from_point_group(point_group), "auto"
 
+    pymsym_error_cls = getattr(pymsym, "Error", None)
     try:
         elements = [
             pymsym.Element(
@@ -108,8 +127,27 @@ def detect_point_group_and_symmetry_number(atomic_numbers, coords3d):
             )
             for atomic_number, coords in zip(atomic_numbers, coords3d)
         ]
-        with pymsym.Context(elements=elements) as context:
-            point_group = str(context.find_symmetry())
+
+        def _detect_with_thresholds(thresholds):
+            with pymsym.Context(elements=elements) as context:
+                if thresholds is not None and hasattr(context, "set_thresholds"):
+                    context.set_thresholds(**thresholds)
+                return str(context.find_symmetry())
+
+        try:
+            point_group = _detect_with_thresholds(_PYMSYM_THRESHOLDS)
+        except Exception as exc:
+            if pymsym_error_cls is not None and isinstance(exc, pymsym_error_cls):
+                if _is_pymsym_c1_error(exc):
+                    return "C1", 1, "auto"
+                try:
+                    point_group = _detect_with_thresholds(None)
+                except Exception as exc_strict:
+                    if pymsym_error_cls is not None and isinstance(exc_strict, pymsym_error_cls) and _is_pymsym_c1_error(exc_strict):
+                        return "C1", 1, "auto"
+                    return "C1", 1, "auto-fallback"
+            else:
+                raise
         if point_group == "D0h":
             point_group = "Dinfh"
         elif point_group == "C0v":

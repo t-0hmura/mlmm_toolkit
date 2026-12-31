@@ -565,6 +565,7 @@ def append_backend_forwarding_args(
     embedcharge_explicit: bool,
     link_atom_method: Optional[str],
     mm_backend: Optional[str],
+    openmm_cpu_fp64: Optional[bool] = None,
     use_cmap: Optional[bool],
     args_yaml: Optional[Any] = None,
     precision: Optional[str] = None,
@@ -589,6 +590,8 @@ def append_backend_forwarding_args(
         args.extend(["--link-atom-method", str(link_atom_method)])
     if mm_backend is not None:
         args.extend(["--mm-backend", str(mm_backend)])
+    if openmm_cpu_fp64 is not None:
+        args.append("--openmm-cpu-fp64" if openmm_cpu_fp64 else "--no-openmm-cpu-fp64")
     if use_cmap is not None:
         args.extend(["--cmap" if use_cmap else "--no-cmap"])
     if args_yaml is not None:

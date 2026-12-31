@@ -49,6 +49,7 @@ from mlmm.core.utils import (
     emit_dry_run_complete,
     format_elapsed,
     prepare_input_structure,
+    reject_altloc_integer_indices,
     parse_indices_string,
     optional_positive_int,
     resolve_ml_layer_assignment,
@@ -839,6 +840,13 @@ def _compute_atomic_spin_densities(mol, mf) -> Dict[str, Optional[List[float]]]:
     help="MM backend for the low-level ONIOM evaluation: 'hessian_ff' (the MM engine bundled with mlmm-toolkit; default) or 'openmm'.",
 )
 @click.option(
+    "--openmm-cpu-fp64/--no-openmm-cpu-fp64",
+    "openmm_cpu_fp64",
+    default=None,
+    show_default="no-openmm-cpu-fp64",
+    help="When using '--mm-backend openmm' on CPU, switch to OpenMM's double-precision Reference platform instead of the single-precision CPU platform.",
+)
+@click.option(
     "--cmap/--no-cmap",
     "use_cmap",
     default=None,
@@ -885,6 +893,7 @@ def cli(
     embedcharge_cutoff: Optional[float],
     link_atom_method: Optional[str],
     mm_backend: Optional[str],
+    openmm_cpu_fp64: Optional[bool],
     use_cmap: Optional[bool],
     out_json: bool,
 ) -> None:
@@ -949,6 +958,8 @@ def cli(
             calc_kw["link_atom_method"] = str(link_atom_method).lower()
         if mm_backend is not None:
             calc_kw["mm_backend"] = str(mm_backend).lower()
+        if openmm_cpu_fp64 is not None:
+            calc_kw["openmm_cpu_fp64"] = bool(openmm_cpu_fp64)
         if use_cmap is not None:
             calc_kw["use_cmap"] = use_cmap
 
@@ -976,6 +987,16 @@ def cli(
 
         geom_kw["coord_type"] = "cart"
         geom_kw["freeze_atoms"] = _normalize_geom_freeze_opt(geom_kw.get("freeze_atoms"))
+        reject_altloc_integer_indices(
+            prepared_input,
+            geom_kw.get("freeze_atoms"),
+            option_name="geom.freeze_atoms",
+        )
+        reject_altloc_integer_indices(
+            prepared_input,
+            model_indices,
+            option_name="--model-indices / calc.model_indices",
+        )
         calc_kw["freeze_atoms"] = list(geom_kw.get("freeze_atoms") or [])
 
         detect_layer_enabled = bool(calc_kw.get("use_bfactor_layers", True))

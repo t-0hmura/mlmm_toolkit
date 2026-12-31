@@ -94,6 +94,8 @@ MLMM_CALC_KW: Dict[str, Any] = {
     "uma_model": DEFAULT_UMA_MODEL,
     "uma_task_name": "omol",
     "uma_precision": "fp32",  # "tf32" | "fp32" (default, IEEE FP32) | "fp64" (full-precision base inference)
+    "uma_inference_settings": None,  # Optional dict overriding fairchem InferenceSettings fields
+    "uma_overrides": None,           # Optional dict forwarded to fairchem predictor overrides
     "workers": 1,             # MLIP predictor workers; >1 uses ParallelMLIPPredictUnit (UMA only). Combining it with an explicit Analytical Hessian is an error.
     "workers_per_node": 1,    # Workers per node when the parallel predictor is used (workers>1).
     "orb_model": DEFAULT_ORB_MODEL,
@@ -113,6 +115,7 @@ MLMM_CALC_KW: Dict[str, Any] = {
     "ml_device": "auto",
     "ml_cuda_idx": 0,
     "mm_backend": "hessian_ff",  # "hessian_ff" (analytical) | "openmm" (FD Hessian)
+    "openmm_cpu_fp64": False,    # Use OpenMM double-precision Reference platform on CPU
     "use_cmap": True,            # Preserve parm7 CMAP in both REAL and MODEL MM layers
     "mm_device": "cpu",
     "mm_cuda_idx": 0,

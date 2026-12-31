@@ -104,6 +104,7 @@ from mlmm.core.utils import (
     format_elapsed,
     merge_freeze_atom_indices,
     prepare_input_structure,
+    reject_altloc_integer_indices,
     load_pdb_atom_metadata,
     parse_scan_list_quads,
     parse_scan_spec_quads,
@@ -120,6 +121,7 @@ from mlmm.core.utils import (
     claim_unique_scan_stem,
     values_from_bounds,
     unbiased_energy_hartree,
+    xyz_string_with_energy,
     snapshot_geometry,
     convert_and_annotate_xyz_to_pdb,
     echo_resolved_device,
@@ -144,6 +146,8 @@ from mlmm.domain.scan_coordinates import (
     coordinate_unit,
     coordinate_value,
     format_coordinate,
+    is_dihedral_axis_series,
+    unwrap_dihedral_plot_values,
 )
 from mlmm.cli.common_options import (
     add_ml_layer_detection_options,
@@ -225,6 +229,7 @@ def _finalize_surface_and_plot(
     d3_label_csv: Optional[str],
     write_surface_csv: bool,
     coordinate_units: Tuple[str, ...] = (),
+    coordinate_kinds: Tuple[str, ...] = (),
 ) -> Dict[str, Any]:
     if df.empty:
         raise ValueError("No grid records were produced.")
@@ -344,6 +349,40 @@ def _finalize_surface_and_plot(
     d1_points = df["d1_A"].to_numpy(dtype=float)
     d2_points = df["d2_A"].to_numpy(dtype=float)
     d3_points = df["d3_A"].to_numpy(dtype=float)
+    _unwrapped_axes = []
+    for _axis_idx, (_pts, _lbl) in enumerate(
+        (
+            (d1_points, d1_label_csv),
+            (d2_points, d2_label_csv),
+            (d3_points, d3_label_csv),
+        ),
+        start=1,
+    ):
+        _tgt_col = (
+            f"target_d{_axis_idx}_A"
+            if f"target_d{_axis_idx}_A" in df.columns
+            else (
+                f"target_q{_axis_idx}"
+                if f"target_q{_axis_idx}" in df.columns
+                else None
+            )
+        )
+        _tgts = df[_tgt_col].to_numpy(dtype=float) if _tgt_col else None
+        _unit_col = f"q{_axis_idx}_unit"
+        _unit_val = None
+        if _unit_col in df.columns:
+            _non_null = df[_unit_col].dropna()
+            if not _non_null.empty:
+                _unit_val = str(_non_null.iloc[0])
+        _is_dih = (
+            coordinate_kinds[_axis_idx - 1] == "dihedral"
+            if len(coordinate_kinds) >= _axis_idx
+            else is_dihedral_axis_series(_lbl, _unit_val, _tgts)
+        )
+        _unwrapped_axes.append(
+            unwrap_dihedral_plot_values(_pts, _tgts) if _is_dih else _pts
+        )
+    d1_points, d2_points, d3_points = _unwrapped_axes
     z_points = df["energy_kcal"].to_numpy(dtype=float)
 
     mask = (
@@ -726,6 +765,13 @@ def _finalize_surface_and_plot(
     help="MM backend: 'hessian_ff' (the MM engine bundled with mlmm-toolkit; default) or 'openmm'. hessian_ff computes the MM Hessian analytically; openmm uses finite differences.",
 )
 @click.option(
+    "--openmm-cpu-fp64/--no-openmm-cpu-fp64",
+    "openmm_cpu_fp64",
+    default=None,
+    show_default="no-openmm-cpu-fp64",
+    help="When using '--mm-backend openmm' on CPU, switch to OpenMM's double-precision Reference platform instead of the single-precision CPU platform.",
+)
+@click.option(
     "--cmap/--no-cmap",
     "use_cmap",
     default=None,
@@ -796,6 +842,7 @@ def cli(
     embedcharge_hessian: Optional[str],
     link_atom_method: Optional[str],
     mm_backend: Optional[str],
+    openmm_cpu_fp64: Optional[bool],
     use_cmap: Optional[bool],
     out_json: bool,
     print_every: Optional[int],
@@ -934,6 +981,11 @@ def cli(
             if model_indices_str:
                 try:
                     model_indices = parse_indices_string(model_indices_str, one_based=model_indices_one_based)
+                    reject_altloc_integer_indices(
+                        prepared_input,
+                        model_indices,
+                        option_name="--model-indices / calc.model_indices",
+                    )
                 except click.BadParameter as exc:
                     click.echo(f"ERROR: {exc}", err=True)
                     sys.exit(2)
@@ -986,6 +1038,15 @@ def cli(
             _convert_yaml_layer_atoms_1to0(calc_cfg)
             if freeze_atoms_list:
                 merge_freeze_atom_indices(geom_cfg, freeze_atoms_list)
+            try:
+                reject_altloc_integer_indices(
+                    prepared_input,
+                    geom_cfg.get("freeze_atoms"),
+                    option_name="--freeze-atoms / geom.freeze_atoms",
+                )
+            except click.BadParameter as exc:
+                click.echo(f"ERROR: {exc}", err=True)
+                sys.exit(2)
             freeze_atoms_final = list(geom_cfg.get("freeze_atoms") or [])
             calc_cfg["freeze_atoms"] = freeze_atoms_final
 
@@ -1034,6 +1095,8 @@ def cli(
                 calc_cfg["link_atom_method"] = str(link_atom_method).lower()
             if mm_backend is not None:
                 calc_cfg["mm_backend"] = str(mm_backend).lower()
+            if openmm_cpu_fp64 is not None:
+                calc_cfg["openmm_cpu_fp64"] = bool(openmm_cpu_fp64)
             if use_cmap is not None:
                 calc_cfg["use_cmap"] = use_cmap
             from mlmm.core.dft_settings import finalize_dft_calculator_config
@@ -1120,6 +1183,8 @@ def cli(
                     one_based_default=one_based,
                     atom_meta=pdb_atom_meta,
                     option_name="--scan-lists",
+                    forbid_int_indices=prepared_input.has_altloc_removed,
+                    altloc_source=prepared_input.display_path,
                 )
                 scan_source = f"--scan-lists ({spec_path})"
             else:
@@ -1129,6 +1194,8 @@ def cli(
                     one_based=scan_one_based,
                     atom_meta=pdb_atom_meta,
                     option_name="--scan-lists",
+                    forbid_int_indices=prepared_input.has_altloc_removed,
+                    altloc_source=prepared_input.display_path,
                 )
             axis1, axis2, axis3 = parsed
             kinds = [coordinate_kind(axis, is_range=True) for axis in parsed]
@@ -1319,6 +1386,8 @@ def cli(
                     f"d3 = {d3_ref:.3f} {units[2]}"
                 )
 
+                preopt_energy_h = unbiased_energy_hartree(geom_outer, base_calc)
+
                 # Write preoptimized structure
                 d1_ref_tag = distance_tag(d1_ref)
                 d2_ref_tag = distance_tag(d2_ref)
@@ -1326,9 +1395,7 @@ def cli(
                 preopt_xyz_path = grid_dir / f"preopt_i{d1_ref_tag}_j{d2_ref_tag}_k{d3_ref_tag}.xyz"
                 preopt_artifact_written = False
                 try:
-                    xyz_pre = geom_outer.as_xyz()
-                    if not xyz_pre.endswith("\n"):
-                        xyz_pre += "\n"
+                    xyz_pre = xyz_string_with_energy(geom_outer, energy=preopt_energy_h)
                     with open(preopt_xyz_path, "w") as handle:
                         handle.write(xyz_pre)
                     preopt_artifact_written = True
@@ -1347,7 +1414,6 @@ def cli(
                         err=True,
                     )
 
-                preopt_energy_h = unbiased_energy_hartree(geom_outer, base_calc)
                 preopt_record = {
                     "i": -1,
                     "j": -1,
@@ -1560,12 +1626,10 @@ def cli(
                         )
                         xyz_path = grid_dir / f"{point_stem}.xyz"
                         _artifact_written = False
+                        xyz_block = xyz_string_with_energy(geom_inner, energy=energy_h)
                         try:
-                            xyz = geom_inner.as_xyz()
-                            if not xyz.endswith("\n"):
-                                xyz += "\n"
                             with open(xyz_path, "w") as handle:
-                                handle.write(xyz)
+                                handle.write(xyz_block)
                             _artifact_written = True
 
                             if convert_files:
@@ -1596,10 +1660,7 @@ def cli(
                             d3_store[k_idx] = _snapshot_geometry(geom_inner)
 
                         if dump and trj_blocks is not None:
-                            block = geom_inner.as_xyz()
-                            if not block.endswith("\n"):
-                                block += "\n"
-                            trj_blocks.append(block)
+                            trj_blocks.append(xyz_block)
 
                         coords_realized = np.asarray(geom_inner.coords3d, dtype=float)
                         d1_realized = coordinate_value(coords_realized, axis1, is_range=True)
@@ -1670,6 +1731,7 @@ def cli(
                 d3_label_csv=d3_label_csv,
                 write_surface_csv=True,
                 coordinate_units=tuple(coordinate_unit(kind) for kind in kinds),
+                coordinate_kinds=tuple(kinds),
             )
 
             from mlmm.core.utils import write_result_json

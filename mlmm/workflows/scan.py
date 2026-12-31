@@ -82,6 +82,7 @@ from mlmm.core.utils import (
     format_elapsed,
     merge_freeze_atom_indices,
     prepare_input_structure,
+    reject_altloc_integer_indices,
     load_pdb_atom_metadata,
     parse_scan_list_triples,
     parse_scan_list_quads,
@@ -159,7 +160,7 @@ def _coords3d_to_xyz_string(geom, energy: Optional[float] = None) -> str:
     s = geom.as_xyz()
     lines = s.splitlines()
     if energy is not None and len(lines) >= 2 and lines[0].strip().isdigit():
-        lines[1] = f"{energy:.12f}"
+        lines[1] = f"{energy:.12f}" if math.isfinite(float(energy)) else ""
         s = "\n".join(lines)
     if not s.endswith("\n"):
         s += "\n"
@@ -434,6 +435,13 @@ def _snapshot_geometry(g) -> Any:
     help="MM backend: 'hessian_ff' (the MM engine bundled with mlmm-toolkit; default) or 'openmm'. hessian_ff computes the MM Hessian analytically; openmm uses finite differences.",
 )
 @click.option(
+    "--openmm-cpu-fp64/--no-openmm-cpu-fp64",
+    "openmm_cpu_fp64",
+    default=None,
+    show_default="no-openmm-cpu-fp64",
+    help="When using '--mm-backend openmm' on CPU, switch to OpenMM's double-precision Reference platform instead of the single-precision CPU platform.",
+)
+@click.option(
     "--cmap/--no-cmap",
     "use_cmap",
     default=None,
@@ -499,6 +507,7 @@ def cli(
     embedcharge_hessian: Optional[str],
     link_atom_method: Optional[str],
     mm_backend: Optional[str],
+    openmm_cpu_fp64: Optional[bool],
     use_cmap: Optional[bool],
     out_json: bool,
     print_every: Optional[int],
@@ -570,6 +579,11 @@ def cli(
             if model_indices_str:
                 try:
                     model_indices = parse_indices_string(model_indices_str, one_based=model_indices_one_based)
+                    reject_altloc_integer_indices(
+                        prepared_input,
+                        model_indices,
+                        option_name="--model-indices / calc.model_indices",
+                    )
                 except click.BadParameter as e:
                     click.echo(f"ERROR: {e}", err=True)
                     sys.exit(2)
@@ -618,6 +632,15 @@ def cli(
             _convert_yaml_layer_atoms_1to0(calc_cfg)
             if freeze_atoms_list:
                 merge_freeze_atom_indices(geom_cfg, freeze_atoms_list)
+            try:
+                reject_altloc_integer_indices(
+                    prepared_input,
+                    geom_cfg.get("freeze_atoms"),
+                    option_name="--freeze-atoms / geom.freeze_atoms",
+                )
+            except click.BadParameter as e:
+                click.echo(f"ERROR: {e}", err=True)
+                sys.exit(2)
             freeze_atoms_final = list(geom_cfg.get("freeze_atoms") or [])
             calc_cfg["freeze_atoms"] = freeze_atoms_final
 
@@ -707,6 +730,8 @@ def cli(
                 calc_cfg["link_atom_method"] = str(link_atom_method).lower()
             if mm_backend is not None:
                 calc_cfg["mm_backend"] = str(mm_backend).lower()
+            if openmm_cpu_fp64 is not None:
+                calc_cfg["openmm_cpu_fp64"] = bool(openmm_cpu_fp64)
             if use_cmap is not None:
                 calc_cfg["use_cmap"] = use_cmap
             from mlmm.core.dft_settings import finalize_dft_calculator_config
@@ -812,6 +837,8 @@ def cli(
                         atom_meta=pdb_atom_meta,
                         option_name="--scan-lists",
                         return_bidirectional_markers=True,
+                        forbid_int_indices=prepared_input.has_altloc_removed,
+                        altloc_source=prepared_input.display_path,
                     )
                     scan_source = f"--scan-lists ({spec_path})"
                 else:
@@ -820,6 +847,8 @@ def cli(
                         parsed, _ = parse_scan_list_triples(
                             raw, one_based=scan_one_based, atom_meta=pdb_atom_meta,
                             option_name=f"--scan-lists #{idx}",
+                            forbid_int_indices=prepared_input.has_altloc_removed,
+                            altloc_source=prepared_input.display_path,
                         )
                         stages.append(parsed)
             else:
@@ -834,6 +863,8 @@ def cli(
                             Path(raw), expected_len=expected_len,
                             one_based_default=one_based, atom_meta=pdb_atom_meta,
                             option_name="--scan-lists",
+                            forbid_int_indices=prepared_input.has_altloc_removed,
+                            altloc_source=prepared_input.display_path,
                         )
                     else:
                         try:
@@ -845,6 +876,8 @@ def cli(
                         parsed, _ = parse_scan_list_quads(
                             raw, expected_len=len(obj), one_based=one_based,
                             atom_meta=pdb_atom_meta, option_name=f"--scan-lists #{idx}",
+                            forbid_int_indices=prepared_input.has_altloc_removed,
+                            altloc_source=prepared_input.display_path,
                         )
                     first_stage = len(stages)
                     _bidir_snapshot_before.add(first_stage)
