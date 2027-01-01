@@ -1683,7 +1683,7 @@ def write_summary_log(dest: Path, payload: Dict[str, Any]) -> None:
         ]
         if not primary_is_dft:
             table_rows.extend([
-                (f"model-region DFT {delta}E  [kcal/mol]", "dft"),
+                (f"ML(DFT)/MM {delta}E  [kcal/mol]", "dft"),
                 (f"DFT//MLIP/MM {delta}G  [kcal/mol]", "gibbs_dft_mlip"),
             ])
 

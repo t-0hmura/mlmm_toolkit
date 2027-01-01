@@ -922,3 +922,29 @@ def test_mace_polar_citation_uses_loaded_model_class(monkeypatch, model_spec, mo
     keys = summary._method_citation_record_keys({"mlip_backend": "mace", "mlip_model": model_spec})
     assert ("mace_polar" in keys) is is_polar
     assert ("omol25" in keys) is is_polar
+
+
+def test_energy_diagram_overview_table_labels_dft_as_ml_dft_mm(tmp_path: Path):
+    from mlmm.io.summary import write_summary_log
+
+    dest = tmp_path / "summary.log"
+    write_summary_log(
+        dest,
+        {
+            "root_out_dir": str(tmp_path),
+            "pipeline_mode": "mep",
+            "energy_diagrams": [
+                {
+                    "name": "energy_diagram_DFT_all",
+                    "labels": ["R", "TS1", "P"],
+                    "energies_kcal": [0.0, 12.34, -5.67],
+                    "ylabel": "ΔE (kcal/mol)",
+                    "image": str(tmp_path / "energy_diagram_DFT_all.png"),
+                }
+            ],
+        },
+    )
+    text = dest.read_text(encoding="utf-8")
+    table_section = text.split("Energy diagram overview table", 1)[1]
+    assert "ML(DFT)/MM ΔE  [kcal/mol]" in table_section
+    assert "model-region DFT ΔE" not in table_section
