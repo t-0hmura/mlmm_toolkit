@@ -6,6 +6,41 @@ The format follows [Keep a Changelog](https://keepachangelog.com/).
 
 ## [Unreleased]
 
+## [0.12.0] — 2027-01-01
+
+### Breaking changes
+
+- When inferring charges from PDB or mmCIF inputs, standard amino acids and catalogued residues now require their expected atom composition. Any mismatch stops with an error and asks for `-q` or `-l` instead of assuming a default charge.
+- `tsopt` now exits with status 1 instead of 0 when the optimized structure relaxes to a minimum (`n_imag = 0`).
+- Passing integer atom indices (such as `--freeze-atoms` or `--scan-lists`) with a PDB that contained alternate locations now stops with an error, because dropping alternate locations shifts atom numbering. Run `fix-altloc` first or use residue/atom selectors.
+- `trj2fig -r none --unit hartree` now writes two CSV columns (`frame`, `energy_hartree`) instead of duplicating `energy_hartree`.
+
+### Added
+
+- `--openmm-cpu-fp64` (YAML `calc.openmm_cpu_fp64`) to run CPU OpenMM on its double-precision Reference platform and avoid single-precision finite-difference Hessian noise, with a warning when running fp32 CPU OpenMM finite-difference Hessians.
+- `uma_inference_settings` and `uma_overrides` in YAML and the Python API to pass settings directly to `fairchem.core`.
+- Warnings for missing loop boundaries in `extract`, non-contiguous ML 1–3/1–4 exclusions, and fixed GLYCAM 1–4 scaling factors in `oniom-export`.
+- `trj2fig` and `energy-diagram` back up an existing `summary.json` to `summary.json.bk` with a warning before overwriting.
+
+### Changed
+
+- Restrained `opt` (`--distance-restraint`), `scan`, `scan2d`, and `scan3d` now write restraint-free energies in output XYZ comments instead of energies with the harmonic bias.
+- `all` now runs `define-layer` automatically for unlayered PDB inputs instead of treating crystal B-factors as ML/MM layers.
+- `all --dft` now plots full ML(DFT)/MM energies in `energy_diagram_DFT*.png` instead of bare ML-region DFT energies.
+- Exact TS mode matching (including normal microiteration convergence) and `--flatten` mode tracking now use mass-weighted eigenvectors consistently and are vectorized.
+- IRC now reports an accepted gradient convergence instead of a predictor step-limit stop, checks the largest gradient component in addition to RMS gradient for inflection points in large models, and flips TS-only `irc_plot.png` / `irc_plot_all.png` when needed to match the R → TS → P energy-diagram order.
+- 1D/2D/3D scan plots unwrap dihedral axes across ±180°, GJF coordinate output keeps at least 6 decimal places, and nonlinear rotational symmetry numbers default to a 0.01 Å tolerance.
+
+### Fixed
+
+- `mm-parm` omitted `OP` Lennard-Jones and `CC-NA-P-OP` dihedral terms for phosphorylated residues (`phosaa19SB`); those terms are now included without duplicating CMAPs.
+- `path-search` dropped outer intervals without bond changes and mishandled bridge re-tagging and `kinklimit`. Outer conformer intervals are now preserved and segment tracking is fixed.
+- `redund` and `dlc` coordinates used an unsquared SVD threshold, could leak rigid motion on linear bends, and failed on linear molecules or isolated 3-fragment systems. These are fixed.
+- L-BFGS could produce NaNs on zero-step updates or corrupt its history; `--reject-uphill` rollback, `--thresh never`, and `--flatten` OOM recovery or `--dump` output failed in edge cases. These are fixed.
+- ML/MM and Hessian fixes: read-only `parm7` loading, `mm_hessian_mode="none"` with `--embedcharge`, `frozen_mm_atoms`-only setups, `dE_embed` reporting, 180° collinear angles in `hessian_ff`, negative `freeze_atoms` indices, `MLMM_MODEL_DIR` for `mp:` models, and the 2-core cap on xTB during Hessians.
+- DFT and scan fixes: `calc.dft` / open-shell `wb97m-v` / `rhf`/`uhf` / open-shell IAO handling, RBF distance/angle scaling in `scan2d`/`scan3d`, and two-sided 1D scan geometry restore.
+- Workflow and I/O fixes across `mm-parm`, `oniom-export`, `oniom-import`, `define-layer`, `freq`, 5-digit or >9,999-residue PDBs, XYZ trailing blank lines, failed-run `summary.json`, and `trj2fig` directory creation.
+
 ## [0.11.0] — 2026-12-28
 
 ### Breaking changes
